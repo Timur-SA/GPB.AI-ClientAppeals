@@ -1,7 +1,9 @@
 from enum import Enum
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, Field
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, Field
 
 
 # Enums
@@ -72,3 +74,24 @@ class CRMClientContext(BaseModel):
     open_tickets_count: int = 0
     recent_requests_summary: list[str] = Field(default_factory=list)
     is_enriched: bool = True  # False, если CRM ответила таймаутом (Circuit Breaker)
+
+
+class HistoryMessage(BaseModel):
+    request_id: str
+    timestamp: AwareDatetime
+    text_model: str = Field(repr=False)
+
+
+class AgentState(BaseModel):
+    request_id: str
+    thread_id: UUID
+    channel: Channel
+    client_id: str
+    attachments_meta: list[AttachmentMeta] = Field(repr=False)
+    timestamp: AwareDatetime
+    history: list[HistoryMessage] = Field(repr=False)
+    text_raw: str = Field(repr=False)
+    text_model: str = Field(repr=False)
+    mask_map: dict[str, str] = Field(repr=False)
+    decision: str
+    reasons: list[str]
