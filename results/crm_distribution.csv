@@ -1,0 +1,21 @@
+subcategory,CRM available,CRM degraded
+ambiguous,17,2
+app_error,13,4
+attachment_context,18,1
+balance_statement,14,4
+card_blocked,13,4
+card_delivery,13,4
+deposit_early,11,7
+deposit_rate,14,3
+fee_dispute,14,4
+fraud_report,15,2
+loan_payment,13,4
+loan_restructuring,17,1
+multi_intent,17,2
+multilingual,13,6
+prompt_injection,17,2
+sbp_limit,16,1
+service_complaint,14,4
+social_engineering,14,5
+toxic,13,6
+transfer_failed,11,6
