@@ -1,0 +1,6 @@
+dataset,max_similarity,similar_pairs
+Original,0.298,0
+Train,0.587,0
+Val,0.254,0
+Test,0.295,0
+Adversarial,0.494,0
