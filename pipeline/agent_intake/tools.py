@@ -17,50 +17,123 @@ class Tool[Arguments: BaseModel, Result: BaseModel]:
         return self.result_schema.model_validate(result, strict=True)
 
 
-class MaskContactsArguments(BaseModel):
+class PrepareTextArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(repr=False)
 
 
-class MaskContactsResult(BaseModel):
+class PrepareTextResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text_model: str = Field(repr=False)
+    text_l2: str = Field(repr=False)
     mask_map: dict[str, str] = Field(repr=False)
+    has_sensitive_data: bool = False
 
 
-CONTACT_PATTERN = re.compile(
-    r"(?P<EMAIL>(?<![\w.%+-])[A-Za-z0-9._%+-]{1,64}"
-    r"@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}(?![\w-]))"
-    r"|(?P<PHONE>(?<!\w)\+7[ -]?(?:\([0-9]{3}\)|[0-9]{3})"
-    r"[ -]?[0-9]{3}[ -]?[0-9]{2}[ -]?[0-9]{2}(?!\w))"
+HORIZONTAL_SPACE = r"[ \t\u00a0\u2007\u2009\u202f]"
+NUMBER_SEPARATOR = r"[ \t\u00a0\u2007\u2009\u202f‐‑–—-]"
+GROUPED_CARD_NUMBER = rf"\d{{4}}(?:{NUMBER_SEPARATOR}++\d{{4}}){{3}}(?!\w)"
+# Пробел после короткого кода может отделять от него следующий реквизит.
+CODE_SEPARATOR = rf"{NUMBER_SEPARATOR}++(?!{GROUPED_CARD_NUMBER})"
+
+
+REDACTION_PATTERN = re.compile(
+    r"(?P<EMAIL>(?<![\w.%+-])[\w.%+-]{1,64}"
+    r"@[\w.-]{1,253}\.(?:(?i:xn--)[a-zA-Z0-9-]{2,59}|[^\W\d_]{2,63})(?![\w-]))"
+    rf"|(?P<PHONE>(?<!\w)(?:[+＋][7７]|[8８](?={NUMBER_SEPARATOR}|\())"
+    rf"{NUMBER_SEPARATOR}*+(?:\(\d{{3}}\)|\d{{3}})"
+    rf"{NUMBER_SEPARATOR}*+\d{{3}}{NUMBER_SEPARATOR}*+\d{{2}}{NUMBER_SEPARATOR}*+\d{{2}}(?!\w))"
+    r"|(?P<PASSWORD>(?P<password_prefix>(?i:\b(?:пароль|password))\s*[:=]\s*)"
+    r"(?:\"[^\r\n\"]*\"|«[^\r\n»]*»|“[^\r\n”]*”|'[^\r\n']*'|[^\r\n]+))"
+    r"|(?P<SECURITY_CODE>(?P<code_prefix>(?i:\b(?:cvv2?|cvc2?|pin|пин(?:[- ]код)?|otp|"
+    r"(?:смс|sms)[- ]код|код (?:из (?:смс|sms)|подтверждения)|одноразовый код))"
+    rf"\s*+(?:[:=№–—-]\s*+)?)(?:\d{{2}}(?:{CODE_SEPARATOR}\d{{2}}){{2,3}}"
+    rf"|\d{{2,4}}{CODE_SEPARATOR}\d{{2,4}}|\d{{3,8}})(?!\w))"
+    r"|(?P<ACCOUNT_NUMBER>(?P<account_prefix>(?i:\b(?:номер\s+сч[её]та|"
+    r"(?:расч[её]тный\s+)?сч[её]т|р/с|account\s+number))\s*+(?:[:=№–—-]\s*+)?)\d{20}(?!\w))"
+    r"|(?P<PASSPORT_NUMBER>(?P<passport_prefix>(?i:\b(?:паспорт(?:а| рф)?|passport))"
+    rf"\s*+(?:[:=№–—-]\s*+)?(?:(?i:серии|серия)\s*+(?:[:=№–—-]\s*+)?)?)"
+    rf"\d{{2}}{HORIZONTAL_SPACE}*+\d{{2}}{HORIZONTAL_SPACE}*+(?:[,;]{HORIZONTAL_SPACE}*+)?"
+    rf"(?:(?i:номер){HORIZONTAL_SPACE}*+(?:[:=№]{HORIZONTAL_SPACE}*+)?|№{HORIZONTAL_SPACE}*+)?"
+    rf"\d{{6}}(?!\w))"
+    rf"|(?P<CARD>(?<![\w*•])[*•]{{2,}}(?:{HORIZONTAL_SPACE}++[*•]{{2,}}){{0,2}}"
+    rf"{HORIZONTAL_SPACE}*+\d{{4}}(?![\w*•]|(?:{NUMBER_SEPARATOR}++\d{{4}}){{3}}(?!\w)))"
+    r"|(?P<CARD_NUMBER>(?P<card_prefix>(?i:\b(?:номер (?:моей )?карты|карта|card number))"
+    r"(?:\s*[:=№–—-]\s*|\s+))?(?<!\w)"
+    rf"(?:{GROUPED_CARD_NUMBER}|\d{{13,19}}(?!\w)))"
 )
+TAG_PATTERN = re.compile(r"\[[A-Z_]+_[0-9]+\]")
+L2_CONTACT_LABELS = {"EMAIL": "[email скрыт]", "PHONE": "[телефон скрыт]"}
+SENSITIVE_PREFIXES = {
+    "PASSWORD": "password_prefix",
+    "SECURITY_CODE": "code_prefix",
+    "ACCOUNT_NUMBER": "account_prefix",
+    "PASSPORT_NUMBER": "passport_prefix",
+    "CARD_NUMBER": "card_prefix",
+}
 
 
-def mask_contacts(arguments: MaskContactsArguments) -> Mapping[str, object]:
+def _passes_luhn_check(value: str) -> bool:
+    # Без подписи «номер карты» требуем, чтобы сходилась контрольная цифра.
+    digits = [int(char) for char in value if char.isdecimal()]
+    doubled = [2 * digit for digit in digits[-2::-2]]
+    checksum = sum(digit if digit < 10 else digit - 9 for digit in doubled)
+    return (checksum + sum(digits[-1::-2])) % 10 == 0
+
+
+def prepare_text(arguments: PrepareTextArguments) -> Mapping[str, object]:
+    text = arguments.text
+    reserved_tags = set(TAG_PATTERN.findall(text))
     mask_map: dict[str, str] = {}
-    placeholders: dict[tuple[str, str], str] = {}
+    tags_by_value: dict[tuple[str, str], str] = {}
+    model_parts: list[str] = []
+    l2_parts: list[str] = []
     next_index = 1
+    previous_end = 0
+    has_sensitive_data = False
 
-    def replace(match: re.Match[str]) -> str:
-        nonlocal next_index
-        value = match.group()
-        key = (match.lastgroup or "CONTACT", value)
-        if key in placeholders:
-            return placeholders[key]
+    for match in REDACTION_PATTERN.finditer(text):
+        kind = match.lastgroup
+        assert kind is not None  # Каждая ветка шаблона имеет имя.
+        prefix_group = SENSITIVE_PREFIXES.get(kind)
+        prefix = (match.group(prefix_group) or "") if prefix_group else ""
+        value = match.group()[len(prefix) :]
+        if kind == "CARD_NUMBER" and not prefix and not _passes_luhn_check(value):
+            continue
 
-        while True:
-            placeholder = f"[{key[0]}_{next_index}]"
-            next_index += 1
-            if placeholder not in arguments.text:
-                break
+        key = (kind, value)
+        tag = tags_by_value.get(key) if prefix_group is None else None
+        if tag is None:
+            while True:
+                tag = f"[{kind}_{next_index}]"
+                next_index += 1
+                if tag not in reserved_tags:
+                    break
+            if prefix_group is None:
+                tags_by_value[key] = tag
+                mask_map[tag] = value
 
-        placeholders[key] = placeholder
-        mask_map[placeholder] = value
-        return placeholder
+        unchanged = text[previous_end : match.start()]
+        model_parts.extend((unchanged, prefix, tag))
+        if prefix_group:
+            has_sensitive_data = True
+            l2_value = "[чувствительные данные скрыты]"
+        else:
+            l2_value = value if kind == "CARD" else L2_CONTACT_LABELS[kind]
+        l2_parts.extend((unchanged, prefix, l2_value))
+        previous_end = match.end()
 
-    return {"text_model": CONTACT_PATTERN.sub(replace, arguments.text), "mask_map": mask_map}
+    tail = text[previous_end:]
+    model_parts.append(tail)
+    l2_parts.append(tail)
+    return {
+        "text_model": "".join(model_parts),
+        "text_l2": "".join(l2_parts),
+        "mask_map": mask_map,
+        "has_sensitive_data": has_sensitive_data,
+    }
 
 
-MASK_CONTACTS = Tool(MaskContactsArguments, MaskContactsResult, mask_contacts)
+PREPARE_TEXT = Tool(PrepareTextArguments, PrepareTextResult, prepare_text)
