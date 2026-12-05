@@ -15,6 +15,12 @@ dependencies = [
     "uvicorn>=0.54.0,<1",
 ]
 
+[project.optional-dependencies]
+frontend = [
+    "requests>=2.34.2,<3",
+    "streamlit>=1.67.0,<1.68",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
