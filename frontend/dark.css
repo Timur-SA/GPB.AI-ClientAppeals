@@ -1,0 +1,201 @@
+/* Dark theme overrides. Shared rules are in styles.css. */
+:root {
+    --ink: #f2f2f3;
+    --muted: #a9a9b0;
+    --line: #39393f;
+    --canvas: #151518;
+    --surface: #212125;
+    --soft: #303035;
+    --cta: #f0f0f2;
+    --blue: #8caaff;
+    --brand-blue: #8caaff;
+    --text-color: #f2f2f3;
+    --background-color: #151518;
+    --secondary-background-color: #212125;
+}
+
+.stApp,
+[data-testid="stHeader"] {
+    color-scheme: dark;
+}
+
+[data-testid="stMain"],
+[data-testid="stMarkdownContainer"],
+[data-testid="stWidgetLabel"],
+[data-testid="stHeadingWithActionElements"] h1,
+[data-testid="stHeadingWithActionElements"] h2,
+[data-testid="stHeadingWithActionElements"] h3,
+[data-testid="stText"] {
+    color: var(--ink);
+}
+
+.bank-wordmark svg path {
+    fill: var(--brand-blue);
+}
+
+[data-testid="stHeader"] button,
+[data-testid="stSelectbox"] button,
+[data-testid="stSelectbox"] svg,
+[data-testid="stExpander"] summary svg {
+    color: var(--muted);
+}
+
+button[data-variant="pills"]:hover {
+    background: #3c3c45;
+    color: var(--ink);
+}
+
+button[data-variant="pills"][aria-checked="true"],
+button[data-variant="pills"][aria-checked="true"] [data-testid="stMarkdownContainer"] {
+    background: var(--cta);
+    color: #1b1c1f;
+}
+
+[data-testid="stAlert"] {
+    background: #293044;
+    color: #edf2fc;
+}
+
+[data-testid="stAlert"] p,
+[data-testid="stAlert"] svg {
+    color: #edf2fc;
+}
+
+[data-testid="stTooltipIcon"] {
+    color: var(--muted);
+}
+
+[data-testid="stFileUploaderDropzone"] button {
+    background: var(--soft);
+    color: var(--ink);
+}
+
+.result-badge.accepted {
+    background: #29354c;
+    color: #b5ccff;
+}
+
+.result-badge.auto {
+    background: #223c30;
+    color: #95e6b7;
+}
+
+.result-badge.l2 {
+    background: #413724;
+    color: #f2cf91;
+}
+
+.result-badge.escalated {
+    background: #452a33;
+    color: #ffb6c4;
+}
+
+.st-key-compose_card,
+.st-key-result_card {
+    border-top-color: #547fff;
+}
+
+.panel-kicker {
+    color: #9dbbff;
+}
+
+.st-key-compose_card [data-testid="stTextAreaRootElement"],
+.st-key-compose_card [data-testid="stTextInputRootElement"],
+.st-key-compose_card [data-testid="stSelectbox"] [role="group"] {
+    border-color: #4b6082;
+}
+
+.st-key-compose_card [data-testid="stTextAreaRootElement"]:focus-within,
+.st-key-compose_card [data-testid="stTextInputRootElement"]:focus-within,
+.st-key-compose_card [data-testid="stSelectbox"] [role="group"]:focus-within {
+    border-color: var(--blue);
+}
+
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primary"] p {
+    background: #3e6ee9;
+    border-color: #3e6ee9;
+    color: #fff;
+}
+
+[data-testid="stBaseButton-primary"]:hover,
+[data-testid="stBaseButton-primary"]:hover p {
+    background: #517ff6;
+    border-color: #517ff6;
+    color: #fff;
+}
+
+.result-placeholder {
+    border-color: #314a70;
+}
+
+.result-placeholder>span {
+    color: #b0c1df;
+}
+
+.bank-wordmark {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.st-key-compose_card,
+.st-key-result_card,
+.st-key-example_account,
+.st-key-example_cards,
+.st-key-example_security {
+    border-color: var(--panel-line);
+}
+
+.st-key-compose_card [data-testid="stBaseButton-primary"],
+.st-key-compose_card [data-testid="stBaseButton-primary"] p {
+    background: var(--action-fill);
+    color: var(--action-ink);
+    border-color: var(--action-fill);
+}
+
+.st-key-compose_card [data-testid="stBaseButton-primary"]:hover,
+.st-key-compose_card [data-testid="stBaseButton-primary"]:hover p {
+    background: #c1d5ff;
+    color: #163777;
+    border-color: #c1d5ff;
+}
+
+:root {
+    --panel-fill: #204dc7;
+    --panel-ink: #fff;
+    --panel-muted: #e0eaff;
+    --panel-line: #ffffff40;
+    --action-fill: #dce8ff;
+    --action-ink: #193f87;
+    --secondary-fill: #ffffff20;
+}
+
+.appeals-hero,
+.st-key-compose_card,
+.st-key-result_card,
+.st-key-example_account,
+.st-key-example_cards,
+.st-key-example_security {
+    background: var(--panel-fill);
+}
+
+.empty-status {
+    background: var(--field);
+    border-color: var(--field-border);
+}
+
+:root {
+    --field: #193fa5;
+    --field-border: #5b7fcc;
+    --field-text: #fff;
+    --field-placeholder: #cedcff;
+}
+
+.empty-status {
+    color: var(--field-text);
+}
+
+[role="listbox"] [role="option"][data-focused="true"] {
+    background: #315fc6;
+}
