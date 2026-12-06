@@ -1,0 +1,298 @@
+"""Idempotent local ticket tools and persistence for the MVP."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Mapping
+from contextlib import closing
+from pathlib import Path
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
+
+from pipeline.DataModels import Priority
+
+from .tools import Tool
+
+
+NonBlankString = Annotated[str, StringConstraints(strict=True, pattern=r"\S")]
+
+
+class TicketCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    client_id: NonBlankString
+    product: NonBlankString
+    priority: Priority = Priority.NORMAL
+    entities: dict[str, JsonValue] = Field(default_factory=dict)
+    summary: str = ""
+    draft: str = ""
+
+
+class RouteTicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product: NonBlankString
+
+
+class EscalateTicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: NonBlankString
+    priority: Priority
+    entities: dict[str, JsonValue] = Field(default_factory=dict)
+    summary: str
+    draft: str
+
+
+class TicketRecord(BaseModel):
+    ticket_id: UUID
+    request_id: UUID
+    client_id: str
+    product: str
+    queue: str
+    priority: Priority
+    entities: dict[str, JsonValue]
+    summary: str
+    draft: str
+    escalation_reason: str | None = None
+
+
+class CreateTicketResult(TicketRecord):
+    created: bool
+
+
+class CreateTicketArguments(TicketCreate):
+    pass
+
+
+class RouteTicketArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    product: NonBlankString
+
+
+class EscalateTicketArguments(EscalateTicketRequest):
+    request_id: UUID
+
+
+class TicketNotFound(Exception):
+    pass
+
+
+def product_queue(product: str) -> str:
+    normalized = product.casefold().replace("ё", "е").strip()
+    routes = {
+        "card": "cards",
+        "cards": "cards",
+        "карта": "cards",
+        "карты": "cards",
+        "deposit": "deposits",
+        "deposits": "deposits",
+        "вклад": "deposits",
+        "вклады": "deposits",
+        "account": "accounts",
+        "accounts": "accounts",
+        "счет": "accounts",
+        "счета": "accounts",
+        "loan": "loans",
+        "loans": "loans",
+        "кредит": "loans",
+        "кредиты": "loans",
+        "payment": "payments",
+        "payments": "payments",
+        "платеж": "payments",
+        "платежи": "payments",
+        "business_account": "business",
+        "business_card": "business",
+        "business": "business",
+        "premium_service": "premium",
+        "premium": "premium",
+        "private_service": "private",
+        "investments": "private",
+        "mortgage": "loans",
+    }
+    return routes.get(normalized, "general")
+
+
+class TicketRepository:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tickets (
+                    ticket_id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL UNIQUE,
+                    client_id TEXT NOT NULL,
+                    product TEXT NOT NULL,
+                    queue TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    entities_json TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    draft TEXT NOT NULL,
+                    escalation_reason TEXT
+                )
+                """
+            )
+
+    def create(self, arguments: TicketCreate) -> tuple[TicketRecord, bool]:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM tickets WHERE request_id = ?", (str(arguments.request_id),)
+            ).fetchone()
+            created = row is None
+            if created:
+                record = TicketRecord(
+                    ticket_id=uuid4(),
+                    request_id=arguments.request_id,
+                    client_id=arguments.client_id,
+                    product=arguments.product,
+                    queue=product_queue(arguments.product),
+                    priority=arguments.priority,
+                    entities=arguments.entities,
+                    summary=arguments.summary,
+                    draft=arguments.draft,
+                )
+                connection.execute(
+                    """
+                    INSERT INTO tickets (
+                        ticket_id, request_id, client_id, product, queue, priority,
+                        entities_json, summary, draft, escalation_reason
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    """,
+                    (
+                        str(record.ticket_id),
+                        str(record.request_id),
+                        record.client_id,
+                        record.product,
+                        record.queue,
+                        record.priority.value,
+                        json.dumps(record.entities, ensure_ascii=False, sort_keys=True),
+                        record.summary,
+                        record.draft,
+                    ),
+                )
+                return record, True
+            return self._to_record(row), False
+
+    def route(self, request_id: UUID, product: str) -> TicketRecord:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "UPDATE tickets SET product = ?, queue = ? WHERE request_id = ?",
+                (product, product_queue(product), str(request_id)),
+            )
+            if cursor.rowcount == 0:
+                raise TicketNotFound
+            row = connection.execute(
+                "SELECT * FROM tickets WHERE request_id = ?", (str(request_id),)
+            ).fetchone()
+            return self._to_record(row)
+
+    def escalate(self, request_id: UUID, request: EscalateTicketRequest) -> TicketRecord:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                """
+                UPDATE tickets SET queue = 'human_review', escalation_reason = ?, priority = ?,
+                    entities_json = ?, summary = ?, draft = ? WHERE request_id = ?
+                """,
+                (
+                    request.reason,
+                    request.priority.value,
+                    json.dumps(request.entities, ensure_ascii=False, sort_keys=True),
+                    request.summary,
+                    request.draft,
+                    str(request_id),
+                ),
+            )
+            if cursor.rowcount == 0:
+                raise TicketNotFound
+            row = connection.execute(
+                "SELECT * FROM tickets WHERE request_id = ?", (str(request_id),)
+            ).fetchone()
+            return self._to_record(row)
+
+    def get(self, request_id: UUID) -> TicketRecord:
+        with closing(sqlite3.connect(self.path)) as connection:
+            row = connection.execute(
+                "SELECT * FROM tickets WHERE request_id = ?", (str(request_id),)
+            ).fetchone()
+        if row is None:
+            raise TicketNotFound
+        return self._to_record(row)
+
+    @staticmethod
+    def _to_record(row: tuple[object, ...]) -> TicketRecord:
+        (
+            ticket_id,
+            request_id,
+            client_id,
+            product,
+            queue,
+            priority,
+            entities_json,
+            summary,
+            draft,
+            escalation_reason,
+        ) = row
+        return TicketRecord(
+            ticket_id=UUID(str(ticket_id)),
+            request_id=UUID(str(request_id)),
+            client_id=str(client_id),
+            product=str(product),
+            queue=str(queue),
+            priority=Priority(str(priority)),
+            entities=json.loads(str(entities_json)),
+            summary=str(summary),
+            draft=str(draft),
+            escalation_reason=str(escalation_reason) if escalation_reason is not None else None,
+        )
+
+
+class TicketTools:
+    def __init__(self, repository: TicketRepository) -> None:
+        self.repository = repository
+        self.create_ticket = Tool[CreateTicketArguments, CreateTicketResult](
+            CreateTicketArguments,
+            CreateTicketResult,
+            self._create,
+        )
+        self.route_ticket = Tool[RouteTicketArguments, TicketRecord](
+            RouteTicketArguments,
+            TicketRecord,
+            self._route,
+        )
+        self.escalate_to_human = Tool[EscalateTicketArguments, TicketRecord](
+            EscalateTicketArguments,
+            TicketRecord,
+            self._escalate,
+        )
+
+    def _create(self, arguments: CreateTicketArguments) -> Mapping[str, object]:
+        record, created = self.repository.create(arguments)
+        return {**record.model_dump(mode="python"), "created": created}
+
+    def _route(self, arguments: RouteTicketArguments) -> Mapping[str, object]:
+        record = self.repository.route(arguments.request_id, arguments.product)
+        return record.model_dump(mode="python")
+
+    def _escalate(self, arguments: EscalateTicketArguments) -> Mapping[str, object]:
+        request = EscalateTicketRequest(
+            reason=arguments.reason,
+            priority=arguments.priority,
+            entities=arguments.entities,
+            summary=arguments.summary,
+            draft=arguments.draft,
+        )
+        record = self.repository.escalate(arguments.request_id, request)
+        return record.model_dump(mode="python")
