@@ -8,6 +8,7 @@ from pipeline.orchestrator.engine import (
     MissingRequirement,
     Node,
 )
+from pipeline.orchestrator.finalize import InconsistentState, assert_consistent, finalize
 from pipeline.orchestrator.traces import TraceRecord, TraceRepository
 
 __all__ = [
@@ -15,10 +16,13 @@ __all__ = [
     "Graph",
     "GraphError",
     "GraphExecutionError",
+    "InconsistentState",
     "InvalidTransition",
     "MissingRequirement",
     "Node",
     "TraceRecord",
     "TraceRepository",
+    "assert_consistent",
     "build_graph",
+    "finalize",
 ]
