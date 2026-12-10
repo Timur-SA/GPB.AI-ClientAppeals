@@ -14,6 +14,7 @@ from pipeline.DataModels import (
     TraceEvent,
     TraceStatus,
 )
+from pydantic import JsonValue
 
 
 class GraphError(RuntimeError):
@@ -41,6 +42,7 @@ class Node(Protocol):
     requires: frozenset[str]
     writes: frozenset[str]
     allowed_tools: frozenset[str]
+    is_stub: bool
 
     def __call__(self, state: AgentState) -> AgentState: ...
 
@@ -86,16 +88,21 @@ class Graph:
                 raise ContractViolation(f"{node.name} wrote undeclared fields: {sorted(unexpected)}")
 
             outgoing = self.edges[current.stage]
+            details: dict[str, JsonValue] = {
+                "changed": sorted(changed),
+                "decision": updated.decision,
+                "reasons": updated.reasons,
+            }
+            describe = getattr(node, "describe", None)
+            if describe is not None:
+                details.update(describe(updated))
             event = TraceEvent(
                 node=current.stage,
                 status=TraceStatus.OK,
                 started_at=started_at,
                 duration_ms=round(duration_ms, 3),
-                details={
-                    "changed": sorted(changed),
-                    "decision": updated.decision,
-                    "reasons": updated.reasons,
-                },
+                is_stub=getattr(node, "is_stub", False),
+                details=details,
             )
             if not outgoing:
                 return updated.model_copy(update={"trace": [*updated.trace, event]})
@@ -121,6 +128,7 @@ class Graph:
             edge=Stage.ESCALATED,
             started_at=started_at,
             duration_ms=round(duration_ms, 3),
+            is_stub=getattr(self.nodes[state.stage], "is_stub", False),
             details={"error": type(error).__name__},
         )
         return state.model_copy(

@@ -69,6 +69,15 @@ def test_auto_path_visits_every_node_and_records_edges(tmp_path: Path) -> None:
     assert final.ticket_id is not None
     tickets.get(UUID(final.request_id))
 
+    events = {event.node: event for event in final.trace}
+    assert events[Stage.SAFETY].is_stub is False
+    assert events[Stage.SAFETY].details["blocks"] is False
+    assert events[Stage.CLASSIFICATION].is_stub is True
+    assert events[Stage.CLASSIFICATION].details["category"] == "account_info"
+    assert events[Stage.AUTO].is_stub is True
+    assert events[Stage.AUTO].details["queue"] == final.ticket_queue
+    assert events[Stage.AUTO].details["reply_generated"] is False
+
 
 def test_l2_path_is_used_for_complex_but_safe_request(tmp_path: Path) -> None:
     graph, _, _ = make_graph(tmp_path)
@@ -96,6 +105,10 @@ def test_safety_block_short_circuits_to_escalation(tmp_path: Path) -> None:
         Stage.ESCALATED,
     ]
     assert final.reasons == ["prompt_injection"]
+    safety_event = final.trace[-2]
+    assert safety_event.node is Stage.SAFETY
+    assert safety_event.details["blocks"] is True
+    assert safety_event.details["detector_reasons"] == ["prompt_injection"]
 
 
 def test_low_confidence_goes_to_escalation(tmp_path: Path) -> None:
@@ -115,6 +128,75 @@ def test_premium_client_is_transferred_to_human(tmp_path: Path) -> None:
 
     assert final.decision == "escalated"
     assert final.reasons == ["vip_or_large_amount"]
+
+
+def test_crm_degradation_is_visible_in_trace(tmp_path: Path) -> None:
+    path = tmp_path / "agent.sqlite3"
+    history = SQLiteHistory(path)
+    history.initialize()
+
+    def unavailable(_: str) -> None:
+        raise TimeoutError("CRM is unavailable")
+
+    graph = build_graph(
+        history=history,
+        crm=MockCRM(fetcher=unavailable, sleep=lambda _: None),
+        tickets=TicketRepository(path),
+    )
+
+    final = graph.run(make_state("Где взять выписку?"))
+
+    assert final.decision == "auto"
+    assert final.reasons == ["request_validated", "crm_degraded"]
+    crm_event = next(event for event in final.trace if event.node is Stage.CRM)
+    assert crm_event.details["degraded"] is True
+    assert crm_event.details["enriched"] is False
+
+
+def test_failed_node_is_marked_in_trace_and_escalated(tmp_path: Path) -> None:
+    class PassNode:
+        is_stub = False
+        requires = frozenset()
+        writes = frozenset()
+        allowed_tools = frozenset()
+
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def __call__(self, state: AgentState) -> AgentState:
+            return state
+
+    class BrokenNode(PassNode):
+        name = "crm"
+        is_stub = True
+
+        def __call__(self, state: AgentState) -> AgentState:
+            raise RuntimeError("dependency failed")
+
+    graph = Graph(
+        nodes={
+            Stage.INTAKE: PassNode("intake"),
+            Stage.CRM: BrokenNode("crm"),
+            Stage.ESCALATED: PassNode("escalated"),
+        },
+        edges={
+            Stage.INTAKE: frozenset({Stage.CRM}),
+            Stage.CRM: frozenset({Stage.ESCALATED}),
+            Stage.ESCALATED: frozenset(),
+        },
+        resolve=lambda state: (
+            Stage.CRM if state.stage is Stage.INTAKE else Stage.ESCALATED
+        ),
+    )
+
+    final = graph.run(make_state("текст"))
+
+    assert final.decision == "escalated"
+    failed = next(event for event in final.trace if event.node is Stage.CRM)
+    assert failed.status.value == "error"
+    assert failed.edge is Stage.ESCALATED
+    assert failed.is_stub is True
+    assert failed.details["error"] == "RuntimeError"
 
 
 def test_node_cannot_write_undeclared_fields(tmp_path: Path) -> None:

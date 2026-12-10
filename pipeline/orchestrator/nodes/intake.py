@@ -11,11 +11,12 @@ from pipeline.DataModels import (
     IncomingRequest,
 )
 from pipeline.orchestrator.tools import ToolBox
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 
 class IntakeNode:
     name = "intake"
+    is_stub = False
     requires = frozenset(
         {"request_id", "channel", "client_id", "attachments_meta", "timestamp", "text_raw"}
     )
@@ -92,3 +93,12 @@ class IntakeNode:
                 "reasons": ["request_validated"],
             }
         )
+
+    def describe(self, state: AgentState) -> dict[str, JsonValue]:
+        return {
+            "masked_values": len(state.mask_map),
+            "attachments": len(state.attachments_meta),
+            "history_turns": len(state.history),
+            "text_length": len(state.text_model),
+            "processing_degraded": state.intake_degraded,
+        }

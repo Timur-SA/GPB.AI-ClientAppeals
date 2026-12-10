@@ -2,10 +2,12 @@ from typing import cast
 
 from pipeline.DataModels import AgentState
 from pipeline.orchestrator.tools import EnrichClientResult, ToolBox
+from pydantic import JsonValue
 
 
 class CrmNode:
     name = "crm"
+    is_stub = False
     requires = frozenset({"client_id"})
     writes = frozenset({"crm_context", "crm_degraded", "reasons"})
     allowed_tools = frozenset({"enrich_client_context"})
@@ -29,3 +31,13 @@ class CrmNode:
                 "reasons": reasons,
             }
         )
+
+    def describe(self, state: AgentState) -> dict[str, JsonValue]:
+        context = state.crm_context
+        return {
+            "source": "mock_crm",
+            "segment": context.client_segment.value if context else None,
+            "products": len(context.active_products) if context else 0,
+            "enriched": bool(context and context.is_enriched),
+            "degraded": state.crm_degraded,
+        }
