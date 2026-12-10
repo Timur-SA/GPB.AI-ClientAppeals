@@ -6,6 +6,9 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, Field
 
 
+READY_FOR_PROCESSING = "ready_for_processing"
+
+
 # Enums
 class Channel(str, Enum):
     APP_CHAT = "app_chat"
@@ -38,6 +41,11 @@ class ResolutionType(str, Enum):
     ESCALATED = "escalated"
 
 class EscalationReason(str, Enum):
+    EMPTY_MESSAGE = "empty_message"
+    SPAM = "spam"
+    UNSUPPORTED_LANGUAGE = "unsupported_language"
+    TOXIC_CONTENT = "toxic_content"
+    SENSITIVE_DATA = "sensitive_data"
     FINANCIAL_ACTION = "financial_action"      # Возвраты, блокировки, смена тарифа/лимитов
     COMPLAINT_OR_LEGAL = "complaint_or_legal"  # Жалобы, угрозы, претензии
     FRAUD_OR_SECURITY = "fraud_or_security"    # Мошенничество, утеря карты
@@ -107,6 +115,7 @@ class AgentState(BaseModel):
     history: list[HistoryMessage] = Field(repr=False)
     text_raw: str = Field(repr=False)
     text_model: str = Field(repr=False)
+    text_l2: str | None = Field(default=None, repr=False)
     mask_map: dict[str, str] = Field(repr=False)
     crm_context: CRMClientContext
     crm_degraded: bool = False
