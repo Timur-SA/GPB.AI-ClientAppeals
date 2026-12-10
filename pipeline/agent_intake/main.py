@@ -9,8 +9,9 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import JSONResponse
-
 from pipeline.DataModels import Channel
+from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.traces import TraceRepository
 
 from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
 from .crm import MockCRM
@@ -24,6 +25,7 @@ from .schemas import (
     FieldValidationError,
     IncomingMessage,
     InvalidRequestResponse,
+    TraceResponse,
 )
 from .service import IntakeService
 from .tickets import (
@@ -31,11 +33,10 @@ from .tickets import (
     RouteTicketRequest,
     TicketCreate,
     TicketNotFound,
-    TicketRepository,
     TicketRecord,
+    TicketRepository,
     TicketTools,
 )
-
 
 MESSAGE_EXAMPLES: dict[str, Example] = {
     "new_thread": {
@@ -54,8 +55,10 @@ MESSAGE_EXAMPLES: dict[str, Example] = {
 def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAPI:
     history = SQLiteHistory(database_path)
     tickets = TicketRepository(database_path)
+    traces = TraceRepository(database_path)
     crm = crm_client or MockCRM()
-    service = IntakeService(history, crm)
+    graph = build_graph(history=history, crm=crm, tickets=tickets)
+    service = IntakeService(history, crm, graph=graph, traces=traces)
     ticket_tools = TicketTools(tickets)
     batch = BatchProcessor(service)
 
@@ -63,11 +66,13 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         history.initialize()
         tickets.initialize()
+        traces.initialize()
         yield
 
     app = FastAPI(title="Assistant Message Intake", version="0.1.1", lifespan=lifespan)
     app.state.intake_service = service
     app.state.ticket_repository = tickets
+    app.state.trace_repository = traces
 
     @app.get("/healthz", include_in_schema=False)
     def healthcheck() -> dict[str, str]:
@@ -197,6 +202,18 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
             return tickets.get(request_id)
         except TicketNotFound as error:
             raise HTTPException(status_code=404, detail="Ticket not found") from error
+
+    @app.get(
+        "/v1/requests/{request_id}/trace",
+        response_model=TraceResponse,
+        summary="Получить трассу прохождения графа",
+        responses={404: {"model": ErrorResponse, "description": "Трасса не найдена"}},
+    )
+    def get_trace(request_id: UUID) -> TraceResponse:
+        record = traces.get(request_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Trace not found")
+        return TraceResponse.model_validate(record.model_dump(mode="python"))
 
     return app
 

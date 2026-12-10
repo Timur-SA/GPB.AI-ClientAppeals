@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from pipeline.DataModels import READY_FOR_PROCESSING, HistoryMessage
+from pipeline.DataModels import ACCEPTED_DECISIONS, HistoryMessage
 from pydantic import BaseModel, Field, field_validator
 
 from .tools import REDACTION_PATTERN
@@ -107,11 +107,12 @@ class SQLiteHistory:
                 raise ThreadNotFound
 
             rows = connection.execute(
-                """
+                f"""
                 SELECT request_id, timestamp, text_model
-                FROM messages WHERE thread_id = ? AND decision = ? ORDER BY sequence
+                FROM messages WHERE thread_id = ? AND decision IN ({", ".join("?" for _ in ACCEPTED_DECISIONS)})
+                ORDER BY sequence
                 """,
-                (str(thread_id), READY_FOR_PROCESSING),
+                (str(thread_id), *sorted(ACCEPTED_DECISIONS)),
             )
             history = [
                 HistoryMessage(
@@ -139,6 +140,25 @@ class SQLiteHistory:
             )
 
         return thread_id, history
+
+    def update_l2(self, request_id: str, l2_message: L2Message) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                """
+                UPDATE messages
+                SET text_l2 = ?, l2_mask_map = ?, decision = ?, reasons = ?
+                WHERE request_id = ?
+                """,
+                (
+                    l2_message.text_l2,
+                    json.dumps(
+                        L2Message.keep_card_masks(l2_message.mask_map), ensure_ascii=False
+                    ),
+                    l2_message.decision,
+                    json.dumps(l2_message.reasons, ensure_ascii=False),
+                    request_id,
+                ),
+            )
 
     def get_l2_message(self, client_id: str, thread_id: UUID, request_id: str) -> L2Message | None:
         with closing(sqlite3.connect(self.path)) as connection:

@@ -225,3 +225,7 @@ __marimo__/
 /.gigatool
 results/**/baseline_predictions_*.csv
 results/**/baseline_errors_*.csv
+
+# Local API state
+data/*.sqlite3
+data/*.sqlite3-*
