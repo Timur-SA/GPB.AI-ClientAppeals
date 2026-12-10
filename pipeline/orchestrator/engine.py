@@ -96,12 +96,13 @@ class Graph:
             describe = getattr(node, "describe", None)
             if describe is not None:
                 details.update(describe(updated))
+            is_stub = self._is_stub(node, updated)
             event = TraceEvent(
                 node=current.stage,
                 status=TraceStatus.OK,
                 started_at=started_at,
                 duration_ms=round(duration_ms, 3),
-                is_stub=getattr(node, "is_stub", False),
+                is_stub=is_stub,
                 details=details,
             )
             if not outgoing:
@@ -128,7 +129,7 @@ class Graph:
             edge=Stage.ESCALATED,
             started_at=started_at,
             duration_ms=round(duration_ms, 3),
-            is_stub=getattr(self.nodes[state.stage], "is_stub", False),
+            is_stub=self._is_stub(self.nodes[state.stage], state),
             details={"error": type(error).__name__},
         )
         return state.model_copy(
@@ -139,6 +140,11 @@ class Graph:
                 "trace": [*state.trace, event],
             }
         )
+
+    @staticmethod
+    def _is_stub(node: Node, state: AgentState) -> bool:
+        value = getattr(node, "is_stub", False)
+        return bool(value(state)) if callable(value) else bool(value)
 
     @staticmethod
     def _check_requirements(node: Node, state: AgentState) -> None:

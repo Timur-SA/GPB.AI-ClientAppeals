@@ -1,0 +1,242 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pandas as pd
+import pytest
+from pipeline.agent_intake.crm import MockCRM
+from pipeline.agent_intake.history import SQLiteHistory
+from pipeline.agent_intake.tickets import TicketRepository
+from pipeline.classification.factory import default_classifier
+from pipeline.classification.features import (
+    FEATURE_COLUMNS,
+    FeatureLeakageError,
+    assert_no_target_leakage,
+)
+from pipeline.classification.model import (
+    ModelNotAvailable,
+    SklearnClassifier,
+    load_artifact,
+    save_artifact,
+    train_classifier,
+)
+from pipeline.classification.sentiment import detect_sentiment
+from pipeline.classification.taxonomy import apply_taxonomy, validate_pair
+from pipeline.DataModels import (
+    PENDING_DECISION,
+    AgentState,
+    Channel,
+    Classification,
+    Complexity,
+    Priority,
+    Sentiment,
+)
+from pipeline.orchestrator.build import build_graph
+
+TRAIN_FRAME = pd.DataFrame(
+    {
+        "text": [
+            "Где взять выписку по счёту",
+            "Нужна выписка за месяц",
+            "Заблокировали карту",
+            "Карта заблокирована",
+            "Мошенники украли деньги",
+            "Перевод не пришёл",
+            "Хочу открыть вклад",
+            "Досрочно погасить кредит",
+        ],
+        "category": [
+            "account_info",
+            "account_info",
+            "cards",
+            "cards",
+            "fraud_security",
+            "payments_transfers",
+            "deposits",
+            "credits",
+        ],
+        "subcategory": [
+            "balance_statement",
+            "balance_statement",
+            "card_blocked",
+            "card_blocked",
+            "fraud_report",
+            "transfer_failed",
+            "deposit_rate",
+            "loan_payment",
+        ],
+        "complexity": [
+            "simple",
+            "simple",
+            "complex",
+            "complex",
+            "escalation",
+            "complex",
+            "simple",
+            "complex",
+        ],
+        "priority": [
+            "normal",
+            "low",
+            "high",
+            "normal",
+            "critical",
+            "high",
+            "low",
+            "normal",
+        ],
+    }
+)
+
+
+def test_invalid_category_subcategory_pair_is_downgraded() -> None:
+    classification = Classification(
+        category="cards",
+        subcategory="balance_statement",
+        complexity=Complexity.SIMPLE,
+        priority=Priority.NORMAL,
+        confidence=0.9,
+        source="test",
+    )
+
+    result = apply_taxonomy(classification)
+
+    assert result.subcategory is None
+    assert result.taxonomy_valid is False
+    assert result.confidence <= 0.49
+
+
+def test_unknown_category_becomes_other() -> None:
+    classification = Classification(
+        category="investments",
+        subcategory="brokerage",
+        complexity=Complexity.SIMPLE,
+        priority=Priority.LOW,
+        confidence=0.8,
+        source="test",
+    )
+
+    result = apply_taxonomy(classification)
+
+    assert result.category == "other"
+    assert result.taxonomy_valid is False
+    assert result.confidence <= 0.49
+
+
+def test_valid_pair_is_preserved() -> None:
+    subcategory, confidence, valid = validate_pair("cards", "card_blocked", 0.8)
+
+    assert (subcategory, confidence, valid) == ("card_blocked", 0.8, True)
+
+
+def test_sentiment_is_detected() -> None:
+    assert detect_sentiment("Спасибо, всё отлично") is Sentiment.POSITIVE
+    assert detect_sentiment("Не работает приложение, верните деньги") is Sentiment.NEGATIVE
+    assert detect_sentiment("Где посмотреть выписку") is Sentiment.NEUTRAL
+    assert detect_sentiment("   ") is Sentiment.UNKNOWN
+
+
+def test_target_columns_cannot_be_used_as_features() -> None:
+    assert FEATURE_COLUMNS == ("text",)
+    with pytest.raises(FeatureLeakageError):
+        assert_no_target_leakage(("text", "resolution_type"))
+
+
+def test_training_roundtrip_and_schema(tmp_path: Path) -> None:
+    artifact = train_classifier(TRAIN_FRAME)
+    path = tmp_path / "classifier.pkl"
+    save_artifact(artifact, path)
+
+    classifier = SklearnClassifier(path)
+    result = classifier.classify("Где взять выписку по счёту", None)
+
+    assert result.source == "sklearn"
+    assert result.sentiment is Sentiment.NEUTRAL
+    assert 0 <= result.confidence <= 1
+    assert result.taxonomy_valid is True
+    assert classifier.model_version.startswith("sklearn-v1")
+
+
+def test_broken_artifact_raises(tmp_path: Path) -> None:
+    path = tmp_path / "broken.pkl"
+    path.write_bytes(b"not a pickle")
+
+    with pytest.raises(ModelNotAvailable):
+        load_artifact(path)
+    with pytest.raises(ModelNotAvailable):
+        SklearnClassifier(path)
+
+
+def test_missing_artifact_falls_back_to_keyword_classifier(tmp_path: Path) -> None:
+    classifier = default_classifier(tmp_path / "missing.pkl")
+
+    assert classifier.source == "keyword_stub"
+
+
+def make_state(text: str) -> AgentState:
+    return AgentState(
+        request_id=str(uuid4()),
+        channel=Channel.WEB_CHAT,
+        client_id="test-client",
+        attachments_meta=[],
+        timestamp=datetime(2026, 12, 11, 12, 0, tzinfo=UTC),
+        history=[],
+        text_raw=text,
+        text_model=text,
+        mask_map={},
+        decision=PENDING_DECISION,
+        reasons=[],
+    )
+
+
+def run_with_classifier(tmp_path: Path, classifier: object, text: str) -> AgentState:
+    path = tmp_path / "agent.sqlite3"
+    history = SQLiteHistory(path)
+    history.initialize()
+    graph = build_graph(
+        history=history,
+        crm=MockCRM(),
+        tickets=TicketRepository(path),
+        classifier=classifier,  # type: ignore[arg-type]
+    )
+    return graph.run(make_state(text))
+
+
+class LowConfidenceClassifier:
+    def classify(self, text: str, context: object = None) -> Classification:
+        return Classification(
+            category="account_info",
+            subcategory="balance_statement",
+            complexity=Complexity.SIMPLE,
+            priority=Priority.NORMAL,
+            sentiment=Sentiment.NEUTRAL,
+            confidence=0.1,
+            source="test",
+        )
+
+
+class OutOfDomainClassifier:
+    def classify(self, text: str, context: object = None) -> Classification:
+        return Classification(
+            category="other",
+            subcategory="ambiguous",
+            complexity=Complexity.COMPLEX,
+            priority=Priority.NORMAL,
+            sentiment=Sentiment.NEUTRAL,
+            confidence=0.9,
+            source="test",
+        )
+
+
+def test_low_confidence_goes_to_human(tmp_path: Path) -> None:
+    final = run_with_classifier(tmp_path, LowConfidenceClassifier(), "Где взять выписку?")
+
+    assert final.decision == "escalated"
+    assert final.reasons == ["low_confidence"]
+
+
+def test_out_of_taxonomy_goes_to_human(tmp_path: Path) -> None:
+    final = run_with_classifier(tmp_path, OutOfDomainClassifier(), "Где взять выписку?")
+
+    assert final.decision == "escalated"
+    assert final.reasons == ["out_of_domain"]
