@@ -7,6 +7,7 @@ from pipeline.agent_intake.tickets import TicketRepository
 from pipeline.DataModels import PENDING_DECISION, AgentState
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.engine import Graph
+from pipeline.orchestrator.finalize import assert_consistent, finalize
 from pipeline.orchestrator.traces import TraceRepository
 
 
@@ -43,19 +44,18 @@ class IntakeService:
             decision=PENDING_DECISION,
             reasons=[],
         )
-        final = self.graph.run(state)
+        final = finalize(self.graph.run(state))
         if final.thread_id is None:
             raise RuntimeError("intake node did not resolve thread_id")
 
-        self.history.update_l2(
-            final.request_id,
-            L2Message(
-                text_l2=final.text_l2 or "",
-                mask_map=final.mask_map,
-                decision=final.decision,
-                reasons=final.reasons,
-            ),
+        l2_message = L2Message(
+            text_l2=final.text_l2 or "",
+            mask_map=final.mask_map,
+            decision=final.decision,
+            reasons=final.reasons,
         )
+        assert_consistent(final, stored=l2_message)
+        self.history.update_l2(final.request_id, l2_message)
         if self.traces is not None:
             self.traces.save(final)
         return final

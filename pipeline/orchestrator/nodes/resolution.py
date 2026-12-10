@@ -3,9 +3,15 @@ from uuid import UUID
 
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
 from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
+from pipeline.orchestrator.finalize import finalize
 from pipeline.orchestrator.policy import escalation_cause
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
+
+
+def _escalation_reason(state: AgentState) -> str:
+    cause = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
+    return cause.value
 
 
 def _ticket_summary(state: AgentState) -> str:
@@ -53,24 +59,26 @@ class _TicketNode:
 class AutoNode(_TicketNode):
     name = "auto"
     requires = frozenset({"request_id", "client_id", "classification"})
-    writes = frozenset({"decision", "ticket_id", "ticket_queue"})
+    writes = frozenset({"decision", "reasons", "ticket_id", "ticket_queue"})
     allowed_tools = frozenset({"create_ticket"})
 
     def __call__(self, state: AgentState) -> AgentState:
         ticket = self._create_ticket(state)
-        return state.model_copy(
-            update={
-                "decision": ResolutionType.AUTO.value,
-                "ticket_id": ticket.ticket_id,
-                "ticket_queue": ticket.queue,
-            }
+        return finalize(
+            state.model_copy(
+                update={
+                    "decision": ResolutionType.AUTO.value,
+                    "ticket_id": ticket.ticket_id,
+                    "ticket_queue": ticket.queue,
+                }
+            )
         )
 
 
 class L2Node(_TicketNode):
     name = "l2"
     requires = frozenset({"request_id", "client_id", "classification"})
-    writes = frozenset({"decision", "ticket_id", "ticket_queue"})
+    writes = frozenset({"decision", "reasons", "ticket_id", "ticket_queue"})
     allowed_tools = frozenset({"create_ticket", "route_ticket"})
 
     def __call__(self, state: AgentState) -> AgentState:
@@ -82,12 +90,14 @@ class L2Node(_TicketNode):
                 "product": state.classification.category,
             },
         )
-        return state.model_copy(
-            update={
-                "decision": ResolutionType.L2.value,
-                "ticket_id": ticket.ticket_id,
-                "ticket_queue": ticket.queue,
-            }
+        return finalize(
+            state.model_copy(
+                update={
+                    "decision": ResolutionType.L2.value,
+                    "ticket_id": ticket.ticket_id,
+                    "ticket_queue": ticket.queue,
+                }
+            )
         )
 
 
@@ -98,14 +108,6 @@ class EscalatedNode(_TicketNode):
     allowed_tools = frozenset({"create_ticket", "escalate_to_human"})
 
     def __call__(self, state: AgentState) -> AgentState:
-        cause = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
-        if state.safety is not None and state.safety.reasons:
-            reasons = [reason.value for reason in state.safety.reasons]
-        else:
-            reasons = [cause.value]
-        if state.crm_degraded and "crm_degraded" not in reasons:
-            reasons.append("crm_degraded")
-
         ticket = self._create_ticket(state)
         escalated = cast(
             TicketRecord,
@@ -113,7 +115,7 @@ class EscalatedNode(_TicketNode):
                 "escalate_to_human",
                 {
                     "request_id": UUID(state.request_id),
-                    "reason": cause.value,
+                    "reason": _escalation_reason(state),
                     "priority": (
                         state.classification.priority if state.classification else Priority.HIGH
                     ),
@@ -123,13 +125,14 @@ class EscalatedNode(_TicketNode):
                 },
             ),
         )
-        return state.model_copy(
-            update={
-                "decision": ResolutionType.ESCALATED.value,
-                "reasons": reasons,
-                "ticket_id": ticket.ticket_id,
-                "ticket_queue": escalated.queue,
-            }
+        return finalize(
+            state.model_copy(
+                update={
+                    "decision": ResolutionType.ESCALATED.value,
+                    "ticket_id": ticket.ticket_id,
+                    "ticket_queue": escalated.queue,
+                }
+            )
         )
 
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
