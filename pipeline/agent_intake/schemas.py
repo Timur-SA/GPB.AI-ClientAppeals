@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
-from pipeline.DataModels import AttachmentMeta, Channel
+from pipeline.DataModels import AttachmentMeta, Channel, CRMClientContext
 
 
 NonBlankString = Annotated[str, StringConstraints(strict=True, pattern=r"\S")]
@@ -20,11 +20,28 @@ class IncomingMessage(BaseModel):
     thread_id: UUID | None = Field(default=None, description="Omit to start a new thread")
 
 
+class ChannelMessagePayload(BaseModel):
+    """Shared payload used by all five channel gateway routes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(repr=False, description="Original message text")
+    client_id: NonBlankString
+    attachments_meta: list[AttachmentMeta]
+    timestamp: AwareDatetime
+    thread_id: UUID | None = Field(default=None, description="Omit to start a new thread")
+
+
 class AcceptedMessage(BaseModel):
     request_id: UUID
     thread_id: UUID
     decision: str
     reasons: list[str]
+
+
+class CRMReadResponse(BaseModel):
+    context: CRMClientContext
+    crm_degraded: bool
 
 
 class ErrorResponse(BaseModel):
