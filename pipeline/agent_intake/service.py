@@ -10,10 +10,9 @@ from pipeline.DataModels import (
 )
 from pydantic import ValidationError
 
-
+from .crm import MockCRM
 from .history import L2Message, SQLiteHistory
 from .safety import get_attachment_texts, get_safety_reasons
-from .crm import MockCRM
 from .schemas import IncomingMessage
 from .tools import PREPARE_TEXT, PrepareTextResult
 
@@ -52,16 +51,19 @@ class IntakeService:
             text_model=prepared_text.text_model,
         )
 
+        crm_context, crm_degraded = self.crm.get_context(request.client_id)
+        reasons = safety_reasons or ["request_validated"]
+        if crm_degraded:
+            reasons.append("crm_degraded")
         l2_message = L2Message(
             text_l2=prepared_text.text_l2,
             mask_map=prepared_text.mask_map,
             decision=ResolutionType.ESCALATED.value if safety_reasons else READY_FOR_PROCESSING,
-            reasons=safety_reasons or ["request_validated"],
+            reasons=reasons,
         )
         thread_id, history = self.history.append(
             request.client_id, message.thread_id, current, l2_message=l2_message
         )
-        crm_context, crm_degraded = self.crm.get_context(request.client_id)
 
         return AgentState(
             request_id=request.request_id,
@@ -76,7 +78,7 @@ class IntakeService:
             text_l2=l2_message.text_l2,
             mask_map=prepared_text.mask_map,
             decision=l2_message.decision,
-            reasons=l2_message.reasons,
+            reasons=reasons,
             crm_context=crm_context,
             crm_degraded=crm_degraded,
         )
