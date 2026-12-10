@@ -229,3 +229,6 @@ results/**/baseline_errors_*.csv
 # Local API state
 data/*.sqlite3
 data/*.sqlite3-*
+
+# Trained classifier artifacts
+artifacts/
