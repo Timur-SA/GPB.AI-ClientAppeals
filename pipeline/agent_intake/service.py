@@ -2,14 +2,16 @@ from uuid import uuid4
 
 from pipeline.DataModels import AgentState, HistoryMessage, IncomingRequest
 
+from .crm import MockCRM
 from .history import SQLiteHistory
 from .schemas import IncomingMessage
 from .tools import MASK_CONTACTS
 
 
 class IntakeService:
-    def __init__(self, history: SQLiteHistory) -> None:
+    def __init__(self, history: SQLiteHistory, crm: MockCRM | None = None) -> None:
         self.history = history
+        self.crm = crm or MockCRM()
 
     def accept(self, message: IncomingMessage) -> AgentState:
         request = IncomingRequest(
@@ -27,6 +29,7 @@ class IntakeService:
             text_model=prepared_text.text_model,
         )
         thread_id, history = self.history.append(request.client_id, message.thread_id, current)
+        crm_context, crm_degraded = self.crm.get_context(request.client_id)
 
         return AgentState(
             request_id=request.request_id,
@@ -39,6 +42,8 @@ class IntakeService:
             text_raw=request.text,
             text_model=current.text_model,
             mask_map=prepared_text.mask_map,
+            crm_context=crm_context,
+            crm_degraded=crm_degraded,
             decision="ready_for_processing",
-            reasons=["request_validated"],
+            reasons=["request_validated"] + (["crm_degraded"] if crm_degraded else []),
         )
