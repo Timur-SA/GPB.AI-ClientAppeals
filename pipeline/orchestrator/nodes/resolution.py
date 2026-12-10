@@ -4,7 +4,7 @@ from uuid import UUID
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
 from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
 from pipeline.orchestrator.finalize import finalize
-from pipeline.orchestrator.policy import escalation_cause
+from pipeline.orchestrator.policy import escalation_cause, escalation_rule
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
 
@@ -138,4 +138,5 @@ class EscalatedNode(_TicketNode):
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
         details = super().describe(state)
         details["escalation_reason"] = state.reasons[0] if state.reasons else None
+        details["routing_rule"] = escalation_rule(state)
         return details
