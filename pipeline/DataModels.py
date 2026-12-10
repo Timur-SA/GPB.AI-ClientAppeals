@@ -34,6 +34,12 @@ class Priority(str, Enum):
     HIGH = "high"
     CRITICAL = "critical"
 
+class Sentiment(str, Enum):
+    NEGATIVE = "negative"
+    NEUTRAL = "neutral"
+    POSITIVE = "positive"
+    UNKNOWN = "unknown"
+
 class ResolutionType(str, Enum):
     AUTO = "auto"
     L2 = "l2"
@@ -133,7 +139,10 @@ class Classification(BaseModel):
     subcategory: str | None = None
     complexity: Complexity
     priority: Priority
+    sentiment: Sentiment = Sentiment.UNKNOWN
     confidence: float = Field(ge=0, le=1)
+    taxonomy_valid: bool = True
+    source: str = "unknown"
 
 
 class TraceStatus(str, Enum):

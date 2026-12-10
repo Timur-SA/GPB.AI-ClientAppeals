@@ -1,5 +1,7 @@
 from typing import Protocol
 
+from pipeline.classification.sentiment import detect_sentiment
+from pipeline.classification.taxonomy import apply_taxonomy
 from pipeline.DataModels import Classification, Complexity, CRMClientContext, Priority
 
 
@@ -30,6 +32,8 @@ HIGH_PRIORITY_MARKERS = ("блокир", "мошен", "украл", "срочн
 
 
 class KeywordClassifier:
+    source = "keyword_stub"
+
     def classify(self, text: str, context: CRMClientContext | None) -> Classification:
         folded = text.casefold()
         matches = [
@@ -60,10 +64,14 @@ class KeywordClassifier:
         else:
             priority = Priority.NORMAL
 
-        return Classification(
-            category=category,
-            subcategory=subcategory,
-            complexity=complexity,
-            priority=priority,
-            confidence=confidence,
+        return apply_taxonomy(
+            Classification(
+                category=category,
+                subcategory=subcategory,
+                complexity=complexity,
+                priority=priority,
+                sentiment=detect_sentiment(text),
+                confidence=confidence,
+                source="keyword_stub",
+            )
         )
