@@ -1,0 +1,5 @@
+true,pred,count
+cards,fraud_security,1
+payments_transfers,fraud_security,1
+payments_transfers,tariffs_fees,1
+cards,other,1
