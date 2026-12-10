@@ -1,0 +1,6 @@
+true,pred,count
+fraud_report,social_engineering,1
+card_blocked,fraud_report,1
+multi_intent,fee_dispute,1
+app_error,ambiguous,1
+card_blocked,ambiguous,1
