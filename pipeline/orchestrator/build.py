@@ -3,8 +3,9 @@ from typing import Any
 from pipeline.agent_intake.history import SQLiteHistory
 from pipeline.agent_intake.tickets import TicketRepository, TicketTools
 from pipeline.agent_intake.tools import PREPARE_TEXT
+from pipeline.classification.factory import default_classifier
 from pipeline.DataModels import Stage
-from pipeline.orchestrator.classification import Classifier, KeywordClassifier
+from pipeline.orchestrator.classification import Classifier
 from pipeline.orchestrator.engine import Graph
 from pipeline.orchestrator.nodes import (
     AutoNode,
@@ -47,7 +48,7 @@ def build_graph(
             "prepare_text": PREPARE_TEXT,
             "detect_safety_issues": DETECT_SAFETY_ISSUES,
             "enrich_client_context": enrich_client_tool(crm),
-            "classify_request": classify_tool(classifier or KeywordClassifier()),
+            "classify_request": classify_tool(classifier or default_classifier()),
             "create_ticket": ticket_tools.create_ticket,
             "route_ticket": ticket_tools.route_ticket,
             "escalate_to_human": ticket_tools.escalate_to_human,

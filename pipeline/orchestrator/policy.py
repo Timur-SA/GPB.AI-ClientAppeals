@@ -1,3 +1,4 @@
+from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.DataModels import (
     AgentState,
     ClientSegment,
@@ -7,7 +8,6 @@ from pipeline.DataModels import (
     Stage,
 )
 
-CONFIDENCE_THRESHOLD = 0.5
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
     "fraud_security": EscalationReason.FRAUD_OR_SECURITY,
