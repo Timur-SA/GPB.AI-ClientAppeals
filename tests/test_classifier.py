@@ -137,9 +137,9 @@ def test_sentiment_is_detected() -> None:
 
 
 def test_target_columns_cannot_be_used_as_features() -> None:
-    assert FEATURE_COLUMNS == ("text",)
+    assert FEATURE_COLUMNS == ("norm_text",)
     with pytest.raises(FeatureLeakageError):
-        assert_no_target_leakage(("text", "resolution_type"))
+        assert_no_target_leakage(("norm_text", "resolution_type"))
 
 
 def test_training_roundtrip_and_schema(tmp_path: Path) -> None:
@@ -154,7 +154,8 @@ def test_training_roundtrip_and_schema(tmp_path: Path) -> None:
     assert result.sentiment is Sentiment.NEUTRAL
     assert 0 <= result.confidence <= 1
     assert result.taxonomy_valid is True
-    assert classifier.model_version.startswith("sklearn-v1")
+    assert classifier.model_version.startswith("sklearn-v2")
+    assert classifier.artifact.trained_rows == len(TRAIN_FRAME)
 
 
 def test_broken_artifact_raises(tmp_path: Path) -> None:

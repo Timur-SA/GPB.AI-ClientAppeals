@@ -1,6 +1,8 @@
 from collections.abc import Iterable
 
-FEATURE_COLUMNS: tuple[str, ...] = ("text",)
+from pipeline.evaluation.text import normalize_text
+
+FEATURE_COLUMNS: tuple[str, ...] = ("norm_text",)
 
 FORBIDDEN_FEATURE_COLUMNS: frozenset[str] = frozenset(
     {
@@ -28,4 +30,4 @@ def assert_no_target_leakage(columns: Iterable[str]) -> None:
 
 
 def feature_text(text: str) -> str:
-    return " ".join(text.split())
+    return normalize_text(text)
