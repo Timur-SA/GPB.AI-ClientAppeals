@@ -5,20 +5,36 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Body, FastAPI, HTTPException, Request, status
+from fastapi import Body, FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import JSONResponse
 
+from pipeline.DataModels import Channel
+
+from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
+from .crm import MockCRM
+from .gateways import CHANNEL_GATEWAYS
 from .history import SQLiteHistory, ThreadNotFound
 from .schemas import (
     AcceptedMessage,
+    ChannelMessagePayload,
+    CRMReadResponse,
     ErrorResponse,
     FieldValidationError,
     IncomingMessage,
     InvalidRequestResponse,
 )
 from .service import IntakeService
+from .tickets import (
+    EscalateTicketRequest,
+    RouteTicketRequest,
+    TicketCreate,
+    TicketNotFound,
+    TicketRepository,
+    TicketRecord,
+    TicketTools,
+)
 
 
 MESSAGE_EXAMPLES: dict[str, Example] = {
@@ -35,16 +51,27 @@ MESSAGE_EXAMPLES: dict[str, Example] = {
 }
 
 
-def create_app(database_path: Path) -> FastAPI:
+def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAPI:
     history = SQLiteHistory(database_path)
-    service = IntakeService(history)
+    tickets = TicketRepository(database_path)
+    crm = crm_client or MockCRM()
+    service = IntakeService(history, crm)
+    ticket_tools = TicketTools(tickets)
+    batch = BatchProcessor(service)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         history.initialize()
+        tickets.initialize()
         yield
 
     app = FastAPI(title="Assistant Message Intake", version="0.1.1", lifespan=lifespan)
+    app.state.intake_service = service
+    app.state.ticket_repository = tickets
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthcheck() -> dict[str, str]:
+        return {"status": "ok"}
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
@@ -80,6 +107,96 @@ def create_app(database_path: Path) -> FastAPI:
             decision=state.decision,
             reasons=state.reasons,
         )
+
+    @app.post(
+        "/v1/channels/{channel}/messages",
+        status_code=status.HTTP_201_CREATED,
+        response_model=AcceptedMessage,
+        summary="Принять сообщение через шлюз канала",
+        responses={
+            404: {"model": ErrorResponse, "description": "Диалог недоступен или не найден"},
+            422: {"model": InvalidRequestResponse, "description": "Ошибка во входных данных"},
+        },
+    )
+    def accept_channel_message(channel: Channel, payload: ChannelMessagePayload) -> AcceptedMessage:
+        message = CHANNEL_GATEWAYS[channel].normalize(payload.model_dump(mode="json"))
+        try:
+            state = service.accept(message)
+        except ThreadNotFound as error:
+            raise HTTPException(status_code=404, detail="Thread not found") from error
+        return AcceptedMessage(
+            request_id=UUID(state.request_id),
+            thread_id=state.thread_id,
+            decision=state.decision,
+            reasons=state.reasons,
+        )
+
+    @app.get("/v1/crm/{client_id}", response_model=CRMReadResponse, summary="Получить контекст CRM")
+    def read_crm_context(client_id: str) -> CRMReadResponse:
+        context, crm_degraded = crm.get_context(client_id)
+        return CRMReadResponse(context=context, crm_degraded=crm_degraded)
+
+    @app.post(
+        "/v1/batch",
+        response_model=BatchResponse,
+        summary="Принять пакет CSV или JSONL",
+        responses={413: {"model": ErrorResponse, "description": "В пакете больше 500 записей"}},
+    )
+    def accept_batch(payload: BatchRequest) -> BatchResponse:
+        try:
+            return batch.process(payload)
+        except BatchTooLarge as error:
+            raise HTTPException(status_code=413, detail="Batch limit is 500 records") from error
+
+    @app.post(
+        "/v1/tickets",
+        response_model=TicketRecord,
+        summary="Создать тикет идемпотентно по request_id",
+    )
+    def create_ticket(payload: TicketCreate, response: Response) -> TicketRecord:
+        result = ticket_tools.create_ticket.invoke(payload.model_dump(mode="python"))
+        response.status_code = status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
+        return TicketRecord(**result.model_dump(exclude={"created"}))
+
+    @app.post(
+        "/v1/tickets/{request_id}/route",
+        response_model=TicketRecord,
+        summary="Направить тикет в продуктовую очередь",
+        responses={404: {"model": ErrorResponse, "description": "Тикет не найден"}},
+    )
+    def route_ticket(request_id: UUID, payload: RouteTicketRequest) -> TicketRecord:
+        try:
+            return ticket_tools.route_ticket.invoke(
+                {"request_id": request_id, "product": payload.product}
+            )
+        except TicketNotFound as error:
+            raise HTTPException(status_code=404, detail="Ticket not found") from error
+
+    @app.post(
+        "/v1/tickets/{request_id}/escalate",
+        response_model=TicketRecord,
+        summary="Передать тикет специалисту с причиной эскалации",
+        responses={404: {"model": ErrorResponse, "description": "Тикет не найден"}},
+    )
+    def escalate_ticket(request_id: UUID, payload: EscalateTicketRequest) -> TicketRecord:
+        try:
+            return ticket_tools.escalate_to_human.invoke(
+                {"request_id": request_id, **payload.model_dump(mode="python")}
+            )
+        except TicketNotFound as error:
+            raise HTTPException(status_code=404, detail="Ticket not found") from error
+
+    @app.get(
+        "/v1/tickets/{request_id}",
+        response_model=TicketRecord,
+        summary="Получить тикет по request_id",
+        responses={404: {"model": ErrorResponse, "description": "Тикет не найден"}},
+    )
+    def get_ticket(request_id: UUID) -> TicketRecord:
+        try:
+            return tickets.get(request_id)
+        except TicketNotFound as error:
+            raise HTTPException(status_code=404, detail="Ticket not found") from error
 
     return app
 

@@ -10,15 +10,18 @@ from pipeline.DataModels import (
 )
 from pydantic import ValidationError
 
+
 from .history import L2Message, SQLiteHistory
 from .safety import get_attachment_texts, get_safety_reasons
+from .crm import MockCRM
 from .schemas import IncomingMessage
 from .tools import PREPARE_TEXT, PrepareTextResult
 
 
 class IntakeService:
-    def __init__(self, history: SQLiteHistory) -> None:
+    def __init__(self, history: SQLiteHistory, crm: MockCRM | None = None) -> None:
         self.history = history
+        self.crm = crm or MockCRM()
 
     def accept(self, message: IncomingMessage) -> AgentState:
         request = IncomingRequest(
@@ -48,6 +51,7 @@ class IntakeService:
             timestamp=request.created_at,
             text_model=prepared_text.text_model,
         )
+
         l2_message = L2Message(
             text_l2=prepared_text.text_l2,
             mask_map=prepared_text.mask_map,
@@ -57,6 +61,7 @@ class IntakeService:
         thread_id, history = self.history.append(
             request.client_id, message.thread_id, current, l2_message=l2_message
         )
+        crm_context, crm_degraded = self.crm.get_context(request.client_id)
 
         return AgentState(
             request_id=request.request_id,
@@ -72,4 +77,6 @@ class IntakeService:
             mask_map=prepared_text.mask_map,
             decision=l2_message.decision,
             reasons=l2_message.reasons,
+            crm_context=crm_context,
+            crm_degraded=crm_degraded,
         )

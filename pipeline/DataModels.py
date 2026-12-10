@@ -73,14 +73,29 @@ class IncomingRequest(BaseModel):
     text: str
     attachments_meta: list[AttachmentMeta] = Field(default_factory=list)
 
+class CRMOpenTicket(BaseModel):
+    ticket_id: str
+    subject: str
+    product: str
+    status: str
+
+
+class CRMRecentAppeal(BaseModel):
+    request_id: str
+    timestamp: AwareDatetime
+    summary: str
+
+
 class CRMClientContext(BaseModel):
     client_id: str
     client_name: Optional[str] = None
     client_segment: ClientSegment = ClientSegment.MASS
     tenure_months: int = 0
     active_products: list[str] = Field(default_factory=list)
+    open_tickets: list[CRMOpenTicket] = Field(default_factory=list)
     open_tickets_count: int = 0
     recent_requests_summary: list[str] = Field(default_factory=list)
+    latest_appeals: list[CRMRecentAppeal] = Field(default_factory=list)
     is_enriched: bool = True  # False, если CRM ответила таймаутом (Circuit Breaker)
 
 
@@ -102,5 +117,7 @@ class AgentState(BaseModel):
     text_model: str = Field(repr=False)
     text_l2: str | None = Field(default=None, repr=False)
     mask_map: dict[str, str] = Field(repr=False)
+    crm_context: CRMClientContext
+    crm_degraded: bool = False
     decision: str
     reasons: list[str]
