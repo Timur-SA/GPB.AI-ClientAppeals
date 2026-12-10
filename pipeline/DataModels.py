@@ -147,6 +147,7 @@ class TraceEvent(BaseModel):
     edge: Stage | None = None
     started_at: AwareDatetime
     duration_ms: float
+    is_stub: bool = False
     details: dict[str, JsonValue] = Field(default_factory=dict)
 
 
@@ -169,6 +170,7 @@ class AgentState(BaseModel):
     safety: SafetyVerdict | None = None
     classification: Classification | None = None
     ticket_id: UUID | None = None
+    ticket_queue: str | None = None
     decision: str
     reasons: list[str]
     stage: Stage = Stage.INTAKE

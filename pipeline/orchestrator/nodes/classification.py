@@ -2,10 +2,12 @@ from typing import cast
 
 from pipeline.DataModels import AgentState
 from pipeline.orchestrator.tools import ClassifyResult, ToolBox
+from pydantic import JsonValue
 
 
 class ClassificationNode:
     name = "classification"
+    is_stub = True
     requires = frozenset({"text_model"})
     writes = frozenset({"classification"})
     allowed_tools = frozenset({"classify_request"})
@@ -22,3 +24,16 @@ class ClassificationNode:
             ),
         )
         return state.model_copy(update={"classification": result.classification})
+
+    def describe(self, state: AgentState) -> dict[str, JsonValue]:
+        classification = state.classification
+        if classification is None:
+            return {"source": "keyword_stub"}
+        return {
+            "source": "keyword_stub",
+            "category": classification.category,
+            "subcategory": classification.subcategory,
+            "complexity": classification.complexity.value,
+            "priority": classification.priority.value,
+            "confidence": classification.confidence,
+        }
