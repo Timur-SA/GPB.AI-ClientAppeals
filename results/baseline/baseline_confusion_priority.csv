@@ -1,0 +1,5 @@
+,critical,high,low,normal
+critical,4,0,0,0
+high,0,8,0,2
+low,0,0,7,1
+normal,0,0,0,19
