@@ -30,7 +30,7 @@ def test_crm_timeout_is_marked_in_reasons_and_state(tmp_path: Path) -> None:
 
     state = service.accept(incoming_message())
 
-    assert state.decision == "ready_for_processing"
+    assert state.decision == "auto"
     assert state.crm_degraded is True
     assert state.crm_context is not None
     assert state.crm_context.is_enriched is False

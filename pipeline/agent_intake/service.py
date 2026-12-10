@@ -1,84 +1,61 @@
 from uuid import uuid4
 
-from pipeline.DataModels import (
-    READY_FOR_PROCESSING,
-    AgentState,
-    EscalationReason,
-    HistoryMessage,
-    IncomingRequest,
-    ResolutionType,
-)
-from pydantic import ValidationError
-
-from .crm import MockCRM
-from .history import L2Message, SQLiteHistory
-from .safety import get_attachment_texts, get_safety_reasons
-from .schemas import IncomingMessage
-from .tools import PREPARE_TEXT, PrepareTextResult
+from pipeline.agent_intake.crm import MockCRM
+from pipeline.agent_intake.history import L2Message, SQLiteHistory
+from pipeline.agent_intake.schemas import IncomingMessage
+from pipeline.agent_intake.tickets import TicketRepository
+from pipeline.DataModels import PENDING_DECISION, AgentState
+from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.engine import Graph
+from pipeline.orchestrator.traces import TraceRepository
 
 
 class IntakeService:
-    def __init__(self, history: SQLiteHistory, crm: MockCRM | None = None) -> None:
+    def __init__(
+        self,
+        history: SQLiteHistory,
+        crm: MockCRM | None = None,
+        *,
+        graph: Graph | None = None,
+        traces: TraceRepository | None = None,
+    ) -> None:
         self.history = history
         self.crm = crm or MockCRM()
+        self.graph = graph or build_graph(
+            history=history,
+            crm=self.crm,
+            tickets=TicketRepository(history.path),
+        )
+        self.traces = traces
 
     def accept(self, message: IncomingMessage) -> AgentState:
-        request = IncomingRequest(
+        state = AgentState(
             request_id=str(uuid4()),
+            thread_id=message.thread_id,
             channel=message.channel,
-            created_at=message.timestamp,
             client_id=message.client_id,
-            text=message.text,
             attachments_meta=message.attachments_meta,
+            timestamp=message.timestamp,
+            history=[],
+            text_raw=message.text,
+            text_model="",
+            mask_map={},
+            decision=PENDING_DECISION,
+            reasons=[],
         )
-        try:
-            attachment_texts = get_attachment_texts(request)
-            source_text = request.text + "".join(
-                f"\n\nВложение {index}:\n{text}" for index, text in enumerate(attachment_texts, 1)
-            )
-            prepared_text = PREPARE_TEXT.invoke({"text": source_text})
-            safety_reasons = get_safety_reasons(
-                request, attachment_texts, has_sensitive_data=prepared_text.has_sensitive_data
-            )
-        except ValidationError, RuntimeError:
-            prepared_text = PrepareTextResult(
-                text_model="", text_l2="[Текст не проверен]", mask_map={}
-            )
-            safety_reasons = [EscalationReason.SYSTEM_FALLBACK.value]
-        current = HistoryMessage(
-            request_id=request.request_id,
-            timestamp=request.created_at,
-            text_model=prepared_text.text_model,
-        )
+        final = self.graph.run(state)
+        if final.thread_id is None:
+            raise RuntimeError("intake node did not resolve thread_id")
 
-        crm_context, crm_degraded = self.crm.get_context(request.client_id)
-        reasons = safety_reasons or ["request_validated"]
-        if crm_degraded:
-            reasons.append("crm_degraded")
-        l2_message = L2Message(
-            text_l2=prepared_text.text_l2,
-            mask_map=prepared_text.mask_map,
-            decision=ResolutionType.ESCALATED.value if safety_reasons else READY_FOR_PROCESSING,
-            reasons=reasons,
+        self.history.update_l2(
+            final.request_id,
+            L2Message(
+                text_l2=final.text_l2 or "",
+                mask_map=final.mask_map,
+                decision=final.decision,
+                reasons=final.reasons,
+            ),
         )
-        thread_id, history = self.history.append(
-            request.client_id, message.thread_id, current, l2_message=l2_message
-        )
-
-        return AgentState(
-            request_id=request.request_id,
-            thread_id=thread_id,
-            channel=request.channel,
-            client_id=request.client_id,
-            attachments_meta=request.attachments_meta,
-            timestamp=current.timestamp,
-            history=history,
-            text_raw=request.text,
-            text_model=current.text_model,
-            text_l2=l2_message.text_l2,
-            mask_map=prepared_text.mask_map,
-            decision=l2_message.decision,
-            reasons=reasons,
-            crm_context=crm_context,
-            crm_degraded=crm_degraded,
-        )
+        if self.traces is not None:
+            self.traces.save(final)
+        return final

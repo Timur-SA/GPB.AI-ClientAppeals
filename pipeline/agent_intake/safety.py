@@ -2,7 +2,7 @@ import re
 from collections import Counter
 from unicodedata import normalize
 
-from pipeline.DataModels import EscalationReason, IncomingRequest
+from pipeline.DataModels import AttachmentMeta, EscalationReason, IncomingRequest
 
 from .tools import REDACTION_PATTERN, TAG_PATTERN
 
@@ -74,9 +74,13 @@ def _has_visible_text(text: str) -> bool:
 
 
 def get_attachment_texts(request: IncomingRequest) -> list[str]:
+    return attachment_texts_for(request.attachments_meta)
+
+
+def attachment_texts_for(attachments_meta: list[AttachmentMeta]) -> list[str]:
     return [
         attachment.extracted_text
-        for attachment in request.attachments_meta
+        for attachment in attachments_meta
         if attachment.has_extracted_text
         and attachment.extracted_text is not None
         and _has_visible_text(attachment.extracted_text)
@@ -107,7 +111,22 @@ def _has_unsupported_language(text: str) -> bool:
 def get_safety_reasons(
     request: IncomingRequest, attachment_texts: list[str], *, has_sensitive_data: bool
 ) -> list[str]:
-    message = normalize("NFKC", request.text).strip()
+    return get_text_safety_reasons(
+        request.text,
+        request.attachments_meta,
+        attachment_texts,
+        has_sensitive_data=has_sensitive_data,
+    )
+
+
+def get_text_safety_reasons(
+    text: str,
+    attachments_meta: list[AttachmentMeta],
+    attachment_texts: list[str],
+    *,
+    has_sensitive_data: bool,
+) -> list[str]:
+    message = normalize("NFKC", text).strip()
     normalized_texts = [message, *(normalize("NFKC", text) for text in attachment_texts)]
     folded_texts = [text.casefold() for text in normalized_texts]
     direct_texts = [REPORTED_QUOTE_PATTERN.sub(" ", text) for text in folded_texts]
@@ -118,11 +137,11 @@ def get_safety_reasons(
         or ATTACHED_DOCUMENT_REQUEST.search(folded_texts[0]) is not None
     )
     missing_attachment_text = not attachment_texts or len(attachment_texts) < len(
-        request.attachments_meta
+        attachments_meta
     )
     reasons: list[str] = []
 
-    if not has_message and not request.attachments_meta:
+    if not has_message and not attachments_meta:
         reasons.append(EscalationReason.EMPTY_MESSAGE.value)
     elif depends_on_attachment and missing_attachment_text:
         reasons.append(EscalationReason.ATTACHMENT_REQUIRED.value)

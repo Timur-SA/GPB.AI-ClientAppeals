@@ -1,12 +1,11 @@
-from enum import Enum
 from datetime import datetime
-from typing import Optional
+from enum import Enum
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, Field
-
+from pydantic import AwareDatetime, BaseModel, Field, JsonValue
 
 READY_FOR_PROCESSING = "ready_for_processing"
+PENDING_DECISION = "pending"
 
 
 # Enums
@@ -40,6 +39,22 @@ class ResolutionType(str, Enum):
     L2 = "l2"
     ESCALATED = "escalated"
 
+
+ACCEPTED_DECISIONS = frozenset(
+    {ResolutionType.AUTO.value, ResolutionType.L2.value, READY_FOR_PROCESSING}
+)
+
+
+class Stage(str, Enum):
+    INTAKE = "intake"
+    CRM = "crm"
+    SAFETY = "safety"
+    CLASSIFICATION = "classification"
+    AUTO = "auto"
+    L2 = "l2"
+    ESCALATED = "escalated"
+
+
 class EscalationReason(str, Enum):
     EMPTY_MESSAGE = "empty_message"
     SPAM = "spam"
@@ -63,7 +78,7 @@ class AttachmentMeta(BaseModel):
     mime_type: str
     size_bytes: int
     has_extracted_text: bool = False
-    extracted_text: Optional[str] = None
+    extracted_text: str | None = None
 
 class IncomingRequest(BaseModel):
     request_id: str
@@ -88,7 +103,7 @@ class CRMRecentAppeal(BaseModel):
 
 class CRMClientContext(BaseModel):
     client_id: str
-    client_name: Optional[str] = None
+    client_name: str | None = None
     client_segment: ClientSegment = ClientSegment.MASS
     tenure_months: int = 0
     active_products: list[str] = Field(default_factory=list)
@@ -105,9 +120,39 @@ class HistoryMessage(BaseModel):
     text_model: str = Field(repr=False)
 
 
+class SafetyVerdict(BaseModel):
+    reasons: list[EscalationReason] = Field(default_factory=list)
+
+    @property
+    def blocks(self) -> bool:
+        return bool(self.reasons)
+
+
+class Classification(BaseModel):
+    category: str
+    subcategory: str | None = None
+    complexity: Complexity
+    priority: Priority
+    confidence: float = Field(ge=0, le=1)
+
+
+class TraceStatus(str, Enum):
+    OK = "ok"
+    ERROR = "error"
+
+
+class TraceEvent(BaseModel):
+    node: Stage
+    status: TraceStatus = TraceStatus.OK
+    edge: Stage | None = None
+    started_at: AwareDatetime
+    duration_ms: float
+    details: dict[str, JsonValue] = Field(default_factory=dict)
+
+
 class AgentState(BaseModel):
     request_id: str
-    thread_id: UUID
+    thread_id: UUID | None = None
     channel: Channel
     client_id: str
     attachments_meta: list[AttachmentMeta] = Field(repr=False)
@@ -117,7 +162,14 @@ class AgentState(BaseModel):
     text_model: str = Field(repr=False)
     text_l2: str | None = Field(default=None, repr=False)
     mask_map: dict[str, str] = Field(repr=False)
-    crm_context: CRMClientContext
+    has_sensitive_data: bool = False
+    intake_degraded: bool = False
+    crm_context: CRMClientContext | None = None
     crm_degraded: bool = False
+    safety: SafetyVerdict | None = None
+    classification: Classification | None = None
+    ticket_id: UUID | None = None
     decision: str
     reasons: list[str]
+    stage: Stage = Stage.INTAKE
+    trace: list[TraceEvent] = Field(default_factory=list, repr=False)

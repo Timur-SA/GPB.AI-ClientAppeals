@@ -1,0 +1,31 @@
+from typing import cast
+
+from pipeline.DataModels import AgentState
+from pipeline.orchestrator.tools import EnrichClientResult, ToolBox
+
+
+class CrmNode:
+    name = "crm"
+    requires = frozenset({"client_id"})
+    writes = frozenset({"crm_context", "crm_degraded", "reasons"})
+    allowed_tools = frozenset({"enrich_client_context"})
+
+    def __init__(self, tools: ToolBox) -> None:
+        self.tools = tools
+
+    def __call__(self, state: AgentState) -> AgentState:
+        result = cast(
+            EnrichClientResult,
+            self.tools.invoke("enrich_client_context", {"client_id": state.client_id}),
+        )
+        reasons = list(state.reasons)
+        if result.degraded and "crm_degraded" not in reasons:
+            reasons.append("crm_degraded")
+
+        return state.model_copy(
+            update={
+                "crm_context": result.context,
+                "crm_degraded": result.degraded,
+                "reasons": reasons,
+            }
+        )

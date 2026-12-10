@@ -1,10 +1,8 @@
 from typing import Annotated
 from uuid import UUID
 
+from pipeline.DataModels import AttachmentMeta, Channel, CRMClientContext, TraceEvent
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
-
-from pipeline.DataModels import AttachmentMeta, Channel, CRMClientContext
-
 
 NonBlankString = Annotated[str, StringConstraints(strict=True, pattern=r"\S")]
 
@@ -42,6 +40,14 @@ class AcceptedMessage(BaseModel):
 class CRMReadResponse(BaseModel):
     context: CRMClientContext
     crm_degraded: bool
+
+
+class TraceResponse(BaseModel):
+    request_id: UUID
+    thread_id: UUID
+    decision: str
+    reasons: list[str]
+    trace: list[TraceEvent]
 
 
 class ErrorResponse(BaseModel):

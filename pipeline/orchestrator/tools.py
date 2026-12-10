@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from pipeline.agent_intake import safety
+from pipeline.agent_intake.tools import Tool
+from pipeline.DataModels import AttachmentMeta, Classification, CRMClientContext, EscalationReason
+from pipeline.orchestrator.classification import Classifier
+from pydantic import BaseModel, ConfigDict, Field
+
+FORBIDDEN_TOOLS = frozenset(
+    {
+        "execute_transfer",
+        "move_money",
+        "block_card",
+        "unblock_card",
+        "change_limit",
+        "close_product",
+        "update_personal_data",
+        "confirm_operation",
+        "kyc_check",
+    }
+)
+
+
+class ToolPolicyError(RuntimeError):
+    pass
+
+
+class ForbiddenToolError(ToolPolicyError):
+    pass
+
+
+class UnknownToolError(ToolPolicyError):
+    pass
+
+
+class DetectSafetyArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(repr=False)
+    attachments_meta: list[AttachmentMeta] = Field(default_factory=list)
+    attachment_texts: list[str] = Field(default_factory=list, repr=False)
+    has_sensitive_data: bool = False
+
+
+class DetectSafetyResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reasons: list[EscalationReason] = Field(default_factory=list)
+
+
+def detect_safety(arguments: DetectSafetyArguments) -> Mapping[str, object]:
+    reasons = safety.get_text_safety_reasons(
+        arguments.text,
+        arguments.attachments_meta,
+        arguments.attachment_texts,
+        has_sensitive_data=arguments.has_sensitive_data,
+    )
+    return {"reasons": [EscalationReason(reason) for reason in reasons]}
+
+
+DETECT_SAFETY_ISSUES = Tool(
+    DetectSafetyArguments, DetectSafetyResult, detect_safety
+)
+
+
+class EnrichClientArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: str
+
+
+class EnrichClientResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    context: CRMClientContext
+    degraded: bool
+
+
+def enrich_client_tool(crm: Any) -> Tool[EnrichClientArguments, EnrichClientResult]:
+    def handler(arguments: EnrichClientArguments) -> Mapping[str, object]:
+        context, degraded = crm.get_context(arguments.client_id)
+        return {"context": context, "degraded": degraded}
+
+    return Tool(EnrichClientArguments, EnrichClientResult, handler)
+
+
+class ClassifyArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(repr=False)
+    context: CRMClientContext | None = None
+
+
+class ClassifyResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    classification: Classification
+
+
+def classify_tool(classifier: Classifier) -> Tool[ClassifyArguments, ClassifyResult]:
+    def handler(arguments: ClassifyArguments) -> Mapping[str, object]:
+        classification = classifier.classify(arguments.text, arguments.context)
+        return {"classification": classification}
+
+    return Tool(ClassifyArguments, ClassifyResult, handler)
+
+
+class ToolBox:
+    def __init__(self, owner: str, allowed: frozenset[str], tools: Mapping[str, Tool[Any, Any]]) -> None:
+        self.owner = owner
+        self.allowed = allowed
+        self._tools = tools
+
+    def invoke(self, name: str, arguments: Mapping[str, object]) -> BaseModel:
+        if name not in self.allowed:
+            raise ForbiddenToolError(f"{self.owner} is not allowed to call {name}")
+        return self._tools[name].invoke(arguments)
+
+
+class ToolRegistry:
+    def __init__(self, tools: Mapping[str, Tool[Any, Any]]) -> None:
+        forbidden = FORBIDDEN_TOOLS & set(tools)
+        if forbidden:
+            raise ForbiddenToolError(f"registry contains forbidden tools: {sorted(forbidden)}")
+        self._tools = dict(tools)
+
+    @property
+    def names(self) -> frozenset[str]:
+        return frozenset(self._tools)
+
+    def toolbox(self, owner: str, allowed: frozenset[str]) -> ToolBox:
+        unknown = allowed - self.names
+        if unknown:
+            raise UnknownToolError(f"{owner} references unknown tools: {sorted(unknown)}")
+        return ToolBox(owner, allowed, self._tools)
