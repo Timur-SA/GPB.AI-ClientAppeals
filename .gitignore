@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+/.gigatool
+results/**/baseline_predictions_*.csv
+results/**/baseline_errors_*.csv
