@@ -8,6 +8,17 @@ from pipeline.orchestrator.policy import escalation_cause
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
 
+CATEGORY_PRODUCTS = {
+    "credits": "loans",
+    "account_info": "accounts",
+    "payments_transfers": "payments",
+}
+
+
+def _ticket_product(state: AgentState) -> str:
+    category = state.classification.category if state.classification else "other"
+    return CATEGORY_PRODUCTS.get(category, category)
+
 
 def _escalation_reason(state: AgentState) -> str:
     cause = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
@@ -39,7 +50,7 @@ class _TicketNode:
                 {
                     "request_id": UUID(state.request_id),
                     "client_id": state.client_id,
-                    "product": classification.category if classification else "other",
+                    "product": _ticket_product(state),
                     "priority": classification.priority if classification else Priority.HIGH,
                     "entities": {},
                     "summary": _ticket_summary(state),
@@ -87,7 +98,7 @@ class L2Node(_TicketNode):
             "route_ticket",
             {
                 "request_id": UUID(state.request_id),
-                "product": state.classification.category,
+                "product": _ticket_product(state),
             },
         )
         return finalize(

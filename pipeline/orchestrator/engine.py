@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from time import perf_counter
 from typing import Protocol
 
+from pipeline.agent_intake.history import ThreadNotFound
 from pipeline.DataModels import (
     AgentState,
     EscalationReason,
@@ -73,8 +74,12 @@ class Graph:
 
             try:
                 updated = node(current)
+            except ThreadNotFound:
+                raise
             except Exception as error:
-                current = self._recover(current, started_at, perf_counter() - started, error)
+                current = self._recover(
+                    current, started_at, (perf_counter() - started) * 1000, error
+                )
                 continue
 
             duration_ms = (perf_counter() - started) * 1000
@@ -85,7 +90,9 @@ class Graph:
             changed = self._changed_fields(before, updated.model_dump())
             unexpected = changed - node.writes - {"stage"}
             if unexpected:
-                raise ContractViolation(f"{node.name} wrote undeclared fields: {sorted(unexpected)}")
+                raise ContractViolation(
+                    f"{node.name} wrote undeclared fields: {sorted(unexpected)}"
+                )
 
             outgoing = self.edges[current.stage]
             details: dict[str, JsonValue] = {
@@ -142,19 +149,13 @@ class Graph:
 
     @staticmethod
     def _check_requirements(node: Node, state: AgentState) -> None:
-        missing = sorted(
-            name for name in node.requires if getattr(state, name, None) is None
-        )
+        missing = sorted(name for name in node.requires if getattr(state, name, None) is None)
         if missing:
             raise MissingRequirement(f"{node.name} requires {missing}")
 
     @staticmethod
     def _changed_fields(before: dict, after: dict) -> set[str]:
-        return {
-            key
-            for key in before.keys() | after.keys()
-            if before.get(key) != after.get(key)
-        }
+        return {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
 
     def _validate(self) -> None:
         if self.start not in self.nodes:
