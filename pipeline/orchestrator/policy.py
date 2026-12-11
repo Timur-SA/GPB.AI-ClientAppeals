@@ -1,4 +1,9 @@
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from pipeline.classification.config import CONFIDENCE_THRESHOLD
+from pipeline.classification.taxonomy import CATEGORIES
 from pipeline.DataModels import (
     AgentState,
     ClientSegment,
@@ -7,6 +12,7 @@ from pipeline.DataModels import (
     Priority,
     Stage,
 )
+from pipeline.orchestrator.entities import has_large_amount
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -17,35 +23,185 @@ CATEGORY_REASONS = {
     "credits": EscalationReason.FINANCIAL_ACTION,
     "payments_transfers": EscalationReason.FINANCIAL_ACTION,
 }
+FRAUD_MARKERS = ("мошен", "украл", "взлом", "потерял карт", "социальная инженерия")
+LEGAL_PATTERN = re.compile(
+    r"\b(?:жалоб\w*|претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
+    r"иск(?:а|у|ом|е|и|ов|ам|ами|ах)?|юрист\w*|угроз\w*|угрож\w*|"
+    r"роспотреб\w*|прокуратур\w*|законодательств\w*)\b|по закону",
+    re.IGNORECASE,
+)
+ADVICE_PATTERN = re.compile(
+    r"\b(?:посоветуйте|стоит ли|что выгоднее|какой вклад выгодн\w*|"
+    r"налогов\w* консультац\w*|юридическ\w* консультац\w*|"
+    r"финансов\w* консультац\w*)",
+    re.IGNORECASE,
+)
+FINANCIAL_ACTION_MARKERS = (
+    "верните",
+    "возврат",
+    "спишите",
+    "заблокируйте",
+    "разблокируйте",
+    "измените лимит",
+    "изменить лимит",
+    "увеличьте лимит",
+    "закройте вклад",
+    "закрыть вклад",
+    "переведите",
+    "оформите кредит",
+    "оформить кредит",
+    "измените персональные данные",
+)
 
 
-def escalation_cause(state: AgentState) -> EscalationReason | None:
+@dataclass(frozen=True)
+class RoutingDecision:
+    rule: str
+    reason: EscalationReason
+
+
+@dataclass(frozen=True)
+class RoutingRule:
+    name: str
+    decide: Callable[[AgentState], EscalationReason | None]
+
+
+def _contains(text: str, markers: tuple[str, ...]) -> bool:
+    return any(marker in text for marker in markers)
+
+
+def _intake_degraded(state: AgentState) -> EscalationReason | None:
+    return EscalationReason.SYSTEM_FALLBACK if state.intake_degraded else None
+
+
+def _safety_gate(state: AgentState) -> EscalationReason | None:
     if state.safety is not None and state.safety.reasons:
         return state.safety.reasons[0]
-    if state.intake_degraded:
-        return EscalationReason.SYSTEM_FALLBACK
+    return None
 
+
+def _fraud(state: AgentState) -> EscalationReason | None:
     classification = state.classification
-    if classification is None:
-        return EscalationReason.SYSTEM_FALLBACK
-    if not classification.taxonomy_valid:
-        return EscalationReason.LOW_CONFIDENCE
-    if classification.confidence < CONFIDENCE_THRESHOLD:
-        return EscalationReason.LOW_CONFIDENCE
-    if classification.category == "other":
+    if classification is not None and classification.category == "fraud_security":
+        return EscalationReason.FRAUD_OR_SECURITY
+    if _contains(state.text_raw.casefold(), FRAUD_MARKERS):
+        return EscalationReason.FRAUD_OR_SECURITY
+    return None
+
+
+def _complaint_or_legal(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and classification.category == "complaint":
+        return EscalationReason.COMPLAINT_OR_LEGAL
+    if LEGAL_PATTERN.search(state.text_raw):
+        return EscalationReason.COMPLAINT_OR_LEGAL
+    return None
+
+
+def _financial_action(state: AgentState) -> EscalationReason | None:
+    if _contains(state.text_raw.casefold(), FINANCIAL_ACTION_MARKERS):
+        return EscalationReason.FINANCIAL_ACTION
+    return None
+
+
+def _personal_advice(state: AgentState) -> EscalationReason | None:
+    if ADVICE_PATTERN.search(state.text_raw):
         return EscalationReason.OUT_OF_DOMAIN
-    if classification.complexity is Complexity.ESCALATION:
+    return None
+
+
+def _invalid_taxonomy(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and not classification.taxonomy_valid:
+        return EscalationReason.LOW_CONFIDENCE
+    return None
+
+
+def _missing_classification(state: AgentState) -> EscalationReason | None:
+    return EscalationReason.SYSTEM_FALLBACK if state.classification is None else None
+
+
+def _complexity_escalation(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and classification.complexity is Complexity.ESCALATION:
         return CATEGORY_REASONS.get(
             classification.category, EscalationReason.COMPLAINT_OR_LEGAL
         )
+    return None
+
+
+def _vip_segment(state: AgentState) -> EscalationReason | None:
     if (
         state.crm_context is not None
         and state.crm_context.client_segment in HUMAN_SEGMENTS
     ):
         return EscalationReason.VIP_OR_LARGE_AMOUNT
-    if classification.priority is Priority.CRITICAL:
+    return None
+
+
+def _large_amount(state: AgentState) -> EscalationReason | None:
+    if has_large_amount(state.text_raw):
+        return EscalationReason.VIP_OR_LARGE_AMOUNT
+    return None
+
+
+def _low_confidence(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and classification.confidence < CONFIDENCE_THRESHOLD:
+        return EscalationReason.LOW_CONFIDENCE
+    return None
+
+
+def _out_of_domain(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and (
+        classification.category == "other" or classification.category not in CATEGORIES
+    ):
+        return EscalationReason.OUT_OF_DOMAIN
+    return None
+
+
+def _critical_priority(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and classification.priority is Priority.CRITICAL:
         return EscalationReason.FINANCIAL_ACTION
     return None
+
+
+RULES: tuple[RoutingRule, ...] = (
+    RoutingRule("intake_degraded", _intake_degraded),
+    RoutingRule("safety_gate", _safety_gate),
+    RoutingRule("fraud_or_security", _fraud),
+    RoutingRule("complaint_or_legal", _complaint_or_legal),
+    RoutingRule("financial_action", _financial_action),
+    RoutingRule("personal_advice", _personal_advice),
+    RoutingRule("missing_classification", _missing_classification),
+    RoutingRule("invalid_taxonomy", _invalid_taxonomy),
+    RoutingRule("complexity_escalation", _complexity_escalation),
+    RoutingRule("vip_segment", _vip_segment),
+    RoutingRule("large_amount", _large_amount),
+    RoutingRule("low_confidence", _low_confidence),
+    RoutingRule("out_of_domain", _out_of_domain),
+    RoutingRule("critical_priority", _critical_priority),
+)
+
+
+def evaluate_rules(state: AgentState) -> RoutingDecision | None:
+    for rule in RULES:
+        reason = rule.decide(state)
+        if reason is not None:
+            return RoutingDecision(rule=rule.name, reason=reason)
+    return None
+
+
+def escalation_cause(state: AgentState) -> EscalationReason | None:
+    decision = evaluate_rules(state)
+    return decision.reason if decision is not None else None
+
+
+def escalation_rule(state: AgentState) -> str | None:
+    decision = evaluate_rules(state)
+    return decision.rule if decision is not None else None
 
 
 def resolve(state: AgentState) -> Stage:
