@@ -31,6 +31,8 @@ def escalation_cause(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is None:
         return EscalationReason.SYSTEM_FALLBACK
+    if not classification.taxonomy_valid:
+        return EscalationReason.LOW_CONFIDENCE
     if classification.confidence < CONFIDENCE_THRESHOLD:
         return EscalationReason.LOW_CONFIDENCE
     if classification.category == "other":
