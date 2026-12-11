@@ -229,6 +229,20 @@ class OutOfDomainClassifier:
         )
 
 
+class InvalidTaxonomyClassifier:
+    def classify(self, text: str, context: object = None) -> Classification:
+        return Classification(
+            category="cards",
+            subcategory=None,
+            complexity=Complexity.SIMPLE,
+            priority=Priority.NORMAL,
+            sentiment=Sentiment.NEUTRAL,
+            confidence=0.9,
+            taxonomy_valid=False,
+            source="test",
+        )
+
+
 def test_low_confidence_goes_to_human(tmp_path: Path) -> None:
     final = run_with_classifier(tmp_path, LowConfidenceClassifier(), "Где взять выписку?")
 
@@ -241,3 +255,12 @@ def test_out_of_taxonomy_goes_to_human(tmp_path: Path) -> None:
 
     assert final.decision == "escalated"
     assert final.reasons == ["out_of_domain"]
+
+
+def test_invalid_category_subcategory_pair_goes_to_human_even_if_confident(
+    tmp_path: Path,
+) -> None:
+    final = run_with_classifier(tmp_path, InvalidTaxonomyClassifier(), "Где взять выписку?")
+
+    assert final.decision == "escalated"
+    assert final.reasons == ["low_confidence"]

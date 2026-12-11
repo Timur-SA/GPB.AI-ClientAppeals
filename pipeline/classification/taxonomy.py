@@ -1,3 +1,4 @@
+from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.DataModels import Classification
 
 CATEGORY_SUBCATEGORIES: dict[str, frozenset[str]] = {
@@ -14,7 +15,7 @@ CATEGORY_SUBCATEGORIES: dict[str, frozenset[str]] = {
 }
 
 CATEGORIES = frozenset(CATEGORY_SUBCATEGORIES)
-TAXONOMY_CONFIDENCE_CAP = 0.49
+TAXONOMY_CONFIDENCE_CAP = max(0.0, CONFIDENCE_THRESHOLD - 0.01)
 
 
 class InvalidCategoryError(ValueError):
