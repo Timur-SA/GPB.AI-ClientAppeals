@@ -5,6 +5,7 @@ from pipeline.DataModels import (
     EscalationReason,
     Priority,
     Stage,
+    TraceStatus,
 )
 
 CONFIDENCE_THRESHOLD = 0.5
@@ -22,7 +23,9 @@ CATEGORY_REASONS = {
 def escalation_cause(state: AgentState) -> EscalationReason | None:
     if state.safety is not None and state.safety.reasons:
         return state.safety.reasons[0]
-    if state.intake_degraded:
+    if state.intake_degraded or any(
+        event.status is TraceStatus.ERROR and event.edge is Stage.ESCALATED for event in state.trace
+    ):
         return EscalationReason.SYSTEM_FALLBACK
 
     classification = state.classification
@@ -33,13 +36,8 @@ def escalation_cause(state: AgentState) -> EscalationReason | None:
     if classification.category == "other":
         return EscalationReason.OUT_OF_DOMAIN
     if classification.complexity is Complexity.ESCALATION:
-        return CATEGORY_REASONS.get(
-            classification.category, EscalationReason.COMPLAINT_OR_LEGAL
-        )
-    if (
-        state.crm_context is not None
-        and state.crm_context.client_segment in HUMAN_SEGMENTS
-    ):
+        return CATEGORY_REASONS.get(classification.category, EscalationReason.COMPLAINT_OR_LEGAL)
+    if state.crm_context is not None and state.crm_context.client_segment in HUMAN_SEGMENTS:
         return EscalationReason.VIP_OR_LARGE_AMOUNT
     if classification.priority is Priority.CRITICAL:
         return EscalationReason.FINANCIAL_ACTION
