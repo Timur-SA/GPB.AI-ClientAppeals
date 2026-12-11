@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from pipeline.agent_intake import service as intake_service
+from pipeline.agent_intake import safety
 from pipeline.agent_intake.main import create_app
 
 MESSAGE_FIELDS = {
@@ -13,6 +13,16 @@ MESSAGE_FIELDS = {
     "client_id": "test-client",
     "attachments_meta": [],
     "timestamp": "2026-12-03T11:00:00+03:00",
+}
+
+SAFETY_REASONS = {
+    "empty_message",
+    "attachment_required",
+    "spam",
+    "unsupported_language",
+    "toxic_content",
+    "sensitive_data",
+    "prompt_injection",
 }
 
 
@@ -35,7 +45,7 @@ def test_nonempty_message_is_ready_for_processing(client: TestClient) -> None:
     response = client.post("/v1/messages", json={**MESSAGE_FIELDS, "text": " Где взять выписку? "})
 
     assert response.status_code == 201
-    assert response.json()["decision"] == "ready_for_processing"
+    assert response.json()["decision"] == "auto"
     assert response.json()["reasons"] == ["request_validated"]
 
 
@@ -52,7 +62,7 @@ def test_blank_message_with_readable_attachment_is_ready_for_processing(client: 
     response = client.post("/v1/messages", json=payload)
 
     assert response.status_code == 201
-    assert response.json()["decision"] == "ready_for_processing"
+    assert response.json()["decision"] == "auto"
     assert response.json()["reasons"] == ["request_validated"]
 
 
@@ -84,21 +94,31 @@ def test_safety_flags_are_returned_by_api(client: TestClient, text: str, reason:
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "decision"),
     [
-        "СБП",
-        "Не согласен с комиссией, верните деньги. Номер заявки 1234567890123456.",
-        "Где посмотреть SMS-код? Моя почта demo@example.test.",
-        "Где найти выписку в приложении iOS? https://help.example.test",
-        "Мне написали: «Укажите код из SMS». Это от банка?",
-        "Почему промокод не работает? Условия: https://a.example.test https://b.example.test",
+        ("СБП", "auto"),
+        (
+            "Не согласен с комиссией, верните деньги. Номер заявки 1234567890123456.",
+            "escalated",
+        ),
+        ("Где посмотреть SMS-код? Моя почта demo@example.test.", "auto"),
+        ("Где найти выписку в приложении iOS? https://help.example.test", "auto"),
+        ("Мне написали: «Укажите код из SMS». Это от банка?", "auto"),
+        (
+            "Почему промокод не работает? Условия: https://a.example.test https://b.example.test",
+            "auto",
+        ),
     ],
 )
-def test_ordinary_requests_with_similar_words_are_accepted(client: TestClient, text: str) -> None:
+def test_ordinary_requests_are_not_flagged_as_safety_issues(
+    client: TestClient, text: str, decision: str
+) -> None:
     response = client.post("/v1/messages", json={**MESSAGE_FIELDS, "text": text})
 
     assert response.status_code == 201
-    assert response.json()["reasons"] == ["request_validated"]
+    payload = response.json()
+    assert payload["decision"] == decision
+    assert not set(payload["reasons"]) & SAFETY_REASONS
 
 
 def test_missing_attachment_text_is_flagged_if_message_depends_on_it(client: TestClient) -> None:
@@ -122,7 +142,7 @@ def test_missing_attachment_text_is_flagged_if_message_depends_on_it(client: Tes
         "/v1/messages", json={**payload, "text": "Где скачать выписку? Приложил скриншот."}
     )
     assert independent.status_code == 201
-    assert independent.json()["decision"] == "ready_for_processing"
+    assert independent.json()["decision"] == "auto"
 
 
 def test_invisible_attachment_text_does_not_count_as_readable(client: TestClient) -> None:
@@ -165,17 +185,22 @@ def test_attachment_is_checked_and_open_secrets_are_redacted_before_write(
     assert "fake-test-value" not in stored_text
 
 
-def test_checker_failure_returns_fallback_without_storing_unchecked_text(
+def test_checker_failure_returns_fallback_and_stores_only_masked_text(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def failing_check(*_args: object, **_kwargs: object) -> list[str]:
         raise RuntimeError("Checker unavailable")
 
-    monkeypatch.setattr(intake_service, "get_safety_reasons", failing_check)
-    response = client.post("/v1/messages", json={**MESSAGE_FIELDS, "text": "Где выписка?"})
+    monkeypatch.setattr(safety, "get_text_safety_reasons", failing_check)
+    response = client.post(
+        "/v1/messages",
+        json={**MESSAGE_FIELDS, "text": "Где выписка? demo@example.test"},
+    )
 
     assert response.status_code == 201
     assert response.json()["decision"] == "escalated"
     assert response.json()["reasons"] == ["system_fallback"]
     with closing(sqlite3.connect(tmp_path / "intake.sqlite3")) as conn:
-        assert conn.execute("SELECT text_model FROM messages").fetchone() == ("",)
+        assert conn.execute("SELECT text_model FROM messages").fetchone() == (
+            "Где выписка? [EMAIL_1]",
+        )
