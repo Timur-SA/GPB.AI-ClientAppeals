@@ -110,6 +110,13 @@ def _personal_advice(state: AgentState) -> EscalationReason | None:
     return None
 
 
+def _invalid_taxonomy(state: AgentState) -> EscalationReason | None:
+    classification = state.classification
+    if classification is not None and not classification.taxonomy_valid:
+        return EscalationReason.LOW_CONFIDENCE
+    return None
+
+
 def _missing_classification(state: AgentState) -> EscalationReason | None:
     return EscalationReason.SYSTEM_FALLBACK if state.classification is None else None
 
@@ -169,6 +176,7 @@ RULES: tuple[RoutingRule, ...] = (
     RoutingRule("financial_action", _financial_action),
     RoutingRule("personal_advice", _personal_advice),
     RoutingRule("missing_classification", _missing_classification),
+    RoutingRule("invalid_taxonomy", _invalid_taxonomy),
     RoutingRule("complexity_escalation", _complexity_escalation),
     RoutingRule("vip_segment", _vip_segment),
     RoutingRule("large_amount", _large_amount),
