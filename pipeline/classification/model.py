@@ -109,7 +109,14 @@ def load_artifact(path: Path) -> ClassifierArtifact:
     try:
         with path.open("rb") as stream:
             artifact = pickle.load(stream)
-    except (OSError, EOFError, pickle.UnpicklingError, AttributeError) as error:
+    except (
+        OSError,
+        EOFError,
+        pickle.UnpicklingError,
+        AttributeError,
+        ValueError,
+        ImportError,
+    ) as error:
         raise ModelNotAvailable(str(path)) from error
     if not isinstance(artifact, ClassifierArtifact):
         raise ModelNotAvailable(f"{path} is not a classifier artifact")
