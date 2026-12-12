@@ -8,6 +8,7 @@ from pipeline.DataModels import (
     Stage,
     TraceStatus,
 )
+from pipeline.orchestrator.routing_rules import requires_financial_review
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -39,6 +40,8 @@ def escalation_cause(state: AgentState) -> EscalationReason | None:
         return EscalationReason.OUT_OF_DOMAIN
     if classification.complexity is Complexity.ESCALATION:
         return CATEGORY_REASONS.get(classification.category, EscalationReason.COMPLAINT_OR_LEGAL)
+    if requires_financial_review(state.text_model):
+        return EscalationReason.FINANCIAL_ACTION
     if state.crm_context is not None and state.crm_context.client_segment in HUMAN_SEGMENTS:
         return EscalationReason.VIP_OR_LARGE_AMOUNT
     if classification.priority is Priority.CRITICAL:
