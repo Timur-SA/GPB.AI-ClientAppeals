@@ -1,6 +1,9 @@
 from typing import Protocol
 
+from pipeline.classification.sentiment import detect_sentiment
+from pipeline.classification.taxonomy import apply_taxonomy
 from pipeline.DataModels import Classification, Complexity, CRMClientContext, Priority
+from pipeline.orchestrator.routing_rules import requires_financial_review
 
 
 class Classifier(Protocol):
@@ -24,12 +27,13 @@ CATEGORY_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 ESCALATION_CATEGORIES = frozenset({"fraud_security", "complaint"})
-FINANCIAL_MARKERS = ("верните", "возврат", "спишите", "разблокир", "изменение лимит")
 COMPLEX_MARKERS = ("досрочн", "реструктуриз", "спор", "ошибочн", "двойн", "не приход")
 HIGH_PRIORITY_MARKERS = ("блокир", "мошен", "украл", "срочно", "списал")
 
 
 class KeywordClassifier:
+    source = "keyword_stub"
+
     def classify(self, text: str, context: CRMClientContext | None) -> Classification:
         folded = text.casefold()
         matches = [
@@ -44,9 +48,7 @@ class KeywordClassifier:
         else:
             category, subcategory, confidence = "other", None, 0.2
 
-        if category in ESCALATION_CATEGORIES or any(
-            marker in folded for marker in FINANCIAL_MARKERS
-        ):
+        if category in ESCALATION_CATEGORIES or requires_financial_review(text):
             complexity = Complexity.ESCALATION
         elif any(marker in folded for marker in COMPLEX_MARKERS):
             complexity = Complexity.COMPLEX
@@ -60,10 +62,14 @@ class KeywordClassifier:
         else:
             priority = Priority.NORMAL
 
-        return Classification(
-            category=category,
-            subcategory=subcategory,
-            complexity=complexity,
-            priority=priority,
-            confidence=confidence,
+        return apply_taxonomy(
+            Classification(
+                category=category,
+                subcategory=subcategory,
+                complexity=complexity,
+                priority=priority,
+                sentiment=detect_sentiment(text),
+                confidence=confidence,
+                source="keyword_stub",
+            )
         )
