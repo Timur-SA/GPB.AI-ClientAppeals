@@ -80,17 +80,12 @@ def assert_consistent(
         cause = escalation_cause(state)
         if cause is not None:
             problems.append(f"accepted state has escalation cause {cause.value}")
-        if classification is not None:
-            if (
-                state.decision == ResolutionType.AUTO.value
-                and classification.complexity is not Complexity.SIMPLE
-            ):
-                problems.append("auto decision is not simple")
-            if (
-                state.decision == ResolutionType.L2.value
-                and classification.complexity is Complexity.SIMPLE
-            ):
-                problems.append("l2 decision is simple")
+        if (
+            classification is not None
+            and state.decision == ResolutionType.AUTO.value
+            and classification.complexity is not Complexity.SIMPLE
+        ):
+            problems.append("auto decision is not simple")
     else:
         cause = escalation_cause(state)
         recovered = (

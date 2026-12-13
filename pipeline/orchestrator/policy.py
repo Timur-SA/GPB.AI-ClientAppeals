@@ -55,6 +55,26 @@ FINANCIAL_ACTION_MARKERS = (
 )
 
 
+INTENT_GROUPS: dict[str, tuple[str, ...]] = {
+    "cards": ("карт",),
+    "payments": ("сбп", "перевод", "платеж", "платёж"),
+    "credits": ("кредит", "ипотек", "погаш", "займ"),
+    "deposits": ("вклад", "накопительн", "процент", "ставк"),
+    "dbo": ("приложен", "вход", "пароль", "смс", "sms", "push"),
+    "account": ("выписк", "баланс", "остаток", "счет", "счёт"),
+    "tariffs": ("тариф", "комисси", "обслуживан"),
+    "fraud": ("мошен", "украл", "взлом"),
+    "complaint": ("жалоб", "претензи", "суд", "иск"),
+}
+
+CONJUNCTION_PATTERN = re.compile(r"\b(?:и|также|плюс)\b", re.IGNORECASE)
+ATTACHMENT_PATTERN = re.compile(
+    r"\b(?:видео|видеозапис\w*|запись экрана|"
+    r"на н[её]м показано|на ней показано)\b",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class RoutingDecision:
     rule: str
@@ -69,6 +89,30 @@ class RoutingRule:
 
 def _contains(text: str, markers: tuple[str, ...]) -> bool:
     return any(marker in text for marker in markers)
+
+
+def has_multiple_intents(text: str) -> bool:
+    folded = text.casefold()
+    groups = sum(
+        any(marker in folded for marker in markers)
+        for markers in INTENT_GROUPS.values()
+    )
+    return groups >= 2 and CONJUNCTION_PATTERN.search(folded) is not None
+
+
+def has_unreadable_attachment_context(state: AgentState) -> bool:
+    if ATTACHMENT_PATTERN.search(state.text_raw) is None:
+        return False
+    return not any(
+        attachment.has_extracted_text
+        and attachment.extracted_text
+        and attachment.extracted_text.strip()
+        for attachment in state.attachments_meta
+    )
+
+
+def requires_l2(state: AgentState) -> bool:
+    return has_multiple_intents(state.text_raw) or has_unreadable_attachment_context(state)
 
 
 def _intake_degraded(state: AgentState) -> EscalationReason | None:
@@ -219,6 +263,8 @@ def resolve(state: AgentState) -> Stage:
 
     if escalation_cause(state) is not None:
         return Stage.ESCALATED
+    if requires_l2(state):
+        return Stage.L2
     classification = state.classification
     assert classification is not None
     return Stage.AUTO if classification.complexity is Complexity.SIMPLE else Stage.L2

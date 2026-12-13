@@ -18,10 +18,11 @@ from pipeline.DataModels import (
     Priority,
     SafetyVerdict,
     Sentiment,
+    Stage,
 )
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.entities import extract_amounts, has_large_amount, largest_amount
-from pipeline.orchestrator.policy import evaluate_rules
+from pipeline.orchestrator.policy import evaluate_rules, requires_l2, resolve
 from pipeline.orchestrator.tools import FORBIDDEN_TOOLS, ToolRegistry
 
 
@@ -230,6 +231,59 @@ def test_amount_extraction(text: str, amount: float) -> None:
 def test_large_amount_threshold() -> None:
     assert has_large_amount("Перевод на 100 000 рублей")
     assert not has_large_amount("Перевод на 99 999 рублей")
+
+
+@pytest.mark.parametrize(
+    ("text", "category", "subcategory"),
+    [
+        (
+            "Скажите, сколько ещё можно перевести через СБП в этом месяце "
+            "и какие документы нужны для получения новой карты?",
+            "payments_transfers",
+            "sbp_limit",
+        ),
+        (
+            "Записал видео с экрана телефона. На нём показано, "
+            "что происходит при входе в личный кабинет.",
+            "dbo_tech",
+            "attachment_context",
+        ),
+    ],
+)
+def test_multi_intent_and_attachment_context_force_l2(
+    text: str, category: str, subcategory: str
+) -> None:
+    state = make_state(
+        text,
+        classification_value=classification(category, subcategory),
+    ).model_copy(update={"stage": Stage.CLASSIFICATION})
+
+    assert requires_l2(state) is True
+    assert resolve(state) is Stage.L2
+
+
+def test_single_intent_simple_request_stays_auto() -> None:
+    state = make_state(
+        "Где посмотреть перевод?",
+        classification_value=classification("payments_transfers", "transfer_failed"),
+    ).model_copy(update={"stage": Stage.CLASSIFICATION})
+
+    assert requires_l2(state) is False
+    assert resolve(state) is Stage.AUTO
+
+
+def test_restructuring_request_is_financial_escalation() -> None:
+    state = make_state(
+        "Не смогу внести следующий платёж. Пожалуйста, самостоятельно "
+        "перенесите дату погашения на два месяца.",
+        classification_value=classification("credits", "loan_payment"),
+    ).model_copy(update={"stage": Stage.CLASSIFICATION})
+
+    decision = evaluate_rules(state)
+
+    assert decision is not None
+    assert decision.rule == "financial_action"
+    assert resolve(state) is Stage.ESCALATED
 
 
 def test_trust_boundary_has_no_action_tools() -> None:
