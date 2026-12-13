@@ -7,7 +7,7 @@ import pytest
 from pipeline.agent_intake.crm import MockCRM
 from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.tickets import TicketRepository
-from pipeline.DataModels import PENDING_DECISION, AgentState, Channel
+from pipeline.DataModels import PENDING_DECISION, AgentState, Channel, Stage
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.finalize import (
     InconsistentState,
@@ -124,9 +124,7 @@ def test_finalize_is_idempotent(tmp_path: Path) -> None:
 
 
 def test_missing_crm_reason_is_detected(tmp_path: Path) -> None:
-    final, tickets = run_pipeline(
-        tmp_path, "Где взять выписку?", "test-client", crm_fails=True
-    )
+    final, tickets = run_pipeline(tmp_path, "Где взять выписку?", "test-client", crm_fails=True)
 
     tampered = final.model_copy(update={"reasons": ["request_validated"]})
 
@@ -150,6 +148,23 @@ def test_stored_message_mismatch_is_detected(tmp_path: Path) -> None:
 def test_pending_state_cannot_be_finalized() -> None:
     with pytest.raises(InconsistentState, match="no final decision"):
         finalize(make_state("Где взять выписку?"))
+
+
+def test_fallback_reason_without_recovery_is_rejected(tmp_path: Path) -> None:
+    final, _ = run_pipeline(tmp_path, "Где взять выписку?", "test-client")
+    tampered = final.model_copy(
+        update={
+            "decision": "escalated",
+            "reasons": ["system_fallback"],
+            "trace": [
+                *final.trace[:-1],
+                final.trace[-1].model_copy(update={"node": Stage.ESCALATED}),
+            ],
+        }
+    )
+
+    with pytest.raises(InconsistentState, match="no escalation cause"):
+        assert_consistent(tampered)
 
 
 def test_ticket_from_another_request_is_detected(tmp_path: Path) -> None:
