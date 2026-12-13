@@ -2,8 +2,6 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pipeline.classification.model import ModelNotAvailable, SklearnClassifier
-
 if TYPE_CHECKING:
     from pipeline.orchestrator.classification import Classifier
 
@@ -17,6 +15,9 @@ def default_classifier(artifact_path: Path | None = None) -> Classifier:
         from pipeline.orchestrator.classification import KeywordClassifier
 
         return KeywordClassifier()
+
+    from pipeline.classification.model import ModelNotAvailable, SklearnClassifier
+
     try:
         return SklearnClassifier(raw_path)
     except ModelNotAvailable:

@@ -13,6 +13,7 @@ from pipeline.DataModels import (
     Stage,
 )
 from pipeline.orchestrator.entities import has_large_amount
+from pipeline.orchestrator.routing_rules import requires_financial_review
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -99,7 +100,9 @@ def _complaint_or_legal(state: AgentState) -> EscalationReason | None:
 
 
 def _financial_action(state: AgentState) -> EscalationReason | None:
-    if _contains(state.text_raw.casefold(), FINANCIAL_ACTION_MARKERS):
+    if requires_financial_review(state.text_model) or _contains(
+        state.text_raw.casefold(), FINANCIAL_ACTION_MARKERS
+    ):
         return EscalationReason.FINANCIAL_ACTION
     return None
 

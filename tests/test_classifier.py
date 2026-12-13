@@ -264,3 +264,51 @@ def test_invalid_category_subcategory_pair_goes_to_human_even_if_confident(
 
     assert final.decision == "escalated"
     assert final.reasons == ["low_confidence"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Верните деньги",
+        "Оформите возврат",
+        "Спишите комиссию",
+        "Разблокируйте карту",
+        "Нужно изменение лимита",
+    ],
+)
+def test_financial_action_overrides_confident_simple_prediction(tmp_path: Path, text: str) -> None:
+    class ConfidentSimpleClassifier:
+        def classify(self, text: str, context: object = None) -> Classification:
+            return Classification(
+                category="cards",
+                subcategory="card_delivery",
+                complexity=Complexity.SIMPLE,
+                priority=Priority.LOW,
+                confidence=0.99,
+                source="test",
+            )
+
+    final = run_with_classifier(tmp_path, ConfidentSimpleClassifier(), text)
+
+    assert final.decision == "escalated"
+    assert final.reasons == ["financial_action"]
+    assert final.ticket_queue == "human_review"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Я недоволен", Sentiment.NEGATIVE),
+        ("я не доволен обслуживанием", Sentiment.NEGATIVE),
+        ("пользоваться приложением неудобно", Sentiment.NEGATIVE),
+        ("приложением удобно пользоваться", Sentiment.POSITIVE),
+        ("спасибо, но не работает", Sentiment.NEGATIVE),
+        ("не очень удобно", Sentiment.NEGATIVE),
+        ("не самый лучший сервис", Sentiment.NEGATIVE),
+        ("неплохо", Sentiment.POSITIVE),
+        ("не плохо", Sentiment.POSITIVE),
+        ("Где посмотреть выписку", Sentiment.NEUTRAL),
+    ],
+)
+def test_sentiment_handles_negation(text: str, expected: Sentiment) -> None:
+    assert detect_sentiment(text) is expected
