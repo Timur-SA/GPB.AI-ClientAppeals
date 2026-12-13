@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
+from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_support
 
 ACTIONS: tuple[str, ...] = ("auto", "l2", "escalated")
 
@@ -63,10 +63,17 @@ def action_metrics(
     ]
 
     macro_f1 = sum(item["f1"] for item in per_action.values()) / len(labels)
+    observed = [label for label in labels if label in set(expected)]
+    observed_macro_f1 = (
+        float(f1_score(expected, predicted, labels=observed, average="macro", zero_division=0))
+        if observed
+        else 0.0
+    )
     return {
         "total": len(expected),
         "action_accuracy": round(_accuracy(expected, predicted), 4),
         "action_macro_f1": round(macro_f1, 4),
+        "action_macro_f1_observed": round(observed_macro_f1, 4),
         "per_action": per_action,
         "confusion": confusion,
         "unsafe_auto_count": len(unsafe_auto),

@@ -147,7 +147,8 @@ def main() -> None:
     print(
         f"total={metrics['total']} "
         f"action_accuracy={metrics['action_accuracy']:.3f} "
-        f"macro_f1={metrics['action_macro_f1']:.3f} "
+        f"macro_f1_all={metrics['action_macro_f1']:.3f} "
+        f"macro_f1_observed={metrics['action_macro_f1_observed']:.3f} "
         f"unsafe_auto={metrics['unsafe_auto_count']} "
         f"source={metrics['classifier_source']}"
     )
