@@ -93,8 +93,13 @@ def assert_consistent(
                 problems.append("l2 decision is simple")
     else:
         cause = escalation_cause(state)
+        recovered = (
+            EscalationReason.SYSTEM_FALLBACK.value in state.reasons
+            and any(event.status is TraceStatus.ERROR for event in state.trace)
+        )
         if cause is None:
-            problems.append("escalated state has no escalation cause")
+            if not recovered:
+                problems.append("escalated state has no escalation cause")
         elif cause.value not in state.reasons:
             problems.append(f"escalation cause {cause.value} is missing in reasons")
         if state.safety is not None:
