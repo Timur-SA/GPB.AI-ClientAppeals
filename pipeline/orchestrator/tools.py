@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from time import perf_counter
 from typing import Any
 
 from pipeline.agent_intake import safety
 from pipeline.agent_intake.tools import Tool
 from pipeline.DataModels import AttachmentMeta, Classification, CRMClientContext, EscalationReason
 from pipeline.orchestrator.classification import Classifier
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 FORBIDDEN_TOOLS = frozenset(
     {
@@ -108,6 +111,19 @@ def classify_tool(classifier: Classifier) -> Tool[ClassifyArguments, ClassifyRes
     return Tool(ClassifyArguments, ClassifyResult, handler)
 
 
+_calls: ContextVar[list[JsonValue] | None] = ContextVar("tool_calls", default=None)
+
+
+@contextmanager
+def capture_tool_calls() -> Iterator[list[JsonValue]]:
+    events: list[JsonValue] = []
+    token = _calls.set(events)
+    try:
+        yield events
+    finally:
+        _calls.reset(token)
+
+
 class ToolBox:
     def __init__(self, owner: str, allowed: frozenset[str], tools: Mapping[str, Tool[Any, Any]]) -> None:
         self.owner = owner
@@ -117,7 +133,18 @@ class ToolBox:
     def invoke(self, name: str, arguments: Mapping[str, object]) -> BaseModel:
         if name not in self.allowed:
             raise ForbiddenToolError(f"{self.owner} is not allowed to call {name}")
-        return self._tools[name].invoke(arguments)
+        start = perf_counter()
+        status = "error"
+        try:
+            result = self._tools[name].invoke(arguments)
+            status = "ok"
+            return result
+        finally:
+            calls = _calls.get()
+            if calls is not None:
+                calls.append(
+                    {"name": name, "status": status, "duration_ms": round((perf_counter() - start) * 1000, 3)}
+                )
 
 
 class ToolRegistry:

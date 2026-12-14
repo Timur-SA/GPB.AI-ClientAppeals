@@ -5,14 +5,20 @@ from __future__ import annotations
 import csv
 import io
 import json
+from datetime import UTC, datetime
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from pipeline.DataModels import Complexity, Priority
+from pipeline.orchestrator.policy import escalation_cause
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .history import ThreadNotFound
+from .replies import client_reply
 from .schemas import IncomingMessage
 from .service import IntakeService
+from .sessions import RequestConflict
 
 
 MAX_BATCH_RECORDS = 500
@@ -28,7 +34,14 @@ class BatchRequest(BaseModel):
 class BatchItemResult(BaseModel):
     line: int
     status: Literal["accepted", "rejected"]
-    request_id: UUID | None = None
+    request_id: str | None = None
+    internal_request_id: UUID | None = None
+    category: str | None = None
+    subcategory: str | None = None
+    complexity: Complexity | None = None
+    priority: Priority | None = None
+    reply: str | None = None
+    escalation_reason: str | None = None
     thread_id: UUID | None = None
     decision: str | None = None
     reasons: list[str] = Field(default_factory=list)
@@ -59,7 +72,7 @@ class BatchProcessor:
 
     @staticmethod
     def _csv_rows(content: str) -> list[tuple[int, object]]:
-        reader = csv.DictReader(io.StringIO(content, newline=""))
+        reader = csv.DictReader(io.StringIO(content.removeprefix("\ufeff"), newline=""))
         if reader.fieldnames is None:
             return [(1, None)]
         rows: list[tuple[int, object]] = []
@@ -74,9 +87,9 @@ class BatchProcessor:
                     data["attachments_meta"] = json.loads(attachments) if attachments else []
                 except json.JSONDecodeError:
                     data["attachments_meta"] = attachments
-            thread_id = data.get("thread_id")
-            if thread_id == "":
-                data.pop("thread_id", None)
+            for key in ("thread_id", "request_id"):
+                if data.get(key) == "":
+                    data.pop(key, None)
             rows.append((line, data))
             if len(rows) > MAX_BATCH_RECORDS:
                 break
@@ -99,6 +112,32 @@ class BatchProcessor:
     def _process_row(self, line: int, data: object) -> BatchItemResult:
         if not isinstance(data, dict):
             return BatchItemResult(line=line, status="rejected", error="Invalid record format")
+        source_id = data.get("request_id")
+        if "created_at" in data and "timestamp" not in data:
+            # Historic labels and replies are ground truth, not classifier input.
+            timestamp = data["created_at"]
+            data = {
+                key: data[key]
+                for key in ("text", "channel", "client_id", "attachments_meta", "thread_id", "request_id")
+                if key in data
+            }
+            if isinstance(timestamp, str):
+                try:
+                    parsed = datetime.fromisoformat(timestamp)
+                except ValueError:
+                    pass  # Pydantic reports malformed timestamps on the individual row.
+                else:
+                    timestamp = parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+            data["timestamp"] = timestamp
+            data.setdefault("attachments_meta", [])
+        if isinstance(source_id, str) and source_id.strip():
+            try:
+                UUID(source_id)
+            except ValueError:
+                client_id = data.get("client_id")
+                data["request_id"] = uuid5(
+                    NAMESPACE_URL, f"gpb-ai-clientappeals:dataset:{client_id!s}:{source_id}"
+                )
         try:
             message = IncomingMessage.model_validate(data)
         except ValidationError as error:
@@ -106,16 +145,32 @@ class BatchProcessor:
             return BatchItemResult(
                 line=line,
                 status="rejected",
+                request_id=source_id if isinstance(source_id, str) else None,
                 error=f"Invalid fields: {', '.join(fields)}" if fields else "Invalid record",
             )
         try:
             state = self.intake.accept(message)
-        except ThreadNotFound:
-            return BatchItemResult(line=line, status="rejected", error="Thread not found")
+        except (ThreadNotFound, RequestConflict) as error:
+            detail = "Thread not found" if isinstance(error, ThreadNotFound) else "Request ID conflict"
+            return BatchItemResult(
+                line=line,
+                status="rejected",
+                request_id=source_id if isinstance(source_id, str) else None,
+                error=detail,
+            )
+        classification = state.classification
+        cause = escalation_cause(state) if state.decision == "escalated" else None
         return BatchItemResult(
             line=line,
             status="accepted",
-            request_id=UUID(state.request_id),
+            request_id=source_id if isinstance(source_id, str) else state.request_id,
+            internal_request_id=UUID(state.request_id),
+            category=classification.category if classification else "other",
+            subcategory=classification.subcategory if classification else None,
+            complexity=classification.complexity if classification else Complexity.ESCALATION,
+            priority=classification.priority if classification else Priority.HIGH,
+            reply=client_reply(state),
+            escalation_reason=cause.value if cause else None,
             thread_id=state.thread_id,
             decision=state.decision,
             reasons=state.reasons,
