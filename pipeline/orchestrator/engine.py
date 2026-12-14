@@ -15,6 +15,7 @@ from pipeline.DataModels import (
     TraceEvent,
     TraceStatus,
 )
+from pipeline.orchestrator.tools import capture_tool_calls
 from pydantic import JsonValue
 
 
@@ -63,8 +64,14 @@ class Graph:
     def __post_init__(self) -> None:
         self._validate()
 
-    def run(self, state: AgentState) -> AgentState:
-        current = state.model_copy(update={"stage": self.start, "trace": []})
+    def run(
+        self,
+        state: AgentState,
+        *,
+        resume: bool = False,
+        save_checkpoint: Callable[[AgentState, Stage | None], None] | None = None,
+    ) -> AgentState:
+        current = state if resume else state.model_copy(update={"stage": self.start, "trace": []})
         while True:
             node = self.nodes[current.stage]
             self._check_requirements(node, current)
@@ -73,13 +80,16 @@ class Graph:
             started = perf_counter()
 
             try:
-                updated = node(current)
+                with capture_tool_calls() as calls:
+                    updated = node(current)
             except ThreadNotFound:
                 raise
             except Exception as error:
                 current = self._recover(
-                    current, started_at, (perf_counter() - started) * 1000, error
+                    current, started_at, (perf_counter() - started) * 1000, error, calls
                 )
+                if save_checkpoint is not None:
+                    save_checkpoint(current, current.stage)
                 continue
 
             duration_ms = (perf_counter() - started) * 1000
@@ -99,6 +109,8 @@ class Graph:
                 "changed": sorted(changed),
                 "decision": updated.decision,
                 "reasons": updated.reasons,
+                "tool_calls": calls,
+                "cost_rub": 0.0,
             }
             describe = getattr(node, "describe", None)
             if describe is not None:
@@ -113,7 +125,10 @@ class Graph:
                 details=details,
             )
             if not outgoing:
-                return updated.model_copy(update={"trace": [*updated.trace, event]})
+                final = updated.model_copy(update={"trace": [*updated.trace, event]})
+                if save_checkpoint is not None:
+                    save_checkpoint(final, None)
+                return final
 
             next_stage = self.resolve(updated)
             if next_stage not in outgoing:
@@ -125,8 +140,16 @@ class Graph:
                 }
             )
 
+            if save_checkpoint is not None:
+                save_checkpoint(current, next_stage)
+
     def _recover(
-        self, state: AgentState, started_at: datetime, duration_ms: float, error: Exception
+        self,
+        state: AgentState,
+        started_at: datetime,
+        duration_ms: float,
+        error: Exception,
+        calls: list[JsonValue],
     ) -> AgentState:
         if state.stage in {Stage.INTAKE, Stage.ESCALATED}:
             raise GraphExecutionError("intake or escalation node failed") from error
@@ -137,7 +160,7 @@ class Graph:
             started_at=started_at,
             duration_ms=round(duration_ms, 3),
             is_stub=self._is_stub(self.nodes[state.stage], state),
-            details={"error": type(error).__name__},
+            details={"error": type(error).__name__, "tool_calls": calls, "cost_rub": 0.0},
         )
         return state.model_copy(
             update={

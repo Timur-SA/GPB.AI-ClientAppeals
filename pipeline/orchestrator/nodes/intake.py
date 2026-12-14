@@ -96,6 +96,7 @@ class IntakeNode:
 
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
         return {
+            "channel": state.channel.value,
             "masked_values": len(state.mask_map),
             "attachments": len(state.attachments_meta),
             "history_turns": len(state.history),

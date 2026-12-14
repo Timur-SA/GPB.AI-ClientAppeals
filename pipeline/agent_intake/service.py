@@ -1,10 +1,12 @@
+from hashlib import sha256
 from uuid import uuid4
 
 from pipeline.agent_intake.crm import MockCRM
 from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.schemas import IncomingMessage
+from pipeline.agent_intake.sessions import Checkpoint, Sessions
 from pipeline.agent_intake.tickets import TicketRepository
-from pipeline.DataModels import PENDING_DECISION, AgentState
+from pipeline.DataModels import PENDING_DECISION, AgentState, CRMClientContext
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.engine import Graph
 from pipeline.orchestrator.finalize import assert_consistent, finalize
@@ -19,6 +21,7 @@ class IntakeService:
         *,
         graph: Graph | None = None,
         traces: TraceRepository | None = None,
+        sessions: Sessions | None = None,
     ) -> None:
         self.history = history
         self.crm = crm or MockCRM()
@@ -28,10 +31,12 @@ class IntakeService:
             tickets=TicketRepository(history.path),
         )
         self.traces = traces
+        self.sessions = sessions
 
     def accept(self, message: IncomingMessage) -> AgentState:
+        request_id = message.request_id or uuid4()
         state = AgentState(
-            request_id=str(uuid4()),
+            request_id=str(request_id),
             thread_id=message.thread_id,
             channel=message.channel,
             client_id=message.client_id,
@@ -44,7 +49,54 @@ class IntakeService:
             decision=PENDING_DECISION,
             reasons=[],
         )
-        final = finalize(self.graph.run(state))
+        if self.sessions is None:
+            return self._persist(finalize(self.graph.run(state)))
+
+        canonical = message.model_copy(update={"request_id": request_id})
+        fingerprint = sha256(canonical.model_dump_json().encode("utf-8")).hexdigest()
+        with self.sessions.lock(request_id):
+            checkpoint, finished = self.sessions.open(request_id, fingerprint)
+            if checkpoint is not None:
+                state = self._restore(state, checkpoint)
+            if finished:
+                return state
+            if checkpoint is None or checkpoint.next_stage is not None:
+                state = self.graph.run(
+                    state,
+                    resume=checkpoint is not None,
+                    save_checkpoint=self.sessions.save,
+                )
+            final = self._persist(finalize(state))
+            self.sessions.finish(final.request_id)
+            return final
+
+    def _restore(self, original: AgentState, checkpoint: Checkpoint) -> AgentState:
+        text_model, history, stored = self.history.restore(
+            original.client_id, checkpoint.thread_id, original.request_id
+        )
+        context = None
+        if checkpoint.client_segment is not None:
+            context = CRMClientContext(
+                client_id=original.client_id,
+                client_segment=checkpoint.client_segment,
+                is_enriched=not checkpoint.crm_degraded,
+            )
+        updates = dict(checkpoint)
+        updates.pop("client_segment")
+        next_stage = updates.pop("next_stage")
+        return original.model_copy(
+            update={
+                **updates,
+                "stage": next_stage or checkpoint.trace[-1].node,
+                "text_model": text_model,
+                "history": history,
+                "text_l2": stored.text_l2,
+                "mask_map": stored.mask_map,
+                "crm_context": context,
+            }
+        )
+
+    def _persist(self, final: AgentState) -> AgentState:
         if final.thread_id is None:
             raise RuntimeError("intake node did not resolve thread_id")
 

@@ -1,6 +1,7 @@
 from typing import cast
 from uuid import UUID
 
+from pipeline.agent_intake.replies import client_reply
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
 from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
 from pipeline.orchestrator.finalize import finalize
@@ -130,9 +131,13 @@ class EscalatedNode(_TicketNode):
                     "priority": (
                         state.classification.priority if state.classification else Priority.HIGH
                     ),
-                    "entities": {},
+                    "entities": {
+                        "channel": state.channel.value,
+                        "category": state.classification.category if state.classification else None,
+                        "subcategory": state.classification.subcategory if state.classification else None,
+                    },
                     "summary": _ticket_summary(state),
-                    "draft": "",
+                    "draft": client_reply(state.model_copy(update={"decision": ResolutionType.ESCALATED.value})),
                 },
             ),
         )

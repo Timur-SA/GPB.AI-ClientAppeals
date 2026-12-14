@@ -1,0 +1,176 @@
+import json
+import sqlite3
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from statistics import median
+from textwrap import dedent
+from time import perf_counter
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pipeline.agent_intake.main import create_app
+from pipeline.DataModels import Channel
+
+
+def message(**fields):
+    return {
+        "request_id": str(uuid4()),
+        "client_id": "test-client",
+        "text": "Где взять выписку?",
+        "channel": "web_chat",
+        "attachments_meta": [],
+        "timestamp": "2026-12-14T12:00:00Z",
+        **fields,
+    }
+
+
+def test_channel_reply_history_feedback_and_deduplication(tmp_path: Path) -> None:
+    db = tmp_path / "agent.sqlite3"
+    with TestClient(create_app(db)) as client:
+        for channel in Channel:
+            payload = message(channel=channel.value)
+            endpoint = f"/v1/channels/{channel.value}/messages"
+            response = client.post(endpoint, json=payload)
+            assert response.status_code == 201
+            body = response.json()
+            assert body["channel"] == channel.value
+            assert body["reply"]
+            assert client.post(endpoint, json=payload).json() == body
+            assert client.post(endpoint, json={**payload, "text": "Где перевод?"}).status_code == 409
+            assert client.get(f"/v1/tickets/{body['request_id']}").json()["ticket_id"] == body["ticket_id"]
+
+        request_id = body["request_id"]
+        thread_id = body["thread_id"]
+        following = message(channel=channel.value, thread_id=thread_id)
+        assert client.post(endpoint, json=following).json()["thread_id"] == thread_id
+        feedback = f"/v1/requests/{request_id}/feedback"
+        assert client.put(feedback, json={"client_id": "another-client", "rating": 5}).status_code == 404
+        for rating in (3, 5, 5):
+            response = client.put(feedback, json={"client_id": "test-client", "rating": rating})
+            assert response.json() == {"request_id": request_id, "thread_id": thread_id, "rating": rating}
+
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT rating FROM message_feedback").fetchall() == [(5,)]
+        assert con.execute("SELECT count(*) FROM tickets").fetchone() == (len(Channel) + 1,)
+
+
+def test_dataset_batch_and_trace(tmp_path: Path) -> None:
+    source = (
+        "request_id,channel,created_at,client_id,text,category,operator_reply\n"
+        "REQ-XYZ,web_chat,2026-05-05T07:10:00,test-client,Где взять выписку?,fraud_security,ignore\n"
+    )
+    with TestClient(create_app(tmp_path / "agent.sqlite3")) as client:
+        csv_request = {"format": "csv", "content": source}
+        response = client.post("/v1/batch", json=csv_request)
+        item = response.json()["items"][0]
+        assert item["status"] == "accepted"
+        assert item["request_id"] == "REQ-XYZ"
+        assert item["category"] == "account_info"
+        assert item["subcategory"] == "balance_statement"
+        assert item["complexity"] == "simple"
+        assert item["priority"] == "normal"
+        assert item["reply"] and item["escalation_reason"] is None
+        assert client.post("/v1/batch", json=csv_request).json() == response.json()
+
+        rows = [
+            message(text="Хочу досрочно погасить кредит"),
+            message(text="Моя почта demo@example.test. У меня украли карту."),
+        ]
+        response = client.post("/v1/batch", json={"format": "jsonl", "content": "\n".join(map(json.dumps, rows))})
+        items = response.json()["items"]
+        assert [row["decision"] for row in items] == ["l2", "escalated"]
+        assert items[1]["escalation_reason"]
+        for key in [item["internal_request_id"], *(row["internal_request_id"] for row in items)]:
+            trace = client.get(f"/v1/requests/{key}/trace").json()
+            assert trace["trace"][0]["details"]["channel"] == "web_chat"
+            assert trace["trace"][-1]["details"]["tool_calls"]
+            assert all(event["details"]["cost_rub"] == 0 for event in trace["trace"])
+            assert "demo@example.test" not in json.dumps(trace)
+
+
+@pytest.mark.parametrize("stop_before", ["crm", None], ids=["after-intake", "after-ticket"])
+def test_resume_after_worker_restart(tmp_path: Path, stop_before: str | None) -> None:
+    db = tmp_path / "agent.sqlite3"
+    payload = message()
+    run_worker = dedent(
+        """
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path.cwd()))
+        from fastapi.testclient import TestClient
+        from pipeline.agent_intake.main import create_app
+        from pipeline.agent_intake.sessions import Sessions
+
+        save = Sessions.save
+        stop_before = json.loads(sys.argv[3])
+
+        def interrupt(self, state, next_stage):
+            save(self, state, next_stage)
+            if next_stage == stop_before:
+                os._exit(42)
+
+        Sessions.save = interrupt
+        with TestClient(create_app(Path(sys.argv[1]))) as client:
+            client.post("/v1/messages", json=json.loads(sys.argv[2]))
+        """
+    )
+    exited = subprocess.run(
+        [sys.executable, "-c", run_worker, str(db), json.dumps(payload), json.dumps(stop_before)],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=False,
+    )
+    assert exited.returncode == 42, exited.stderr
+
+    with TestClient(create_app(db)) as restarted:
+        response = restarted.post("/v1/messages", json=payload)
+        assert response.status_code == 201
+        assert restarted.post("/v1/messages", json=payload).json() == response.json()
+        trace = restarted.get(f"/v1/requests/{payload['request_id']}/trace").json()
+        assert sum(event["node"] == "intake" for event in trace["trace"]) == 1
+
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT count(*) FROM messages").fetchone() == (1,)
+        assert con.execute("SELECT count(*) FROM tickets").fetchone() == (1,)
+        data = con.execute("SELECT checkpoint FROM intake_sessions").fetchone()[0]
+        assert payload["text"] not in data
+        assert payload["client_id"] not in data
+
+
+def test_fifty_concurrent_sessions_and_retries(tmp_path: Path) -> None:
+    db = tmp_path / "agent.sqlite3"
+    payloads = [message(client_id=f"test-{index}") for index in range(50)]
+
+    with TestClient(create_app(db)) as client, ThreadPoolExecutor(max_workers=50) as pool:
+        def send(payload):
+            start = perf_counter()
+            response = client.post("/v1/messages", json=payload)
+            return response.status_code, response.json(), (perf_counter() - start) * 1000
+
+        first = list(pool.map(send, payloads))
+        retries = list(pool.map(send, payloads + payloads[:10]))
+
+    durations = sorted(result[2] for result in first)
+    errors = sum(status != 201 for status, _, _ in first + retries)
+    with closing(sqlite3.connect(db)) as con:
+        ticket_count = con.execute("SELECT count(*) FROM tickets").fetchone()[0]
+        duplicate_count = con.execute(
+            "SELECT count(*) FROM (SELECT request_id FROM tickets GROUP BY request_id HAVING count(*) > 1)"
+        ).fetchone()[0]
+    print(
+        f"sessions={len(first)} p50_ms={median(durations):.1f} p95_ms={durations[47]:.1f} "
+        f"errors={errors} duplicate_tickets={duplicate_count}"
+    )
+    assert errors == duplicate_count == 0
+    assert ticket_count == len(first)
+    assert [body for _, body, _ in retries] == [body for _, body, _ in first + first[:10]]
+

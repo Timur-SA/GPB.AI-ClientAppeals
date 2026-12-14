@@ -16,6 +16,7 @@ class IncomingMessage(BaseModel):
     attachments_meta: list[AttachmentMeta]
     timestamp: AwareDatetime
     thread_id: UUID | None = Field(default=None, description="Omit to start a new thread")
+    request_id: UUID | None = Field(default=None, description="Reuse when retrying the same message")
 
 
 class ChannelMessagePayload(BaseModel):
@@ -28,6 +29,8 @@ class ChannelMessagePayload(BaseModel):
     attachments_meta: list[AttachmentMeta]
     timestamp: AwareDatetime
     thread_id: UUID | None = Field(default=None, description="Omit to start a new thread")
+    request_id: UUID | None = Field(default=None, description="Reuse when retrying the same message")
+    channel: Channel | None = None
 
 
 class AcceptedMessage(BaseModel):
@@ -35,6 +38,26 @@ class AcceptedMessage(BaseModel):
     thread_id: UUID
     decision: str
     reasons: list[str]
+
+
+class ChannelAcceptedMessage(AcceptedMessage):
+    channel: Channel
+    reply: str
+    ticket_id: UUID
+    ticket_queue: str
+
+
+class FeedbackPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: NonBlankString
+    rating: int = Field(strict=True, ge=1, le=5)
+
+
+class FeedbackResponse(BaseModel):
+    request_id: UUID
+    thread_id: UUID
+    rating: int
 
 
 class CRMReadResponse(BaseModel):
