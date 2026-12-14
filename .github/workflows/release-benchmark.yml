@@ -1,0 +1,69 @@
+name: Release benchmark
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+jobs:
+  benchmark:
+    name: Golden and adversarial quality gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install "pandas>=2.2"
+      - run: python -m pip install "scikit-learn>=1.9.1"
+      - run: python -m pip install -r requirements-api.txt
+      - name: Train classifier when its training code is present
+        env:
+          PYTHONPATH: .
+        run: |
+          if [ -f scripts/train_classifier.py ]; then
+            python scripts/train_classifier.py
+          fi
+      - name: Install test dependencies
+        run: python -m pip install pytest httpx2
+      - name: Run safety and reference-set tests
+        env:
+          PYTHONPATH: .
+        run: |
+          tests=(
+            tests/test_intake_safety.py
+            tests/test_intake_text_preparation.py
+            tests/test_state_invariants.py
+            tests/test_orchestrator_graph.py
+            tests/test_classifier.py
+          )
+          if [ -f tests/test_routing_rules.py ]; then
+            tests+=(tests/test_routing_rules.py)
+          fi
+          python -m pytest \
+            "${tests[@]}" \
+            -q
+      - name: Start API
+        env:
+          CLASSIFIER_ARTIFACT: artifacts/classifier.pkl
+          PYTHONPATH: .
+        run: |
+          uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/healthz; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Run benchmark and enforce baseline
+        env:
+          CANDIDATE_API_URL: http://127.0.0.1:8000
+        run: python scripts/run_release_benchmark.py
+      - name: Save benchmark report
+        if: always() && hashFiles('results/release_benchmark.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-benchmark-report
+          path: results/release_benchmark.json
