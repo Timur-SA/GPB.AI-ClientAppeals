@@ -15,3 +15,5 @@
 Замена изображения счетов без белой подложки: `gpb-documents.webp` — https://cdn.gpb.ru/upload/files/bve/d26/pc2p7l9c9qjmc7u3u6djhda199f9ijuf/Img_1.webp
 
 Иллюстрация результата `gpb-result.webp`: https://cdn.gpb.ru/upload/files/iblock/4a9/xfkutvhcgf9gq5kjih2x1t95x14wtonr/Image-mockup-480x448px-_2x_.webp — используется только в результате обработки.
+
+- gpb-result.svg — локальная векторная UI-иконка документа со щитом; используется вместо растровой иллюстрации результата.
