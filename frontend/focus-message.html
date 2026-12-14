@@ -1,0 +1,29 @@
+<span class="focus-request" data-request="__FOCUS_SEQUENCE__" hidden aria-hidden="true"></span>
+<script>
+(() => {
+    // Streamlit may finish mounting the textarea after this HTML delta arrives.
+    // Observe only until the enabled field is ready, then disconnect immediately.
+    const focusField = () => {
+        const form = document.querySelector('.st-key-compose_card');
+        const field = form?.querySelector('textarea');
+        if (!field || field.disabled || !field.value) return false;
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(field.value.length, field.value.length);
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        form.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+        return true;
+    };
+    requestAnimationFrame(() => {
+        if (focusField()) return;
+        const observer = new MutationObserver(() => {
+            if (focusField()) {
+                observer.disconnect();
+                clearTimeout(timeout);
+            }
+        });
+        const timeout = setTimeout(() => observer.disconnect(), 2000);
+        observer.observe(document.querySelector('[data-testid="stMain"]') || document.body,
+                         { subtree: true, childList: true, attributes: true });
+    });
+})();
+</script>
