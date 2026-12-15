@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" fill="none">
+<defs>
+ <linearGradient id="base" x1="60" y1="840" x2="1550" y2="80" gradientUnits="userSpaceOnUse"><stop stop-color="#063294"/><stop offset=".47" stop-color="#078bea"/><stop offset="1" stop-color="#16c4f4"/></linearGradient>
+ <radialGradient id="sky" cx="0" cy="0" r="1" gradientTransform="translate(1500 35) rotate(137) scale(1100 680)" gradientUnits="userSpaceOnUse"><stop stop-color="#55e5ff" stop-opacity=".72"/><stop offset=".48" stop-color="#00cfff" stop-opacity=".22"/><stop offset="1" stop-color="#149af3" stop-opacity="0"/></radialGradient>
+ <linearGradient id="beam" x1="-30" y1="940" x2="1280" y2="10" gradientUnits="userSpaceOnUse"><stop stop-color="#1cbcff" stop-opacity="0"/><stop offset=".2" stop-color="#74ffff"/><stop offset=".52" stop-color="#08efff"/><stop offset=".8" stop-color="#e8ffff"/><stop offset="1" stop-color="#e8ffff" stop-opacity="0"/></linearGradient>
+ <linearGradient id="glass" x1="300" y1="960" x2="680" y2="460" gradientUnits="userSpaceOnUse"><stop stop-color="#8defff" stop-opacity=".03"/><stop offset=".54" stop-color="#8defff" stop-opacity=".35"/><stop offset="1" stop-color="#dcffff" stop-opacity=".02"/></linearGradient>
+ <linearGradient id="sail" x1="-80" y1="780" x2="450" y2="600" gradientUnits="userSpaceOnUse"><stop stop-color="#b7fcff" stop-opacity=".02"/><stop offset=".7" stop-color="#b7fcff" stop-opacity=".3"/><stop offset="1" stop-color="#0cceff" stop-opacity=".04"/></linearGradient>
+ <filter id="haze" x="-40%" y="-50%" width="180%" height="200%"><feGaussianBlur stdDeviation="34"/></filter>
+ <filter id="edge" x="-30%" y="-40%" width="160%" height="180%"><feGaussianBlur stdDeviation="5"/></filter>
+</defs>
+<path fill="url(#base)" d="M0 0h1600v1000H0z"/>
+<path fill="url(#sky)" d="M0 0h1600v1000H0z"/>
+<path d="M-160 1090C290 770 460 665 815 410 1080 220 1240 85 1680-80" stroke="url(#beam)" stroke-width="155" opacity=".7" filter="url(#haze)"/>
+<path d="M-90 1000C300 740 478 657 822 407 1094 210 1280 62 1650-65" stroke="url(#beam)" stroke-width="25" opacity=".95" filter="url(#edge)"/>
+<path d="M-90 1000C300 740 478 657 822 407 1094 210 1280 62 1650-65" stroke="url(#beam)" stroke-width="4" opacity="1"/>
+<path d="M-90 1000C300 740 478 657 822 407 1094 210 1280 62 1650-65" stroke="#d5ffff" stroke-width="1.2" opacity=".95"/>
+<path d="M-130 852 480 588 312 1000H-130V852Z" fill="url(#sail)"/>
+<path d="M-130 852 480 588 67 947" stroke="#75edff" stroke-opacity=".38" stroke-width="1.5"/>
+<path d="M150 1000 823 407 575 1000H150Z" fill="url(#glass)"/>
+<path d="M150 1000 823 407" stroke="#8ef5ff" stroke-opacity=".28"/>
+<path d="M860 0h510L1048 273 860 0Z" fill="#d5fcff" fill-opacity=".09"/>
+<path d="M1048 273 1365 0" stroke="#c6ffff" stroke-opacity=".36"/>
+<path d="M-70 240C170 112 240 180 480 15" stroke="#147aff" stroke-width="120" opacity=".28" filter="url(#haze)"/>
+</svg>
