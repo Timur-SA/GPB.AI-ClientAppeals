@@ -6,11 +6,15 @@
     const focusField = () => {
         const form = document.querySelector('.st-key-compose_card');
         const field = form?.querySelector('textarea');
-        if (!field || field.disabled || !field.value) return false;
+        if (!field || field.disabled) return false;
         field.focus({ preventScroll: true });
         field.setSelectionRange(field.value.length, field.value.length);
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        form.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+        const header = document.querySelector('.st-key-site_header')?.getBoundingClientRect().bottom || 64;
+        const top = form.getBoundingClientRect().top;
+        if (top < header || top > innerHeight * .75) {
+            (document.querySelector('.st-key-editor_grid') || form).scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+        }
         return true;
     };
     requestAnimationFrame(() => {
