@@ -13,13 +13,20 @@ FORBIDDEN_TOOLS = frozenset(
     {
         "execute_transfer",
         "move_money",
+        "send_money",
         "block_card",
         "unblock_card",
         "change_limit",
+        "change_tariff",
         "close_product",
+        "close_account",
+        "issue_loan",
         "update_personal_data",
         "confirm_operation",
         "kyc_check",
+        "kyc_verify",
+        "give_financial_advice",
+        "give_legal_advice",
     }
 )
 
