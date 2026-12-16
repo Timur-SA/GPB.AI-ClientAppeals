@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pipeline.agent_intake import safety
 from pipeline.agent_intake.tools import Tool
 from pipeline.DataModels import AttachmentMeta, Classification, CRMClientContext, EscalationReason
 from pipeline.orchestrator.classification import Classifier
+from pipeline.retrieval.chunks import SearchResult
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from pipeline.retrieval.index import HybridSearch
 
 FORBIDDEN_TOOLS = frozenset(
     {
@@ -113,6 +117,26 @@ def classify_tool(classifier: Classifier) -> Tool[ClassifyArguments, ClassifyRes
         return {"classification": classification}
 
     return Tool(ClassifyArguments, ClassifyResult, handler)
+
+
+class SearchArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(repr=False)
+    products: frozenset[str]
+    version: str
+
+
+class SearchResponse(BaseModel):
+    hits: list[SearchResult]
+
+
+def search_tool(engine: HybridSearch) -> Tool[SearchArguments, SearchResponse]:
+    def handler(arguments: SearchArguments) -> Mapping[str, object]:
+        hits = engine.search(arguments.text, product=arguments.products, version=arguments.version)
+        return {"hits": hits}
+
+    return Tool(SearchArguments, SearchResponse, handler)
 
 
 class ToolBox:

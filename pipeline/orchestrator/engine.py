@@ -43,7 +43,9 @@ class Node(Protocol):
     requires: frozenset[str]
     writes: frozenset[str]
     allowed_tools: frozenset[str]
-    is_stub: bool
+
+    @property
+    def is_stub(self) -> bool | Callable[[AgentState], bool]: ...
 
     def __call__(self, state: AgentState) -> AgentState: ...
 
@@ -96,9 +98,9 @@ class Graph:
 
             outgoing = self.edges[current.stage]
             details: dict[str, JsonValue] = {
-                "changed": sorted(changed),
+                "changed": [*sorted(changed)],
                 "decision": updated.decision,
-                "reasons": updated.reasons,
+                "reasons": [*updated.reasons],
             }
             describe = getattr(node, "describe", None)
             if describe is not None:
