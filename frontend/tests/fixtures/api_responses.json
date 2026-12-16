@@ -1,0 +1,511 @@
+{
+  "recorded_at": "2026-12-15",
+  "cases": {
+    "auto": {
+      "text": "Как получить выписку?",
+      "result": {
+        "request_id": "91588aaf-7f16-47e0-84e3-992998c0673d",
+        "thread_id": "ed2deea3-51e5-4124-ac80-fe72a191998c",
+        "decision": "auto",
+        "reasons": [
+          "request_validated"
+        ],
+        "trace": [
+          {
+            "node": "intake",
+            "status": "ok",
+            "edge": "crm",
+            "started_at": "2026-12-15T11:24:42.326265Z",
+            "duration_ms": 1.64,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "decision",
+                "reasons",
+                "text_l2",
+                "text_model",
+                "thread_id"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "masked_values": 0,
+              "attachments": 0,
+              "history_turns": 0,
+              "text_length": 21,
+              "processing_degraded": false
+            }
+          },
+          {
+            "node": "crm",
+            "status": "ok",
+            "edge": "safety",
+            "started_at": "2026-12-15T11:24:42.328038Z",
+            "duration_ms": 0.056,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "crm_context"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "source": "mock_crm",
+              "segment": "mass",
+              "products": 2,
+              "enriched": true,
+              "degraded": false
+            }
+          },
+          {
+            "node": "safety",
+            "status": "ok",
+            "edge": "classification",
+            "started_at": "2026-12-15T11:24:42.328168Z",
+            "duration_ms": 0.08,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "safety"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "detector_reasons": [],
+              "blocks": false
+            }
+          },
+          {
+            "node": "classification",
+            "status": "ok",
+            "edge": "auto",
+            "started_at": "2026-12-15T11:24:42.328307Z",
+            "duration_ms": 0.064,
+            "is_stub": true,
+            "details": {
+              "changed": [
+                "classification"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "source": "keyword_stub",
+              "category": "account_info",
+              "subcategory": "balance_statement",
+              "complexity": "simple",
+              "priority": "normal",
+              "sentiment": "neutral",
+              "confidence": 0.9,
+              "taxonomy_valid": true
+            }
+          },
+          {
+            "node": "auto",
+            "status": "ok",
+            "edge": null,
+            "started_at": "2026-12-15T11:24:42.328443Z",
+            "duration_ms": 0.686,
+            "is_stub": true,
+            "details": {
+              "changed": [
+                "decision",
+                "ticket_id",
+                "ticket_queue"
+              ],
+              "decision": "auto",
+              "reasons": [
+                "request_validated"
+              ],
+              "ticket_id": "dc29a89d-d7ef-44a7-854c-af3d692ad75c",
+              "queue": "accounts",
+              "reply_generated": false
+            }
+          }
+        ],
+        "ticket": {
+          "ticket_id": "dc29a89d-d7ef-44a7-854c-af3d692ad75c",
+          "request_id": "91588aaf-7f16-47e0-84e3-992998c0673d",
+          "client_id": "frontend-sprint2-check",
+          "product": "accounts",
+          "queue": "accounts",
+          "priority": "normal",
+          "entities": {},
+          "summary": "account_info/balance_statement (simple)",
+          "draft": "",
+          "escalation_reason": null
+        },
+        "classification": {
+          "changed": [
+            "classification"
+          ],
+          "decision": "ready_for_processing",
+          "reasons": [
+            "request_validated"
+          ],
+          "source": "keyword_stub",
+          "category": "account_info",
+          "subcategory": "balance_statement",
+          "complexity": "simple",
+          "priority": "normal",
+          "sentiment": "neutral",
+          "confidence": 0.9,
+          "taxonomy_valid": true
+        },
+        "source": {
+          "code": "keyword_stub",
+          "label": "Классификатор по правилам",
+          "is_stub": true
+        },
+        "read_notes": []
+      },
+      "client_id": "frontend-sprint2-check",
+      "channel": "app_chat",
+      "sent_at": "2026-12-15T11:24:42.326265Z",
+      "elapsed": null,
+      "attachments": [],
+      "origin": "recording"
+    },
+    "l2": {
+      "text": "Перевод по СБП не приходит.",
+      "result": {
+        "request_id": "3ac32a90-ea48-4105-90aa-256925164fab",
+        "thread_id": "25c15127-bca8-4d1f-84b6-fe49583803a1",
+        "decision": "l2",
+        "reasons": [
+          "request_validated"
+        ],
+        "trace": [
+          {
+            "node": "intake",
+            "status": "ok",
+            "edge": "crm",
+            "started_at": "2026-12-15T11:24:42.338495Z",
+            "duration_ms": 0.875,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "decision",
+                "reasons",
+                "text_l2",
+                "text_model",
+                "thread_id"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "masked_values": 0,
+              "attachments": 0,
+              "history_turns": 0,
+              "text_length": 27,
+              "processing_degraded": false
+            }
+          },
+          {
+            "node": "crm",
+            "status": "ok",
+            "edge": "safety",
+            "started_at": "2026-12-15T11:24:42.339439Z",
+            "duration_ms": 0.036,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "crm_context"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "source": "mock_crm",
+              "segment": "mass",
+              "products": 2,
+              "enriched": true,
+              "degraded": false
+            }
+          },
+          {
+            "node": "safety",
+            "status": "ok",
+            "edge": "classification",
+            "started_at": "2026-12-15T11:24:42.339529Z",
+            "duration_ms": 0.065,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "safety"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "detector_reasons": [],
+              "blocks": false
+            }
+          },
+          {
+            "node": "classification",
+            "status": "ok",
+            "edge": "l2",
+            "started_at": "2026-12-15T11:24:42.339645Z",
+            "duration_ms": 0.05,
+            "is_stub": true,
+            "details": {
+              "changed": [
+                "classification"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "source": "keyword_stub",
+              "category": "payments_transfers",
+              "subcategory": "sbp_limit",
+              "complexity": "complex",
+              "priority": "normal",
+              "sentiment": "neutral",
+              "confidence": 0.9,
+              "taxonomy_valid": true
+            }
+          },
+          {
+            "node": "l2",
+            "status": "ok",
+            "edge": null,
+            "started_at": "2026-12-15T11:24:42.339757Z",
+            "duration_ms": 0.838,
+            "is_stub": true,
+            "details": {
+              "changed": [
+                "decision",
+                "ticket_id",
+                "ticket_queue"
+              ],
+              "decision": "l2",
+              "reasons": [
+                "request_validated"
+              ],
+              "ticket_id": "48e6d1f2-7cdb-4633-b8a8-8546adb52b02",
+              "queue": "payments",
+              "reply_generated": false
+            }
+          }
+        ],
+        "ticket": {
+          "ticket_id": "48e6d1f2-7cdb-4633-b8a8-8546adb52b02",
+          "request_id": "3ac32a90-ea48-4105-90aa-256925164fab",
+          "client_id": "frontend-sprint2-check",
+          "product": "payments",
+          "queue": "payments",
+          "priority": "normal",
+          "entities": {},
+          "summary": "payments_transfers/sbp_limit (complex)",
+          "draft": "",
+          "escalation_reason": null
+        },
+        "classification": {
+          "changed": [
+            "classification"
+          ],
+          "decision": "ready_for_processing",
+          "reasons": [
+            "request_validated"
+          ],
+          "source": "keyword_stub",
+          "category": "payments_transfers",
+          "subcategory": "sbp_limit",
+          "complexity": "complex",
+          "priority": "normal",
+          "sentiment": "neutral",
+          "confidence": 0.9,
+          "taxonomy_valid": true
+        },
+        "source": {
+          "code": "keyword_stub",
+          "label": "Классификатор по правилам",
+          "is_stub": true
+        },
+        "read_notes": []
+      },
+      "client_id": "frontend-sprint2-check",
+      "channel": "app_chat",
+      "sent_at": "2026-12-15T11:24:42.338495Z",
+      "elapsed": null,
+      "attachments": [],
+      "origin": "recording"
+    },
+    "escalated": {
+      "text": "Подозреваю мошенничество: обнаружил незнакомую операцию.",
+      "result": {
+        "request_id": "f991c440-fd28-4d47-a943-c9e7bcdb7ae7",
+        "thread_id": "696bb405-65e5-4048-b844-34bebc098620",
+        "decision": "escalated",
+        "reasons": [
+          "fraud_or_security"
+        ],
+        "trace": [
+          {
+            "node": "intake",
+            "status": "ok",
+            "edge": "crm",
+            "started_at": "2026-12-15T11:24:42.347367Z",
+            "duration_ms": 0.709,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "decision",
+                "reasons",
+                "text_l2",
+                "text_model",
+                "thread_id"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "masked_values": 0,
+              "attachments": 0,
+              "history_turns": 0,
+              "text_length": 56,
+              "processing_degraded": false
+            }
+          },
+          {
+            "node": "crm",
+            "status": "ok",
+            "edge": "safety",
+            "started_at": "2026-12-15T11:24:42.348129Z",
+            "duration_ms": 0.025,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "crm_context"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "source": "mock_crm",
+              "segment": "mass",
+              "products": 2,
+              "enriched": true,
+              "degraded": false
+            }
+          },
+          {
+            "node": "safety",
+            "status": "ok",
+            "edge": "classification",
+            "started_at": "2026-12-15T11:24:42.348199Z",
+            "duration_ms": 0.065,
+            "is_stub": false,
+            "details": {
+              "changed": [
+                "safety"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "detector_reasons": [],
+              "blocks": false
+            }
+          },
+          {
+            "node": "classification",
+            "status": "ok",
+            "edge": "escalated",
+            "started_at": "2026-12-15T11:24:42.348309Z",
+            "duration_ms": 0.044,
+            "is_stub": true,
+            "details": {
+              "changed": [
+                "classification"
+              ],
+              "decision": "ready_for_processing",
+              "reasons": [
+                "request_validated"
+              ],
+              "source": "keyword_stub",
+              "category": "fraud_security",
+              "subcategory": "fraud_report",
+              "complexity": "escalation",
+              "priority": "critical",
+              "sentiment": "negative",
+              "confidence": 0.9,
+              "taxonomy_valid": true
+            }
+          },
+          {
+            "node": "escalated",
+            "status": "ok",
+            "edge": null,
+            "started_at": "2026-12-15T11:24:42.348412Z",
+            "duration_ms": 1.59,
+            "is_stub": true,
+            "details": {
+              "changed": [
+                "decision",
+                "reasons",
+                "ticket_id",
+                "ticket_queue"
+              ],
+              "decision": "escalated",
+              "reasons": [
+                "fraud_or_security"
+              ],
+              "ticket_id": "6425c5d5-9694-4f7f-82e0-9b33c400ccf0",
+              "queue": "human_review",
+              "reply_generated": false,
+              "escalation_reason": "fraud_or_security"
+            }
+          }
+        ],
+        "ticket": {
+          "ticket_id": "6425c5d5-9694-4f7f-82e0-9b33c400ccf0",
+          "request_id": "f991c440-fd28-4d47-a943-c9e7bcdb7ae7",
+          "client_id": "frontend-sprint2-check",
+          "product": "fraud_security",
+          "queue": "human_review",
+          "priority": "critical",
+          "entities": {},
+          "summary": "fraud_security/fraud_report (escalation)",
+          "draft": "",
+          "escalation_reason": "fraud_or_security"
+        },
+        "classification": {
+          "changed": [
+            "classification"
+          ],
+          "decision": "ready_for_processing",
+          "reasons": [
+            "request_validated"
+          ],
+          "source": "keyword_stub",
+          "category": "fraud_security",
+          "subcategory": "fraud_report",
+          "complexity": "escalation",
+          "priority": "critical",
+          "sentiment": "negative",
+          "confidence": 0.9,
+          "taxonomy_valid": true
+        },
+        "source": {
+          "code": "keyword_stub",
+          "label": "Классификатор по правилам",
+          "is_stub": true
+        },
+        "read_notes": []
+      },
+      "client_id": "frontend-sprint2-check",
+      "channel": "app_chat",
+      "sent_at": "2026-12-15T11:24:42.347367Z",
+      "elapsed": null,
+      "attachments": [],
+      "origin": "recording"
+    }
+  }
+}

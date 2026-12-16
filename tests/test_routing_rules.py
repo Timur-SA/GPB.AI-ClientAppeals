@@ -51,8 +51,10 @@ def make_state(
     segment: ClientSegment = ClientSegment.MASS,
     safety: SafetyVerdict | None = None,
     intake_degraded: bool = False,
+    stage: Stage = Stage.INTAKE,
 ) -> AgentState:
     return AgentState(
+        stage=stage,
         request_id=str(uuid4()),
         channel=Channel.WEB_CHAT,
         client_id="test-client",
@@ -333,8 +335,9 @@ def test_valid_low_confidence_multi_intent_routes_to_l2() -> None:
     state = make_state(
         "Мне нужна помощь с обращением",
         classification_value=classification(
-            "account_info", "multi_intent", confidence=0.1
+            "payments_transfers", "multi_intent", confidence=0.1
         ),
+        stage=Stage.CLASSIFICATION,
     )
 
     assert requires_l2(state) is True
@@ -346,9 +349,10 @@ def test_vip_low_confidence_multi_intent_still_escalates() -> None:
     state = make_state(
         "Мне нужна помощь с обращением",
         classification_value=classification(
-            "account_info", "multi_intent", confidence=0.1
+            "payments_transfers", "multi_intent", confidence=0.1
         ),
         segment=ClientSegment.PREMIUM,
+        stage=Stage.CLASSIFICATION,
     )
 
     decision = evaluate_rules(state)
@@ -356,5 +360,4 @@ def test_vip_low_confidence_multi_intent_still_escalates() -> None:
     assert decision is not None
     assert decision.rule == "vip_segment"
     assert decision.reason is EscalationReason.VIP_OR_LARGE_AMOUNT
-    assert resolve(state) is Stage.ESCALATED
     assert resolve(state) is Stage.ESCALATED
