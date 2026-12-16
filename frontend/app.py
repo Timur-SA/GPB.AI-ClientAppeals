@@ -369,7 +369,6 @@ def render_outcome(saved, *, prefix):
             facts([('ID обращения', result['request_id']), ('ID диалога', result['thread_id']), ('ID тикета', ticket.get('ticket_id'))])
             if saved.get('elapsed') is not None:
                 st.caption(f'Время ответа: {saved["elapsed"]:.2f} с')
-            st.json(result)
     render_feedback(result, prefix)
 
 
@@ -427,12 +426,11 @@ def main():
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
-    if 'dark_theme' not in st.session_state:
-        st.session_state.dark_theme = st.query_params.get('theme') == 'dark'
+    st.session_state.pop('dark_theme', None)
     sending = st.session_state.pending_submission is not None
     viewing = st.session_state.view == 'history'
     readonly = sending or viewing
-    styles = (HERE / 'styles.css').read_text() + ((HERE / 'dark.css').read_text() if st.session_state.dark_theme else '')
+    styles = (HERE / 'styles.css').read_text()
     brand_font = base64.b64encode((HERE / 'assets/gpb-sans-semibold.woff2').read_bytes()).decode()
     styles = styles.replace('__GPB_BRAND_FONT__', 'data:font/woff2;base64,' + brand_font)
     text_font = base64.b64encode((HERE / 'assets/gpb-sans-regular.woff2').read_bytes()).decode()
@@ -441,20 +439,18 @@ def main():
     styles = styles.replace('__AURORA_BLUE__', 'data:image/svg+xml;base64,' + art)
     st.markdown(f'<style>{styles}</style>', unsafe_allow_html=True)
     with st.container(key='site_header'):
-        brand, context, theme, settings = st.columns([1.2, 2.3, .8, .25], vertical_alignment='center')
+        brand, settings = st.columns([1, .05], vertical_alignment='center')
         with brand:
-            st.markdown('<div class="bank-wordmark"><span class="bank-name">Газпромбанк</span></div>', unsafe_allow_html=True)
-        with context:
-            st.markdown('<div class="header-context">Обращения<span>Рабочее место эксперта</span></div>', unsafe_allow_html=True)
-        with theme:
-            st.toggle('Тёмная тема', key='dark_theme', disabled=sending)
+            logo = (HERE / 'assets/gpb-wordmark.svg').read_text()
+            st.markdown(f'<div class="bank-wordmark">{logo}</div>', unsafe_allow_html=True)
         with settings:
             with st.popover('', icon=':material/tune:', help='Подключение к агенту', disabled=sending):
                 st.subheader('Подключение к агенту')
                 st.code(API_URL, language=None)
                 online = check_api(API_URL)
                 st.caption('API доступен' if online else 'Нет подключения к API')
-    st.query_params['theme'] = 'dark' if st.session_state.dark_theme else 'light'
+    if 'theme' in st.query_params:
+        del st.query_params['theme']
     with st.container(key='workbench'):
         nav, content = st.columns([1, 4.5], gap='large')
         with nav:
@@ -469,7 +465,7 @@ def main():
                 if st.session_state.saved_result and elapsed is not None and not error:
                     second_status += f' · {elapsed:.2f} с'
                 steps = ''.join(f'<li class="{"current" if i == stage else "done" if i < stage else ""}"><span>{"!" if i == 1 and error else "✓" if i < stage else str(i+1)}</span><div class="step-copy"><span class="step-label">{label}</span>{"<small>" + esc(second_status) + "</small>" if i == 1 else ""}</div></li>' for i, label in enumerate(['Ввод обращения', 'Отправка', 'Результат']))
-                st.markdown('<div class="workspace-intro"><span>Рабочее место эксперта</span><h1>Клиентские<br> обращения</h1></div>', unsafe_allow_html=True)
+                st.markdown('<div class="workspace-intro"><h1>Клиентские<br> обращения</h1></div>', unsafe_allow_html=True)
                 st.markdown(f'<div class="flow-title">{"Обработка обращения" if stage else "Новое обращение"}</div><ol class="appeal-steps">{steps}</ol>', unsafe_allow_html=True)
                 st.button('Новое обращение', key='new_dialogue', on_click=new_dialogue, disabled=sending, use_container_width=True, icon=':material/add:')
                 with st.expander(f'История обращений · {len({str(x["result"]["thread_id"]) for x in st.session_state.history})}', expanded=False):
@@ -485,14 +481,14 @@ def main():
                 left, right = st.columns([1, 1.08], gap='large')
                 with left:
                     with st.container(key='compose_card'):
-                        st.markdown(f'<div class="chat-header"><div class="form-channel"><span></span>{esc(CHANNEL_LABELS.get(st.session_state.channel, st.session_state.channel))}</div><h2 class="pane-heading">Сообщение клиента</h2><p class="form-description">Введите обращение или выберите готовый пример.</p></div>', unsafe_allow_html=True)
+                        st.markdown('<div class="chat-header"><h2 class="pane-heading">Сообщение клиента</h2><p class="form-description">Введите обращение или выберите готовый пример.</p></div>', unsafe_allow_html=True)
                         text = st.text_area('Текст обращения', key='message_text', height=180, max_chars=5000,
                                             placeholder='Например, перевод списан, но не поступил получателю…', label_visibility='collapsed', disabled=readonly, on_change=clear_example_selection)
                         st.markdown(f'<span hidden class="compose-state" data-text="{attr(text)}" data-pending="{str(readonly).lower()}" data-sending="{str(sending).lower()}"></span>', unsafe_allow_html=True)
                         with st.container(key='examples_strip'):
-                            st.pills('Примеры', list(CASES), key='client_example', format_func=lambda key: {'auto': 'Выписка', 'l2': 'Перевод', 'escalated': 'Безопасность'}[key],
+                            st.pills('Примеры:', list(CASES), key='client_example', format_func=lambda key: {'auto': 'Выписка', 'l2': 'Перевод', 'escalated': 'Безопасность'}[key],
                                      on_change=apply_selected_example, disabled=readonly)
-                        with st.expander('Данные обращения'):
+                        with st.expander('Данные обращения (клиент, канал)'):
                             a, b = st.columns(2)
                             with a:
                                 client_id = st.text_input('ID клиента', key='client_id', max_chars=200, disabled=readonly)
@@ -500,21 +496,18 @@ def main():
                                 channel = st.selectbox('Канал', list(CHANNEL_LABELS), key='channel', format_func=CHANNEL_LABELS.get, disabled=readonly)
                             with st.expander('Параметры диалога'):
                                 thread_id = st.text_input('ID диалога', key='thread_id', disabled=readonly, help='Пустое поле создаёт новый диалог. Для продолжения — UUID существующего диалога.')
-                            with st.expander('Вложения'):
-                                st.file_uploader('Прикрепить файлы', accept_multiple_files=True, key=f'uploads_{st.session_state.upload_version}', disabled=readonly)
-                                for i, item in enumerate(st.session_state.carried_attachments):
-                                    st.caption(f'Из черновика: {item["filename"]}')
-                                    if st.button('Убрать', key=f'remove_carry_{i}', disabled=readonly):
-                                        st.session_state.carried_attachments.pop(i)
-                                        st.rerun()
-                                st.caption('Агент получает только имя, тип и размер файла. Содержимое пока не передаётся.')
+                        with st.expander('Вложения'):
+                            st.file_uploader('Прикрепить файлы', accept_multiple_files=True, key=f'uploads_{st.session_state.upload_version}', disabled=readonly)
+                            for i, item in enumerate(st.session_state.carried_attachments):
+                                st.caption(f'Из черновика: {item["filename"]}')
+                                if st.button('Убрать', key=f'remove_carry_{i}', disabled=readonly):
+                                    st.session_state.carried_attachments.pop(i)
+                                    st.rerun()
+                            st.caption('Агент получает только имя, тип и размер файла. Содержимое пока не передаётся.')
                         with st.container(key='compose_actions'):
-                            action, shortcut = st.columns([1.3, 1], vertical_alignment='center')
-                            with action:
-                                submitted = st.button('Отправка…' if sending else 'Отправить обращение', key='send_message', type='primary', icon=':material/send:',
-                                                      use_container_width=True, disabled=readonly or not text.strip())
-                            with shortcut:
-                                st.caption('⌘ / Ctrl + Enter')
+                            submitted = st.button('Отправка…' if sending else 'Отправить обращение', key='send_message', type='primary', icon=':material/send:',
+                                                  help='Быстрая отправка: ⌘ + Enter на Mac или Ctrl + Enter на Windows и Linux.',
+                                                  use_container_width=True, disabled=readonly or not text.strip())
                         if st.session_state.saved_draft:
                             st.button('Восстановить черновик', on_click=restore_draft, disabled=readonly, key='restore_draft')
                 with right:
@@ -536,12 +529,12 @@ def main():
                             st.markdown('<h2 class="pane-heading">Результат</h2><div class="result-empty"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 6h18v16H13l-6 5V6zM12 12h8M12 16h6"/></svg><strong>Ещё не отправлено</strong><p>Отправьте обращение, чтобы увидеть ответ агента или передачу специалисту и основание решения.</p></div>', unsafe_allow_html=True)
                         if not sending:
                             with st.container(key='result_actions'):
-                                resume, edit, fresh = st.columns([1.35, 1, 1.2])
-                                with resume:
-                                    if st.session_state.saved_result:
+                                primary, fresh = st.columns([1.35, 1])
+                                with primary:
+                                    if error:
+                                        st.button('Вернуться к обращению', key='edit_message', on_click=return_to_draft, type='primary', use_container_width=True)
+                                    elif st.session_state.saved_result:
                                         st.button('Продолжить диалог', key='main_continue', on_click=continue_dialogue, args=(st.session_state.saved_result,), type='primary', use_container_width=True)
-                                with edit:
-                                    st.button('К сообщению', key='edit_message', on_click=return_to_draft, use_container_width=True)
                                 with fresh:
                                     st.button('Новое обращение', key='result_new', on_click=new_dialogue, use_container_width=True)
             if submitted:
@@ -559,7 +552,6 @@ def main():
     st.html((HERE / 'workspace-ui.html').read_text(), unsafe_allow_javascript=True)
     if st.session_state.pop('focus_message', False):
         st.html((HERE / 'focus-message.html').read_text().replace('__FOCUS_SEQUENCE__', str(st.session_state.get('focus_sequence', 0))), unsafe_allow_javascript=True)
-    st.markdown('<div class="footer"><span>Газпромбанк · Рабочее место эксперта</span><span>Тестовая среда</span></div>', unsafe_allow_html=True)
     if st.session_state.pending_submission:
         run_submission()
         st.rerun()
