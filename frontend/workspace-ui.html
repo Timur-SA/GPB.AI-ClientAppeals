@@ -3,13 +3,12 @@
 (() => {
     const main = document.querySelector('[data-testid="stMain"]');
     if (!main) return;
-    const revision = 'neon-submit-5';
+    const revision = 'stable-workspace-2';
     if (window.gpbWorkspaceOwner === main && window.gpbWorkspaceRevision === revision) {
         window.gpbWorkspaceSync?.();
         return;
     }
     window.gpbWorkspaceCleanup?.();
-    const sizes = new WeakMap();
     let lastOutcome = '', lastHistory = '';
     let queued = null, timer, intentTimer, visualTimer;
     let pressVisualUntil = 0, submitStartedAt = 0, phaseTimer;
@@ -95,13 +94,6 @@
             button.dataset.submitting = String(submitting);
             button.setAttribute('aria-busy', String(busy));
             button.disabled = pending || !field.value.trim();
-            const visible = field.getClientRects().length > 0;
-            const previous = sizes.get(field);
-            if (visible && (!previous?.visible || previous.value !== field.value)) {
-                field.style.height = 'auto';
-                field.style.height = `${Math.max(180, Math.min(320, field.scrollHeight))}px`;
-            }
-            sizes.set(field, {value: field.value, visible});
             if (queued) {
                 if (Date.now() > queued.deadline || field.value !== queued.text || pending) {
                     queued = null;
@@ -174,7 +166,7 @@
             forward(resolve);
             return;
         }
-        // Streamlit commits textarea edits on blur. Defer navigation, theme changes,
+        // Streamlit commits textarea edits on blur. Defer navigation,
         // examples and submission until the server echoes that exact draft back.
         queued = {text: field.value, resolve, deadline: Date.now() + 5000};
         field.blur();
@@ -185,8 +177,6 @@
         timer = setTimeout(poll, 30);
     };
     const resolveAction = target => {
-        const theme = target.closest('.st-key-dark_theme label');
-        if (theme) return () => main.querySelector('.st-key-dark_theme label');
         const button = target.closest('button');
         if (!button) return null;
         const owner = button.closest('[data-testid="stElementContainer"]');
