@@ -112,7 +112,17 @@ def has_unreadable_attachment_context(state: AgentState) -> bool:
 
 
 def requires_l2(state: AgentState) -> bool:
-    return has_multiple_intents(state.text_raw) or has_unreadable_attachment_context(state)
+    classification = state.classification
+    classified_multi_intent = (
+        classification is not None
+        and classification.taxonomy_valid
+        and classification.subcategory == "multi_intent"
+    )
+    return (
+        has_multiple_intents(state.text_raw)
+        or has_unreadable_attachment_context(state)
+        or classified_multi_intent
+    )
 
 
 def _intake_degraded(state: AgentState) -> EscalationReason | None:
@@ -194,9 +204,12 @@ def _large_amount(state: AgentState) -> EscalationReason | None:
 
 def _low_confidence(state: AgentState) -> EscalationReason | None:
     classification = state.classification
-    if classification is not None and classification.confidence < CONFIDENCE_THRESHOLD:
-        return EscalationReason.LOW_CONFIDENCE
-    return None
+    if classification is None or classification.confidence >= CONFIDENCE_THRESHOLD:
+        return None
+    if classification.taxonomy_valid and classification.subcategory == "multi_intent":
+        return None
+    return EscalationReason.LOW_CONFIDENCE
+
 
 
 def _out_of_domain(state: AgentState) -> EscalationReason | None:
