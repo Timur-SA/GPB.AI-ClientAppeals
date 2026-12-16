@@ -57,7 +57,30 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     tickets = TicketRepository(database_path)
     traces = TraceRepository(database_path)
     crm = crm_client or MockCRM()
-    graph = build_graph(history=history, crm=crm, tickets=tickets)
+    retrieval = None
+    index_path = os.environ.get("AGENT_RETRIEVAL_INDEX")
+    model_name = os.environ.get("AGENT_RETRIEVAL_MODEL")
+    if model_name or index_path:
+        # Базовый Docker-образ API работает без ML-зависимостей.
+        from pipeline.retrieval.chunks import DEFAULT_SOURCE
+        from pipeline.retrieval.config import INDEX_PATHS, create_encoder
+        from pipeline.retrieval.index import HybridSearch
+
+        # Старые запуски с одним AGENT_RETRIEVAL_INDEX используют индекс E5-small.
+        name = model_name or "small"
+        if name not in INDEX_PATHS:
+            raise ValueError(f"Неизвестная модель поиска {name!r}. Доступны small и bge.")
+        path = Path(index_path) if index_path else INDEX_PATHS[name]
+        if not path.is_file():
+            raise ValueError(f"Индекс {path} не найден. Соберите его для модели {name}.")
+        retrieval = HybridSearch(DEFAULT_SOURCE, path, create_encoder(name))
+    graph = build_graph(
+        history=history,
+        crm=crm,
+        tickets=tickets,
+        retrieval=retrieval,
+        retrieval_version=os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0"),
+    )
     service = IntakeService(history, crm, graph=graph, traces=traces)
     ticket_tools = TicketTools(tickets)
     batch = BatchProcessor(service)

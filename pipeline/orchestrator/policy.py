@@ -264,7 +264,7 @@ def escalation_rule(state: AgentState) -> str | None:
     return decision.rule if decision is not None else None
 
 
-def resolve(state: AgentState) -> Stage:
+def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     if state.stage is Stage.INTAKE:
         return Stage.CRM
     if state.stage is Stage.CRM:
@@ -276,8 +276,16 @@ def resolve(state: AgentState) -> Stage:
 
     if escalation_cause(state) is not None:
         return Stage.ESCALATED
-    if requires_l2(state):
-        return Stage.L2
+
     classification = state.classification
     assert classification is not None
+
+    if state.stage is Stage.CLASSIFICATION and retrieval_enabled:
+        return Stage.RETRIEVAL
+
+    # После RETRIEVAL (и в режиме без поиска) multi-intent / нечитаемые вложения
+    # никогда не уходят в AUTO: их обрабатывает специалист L2.
+    if requires_l2(state):
+        return Stage.L2
+
     return Stage.AUTO if classification.complexity is Complexity.SIMPLE else Stage.L2
