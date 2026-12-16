@@ -31,8 +31,6 @@
 .st-key-site_header [data-testid="stVerticalBlock"] { gap: 0; }
 .st-key-site_header [data-testid="stColumn"]:first-child { flex: 0 0 170px; width: 170px; }
 .bank-wordmark { display: flex; align-items: center; height: 36px; border-right: 1px solid var(--line); padding-right: 20px; }
-.bank-wordmark svg { display: block; width: 145px; height: auto; max-width: 100%; }
-.bank-wordmark svg path { fill: var(--brand); }
 .header-context { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink); }
 .header-context span { color: var(--muted); font-size: 14px; font-weight: 400; margin-left: 16px; }
 .st-key-site_header .st-key-dark_theme { margin-left: auto; }
@@ -172,8 +170,6 @@ button:disabled, button:disabled * { cursor: not-allowed; }
 .st-key-site_header { min-height: 72px; background: transparent; padding: 14px 0; border: 0; position: relative; isolation: isolate; }
 .st-key-site_header::before { content: ''; position: absolute; z-index: -1; top: 0; bottom: 0; left: calc(50% - 50vw); width: 100vw; background: var(--header-bg); border-bottom: 1px solid #ffffff85; box-shadow: 0 3px 20px #082a6b0d; backdrop-filter: blur(20px); }
 .bank-wordmark { height: 32px; }
-.bank-wordmark svg { width: 144px; }
-.bank-wordmark svg path { fill: var(--header-brand); }
 .header-context { font-weight: 500; }
 .header-context span { font-size: 14px; }
 .st-key-site_header [data-testid="stColumn"]:nth-child(2) { flex: 1 1 0; }
@@ -291,10 +287,8 @@ button:disabled, button:disabled * { cursor: not-allowed; }
 @media (max-width:760px) {
     .block-container { padding: 0 16px 64px; }
     .st-key-site_header [data-testid="stHorizontalBlock"] { gap: 8px; }
-    .st-key-site_header [data-testid="stColumn"]:nth-child(2) { display: none; }
     .st-key-site_header [data-testid="stColumn"]:first-child { flex: 1 1 auto; width: auto; }
     .bank-wordmark { border: 0; padding: 0; }
-    .bank-wordmark svg { width: 136px; }
     .st-key-site_header [data-testid="stWidgetLabel"] p { font-size: 14px; }
     .st-key-workbench { margin-top: 18px; }
     .st-key-workbench::before { display: none; }
@@ -522,11 +516,26 @@ button:disabled, button:disabled * { cursor: not-allowed; }
 .st-key-workbench[data-submit-phase] .st-key-result_card { min-height: 420px; }
 
 /* One brand mark, one action hierarchy, and examples without a surrounding panel. */
+.st-key-site_header {
+    --header-extension: max(0px, calc((100vw - 100%) / 2 - 16px));
+    width: calc(100% + 2 * var(--header-extension));
+    max-width: none;
+    margin-inline-start: calc(-1 * var(--header-extension));
+}
+.st-key-site_header::before { left: -16px; }
 .st-key-site_header [data-testid="stColumn"]:first-child { flex: 1 1 0; width: auto; }
 .st-key-site_header [data-testid="stColumn"]:last-child { flex: 0 0 34px; width: 34px; }
-.bank-wordmark { height: 40px; padding: 0; border: 0; }
-.bank-wordmark svg { width: 248px; height: auto; max-width: 100%; }
-.bank-wordmark svg path { fill: #2355d7; }
+.bank-wordmark {
+    display: block;
+    width: 300px;
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 1280 / 271;
+    padding: 0;
+    border: 0;
+    background: var(--header-brand);
+    mask: url("__GPB_HEADER_LOGO__") center / contain no-repeat;
+}
 .st-key-examples_strip { padding: 0; border: 0; box-shadow: none; background: transparent; border-radius: 0; }
 .st-key-examples_strip .st-key-client_example button[data-variant="pills"] {
     background: #fff; color: #0737ad; border: 1px solid #c5d6e9;
@@ -540,7 +549,9 @@ button:disabled, button:disabled * { cursor: not-allowed; }
 }
 .st-key-examples_strip .st-key-client_example button[data-variant="pills"]:focus-visible { outline: 2px solid #205ac8; outline-offset: 3px; }
 .st-key-compose_actions { max-width: 350px; border: 0; padding-top: 6px; }
-@media (max-width:760px) { .bank-wordmark svg { width: 218px; } }
+@media (max-width:760px) {
+    .bank-wordmark { width: 230px; }
+}
 
 /* Shared brand blue, larger type, and quiet blue form surfaces. */
 :root { --brand: #2355d7; --accent: #2355d7; --header-brand: #2355d7; --focus: #2355d7; --surface: #cce5f5; --subtle: #c7e1f3; --field-bg: #cce5f5; }

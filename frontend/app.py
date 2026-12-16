@@ -437,12 +437,16 @@ def main():
     styles = styles.replace('__GPB_TEXT_FONT__', 'data:font/woff2;base64,' + text_font)
     art = base64.b64encode((HERE / 'assets/aurora-blue.svg').read_bytes()).decode()
     styles = styles.replace('__AURORA_BLUE__', 'data:image/svg+xml;base64,' + art)
+    logo = base64.b64encode((HERE / 'assets/gpb-header-logo.webp').read_bytes()).decode('ascii')
+    styles = styles.replace('__GPB_HEADER_LOGO__', 'data:image/webp;base64,' + logo)
     st.markdown(f'<style>{styles}</style>', unsafe_allow_html=True)
     with st.container(key='site_header'):
         brand, settings = st.columns([1, .05], vertical_alignment='center')
         with brand:
-            logo = (HERE / 'assets/gpb-wordmark.svg').read_text()
-            st.markdown(f'<div class="bank-wordmark">{logo}</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="bank-wordmark" role="img" aria-label="Газпромбанк"></div>',
+                unsafe_allow_html=True,
+            )
         with settings:
             with st.popover('', icon=':material/tune:', help='Подключение к агенту', disabled=sending):
                 st.subheader('Подключение к агенту')
