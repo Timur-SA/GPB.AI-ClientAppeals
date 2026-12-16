@@ -129,16 +129,36 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(at.text_area(key='message_text').value, FIXTURES['auto']['text'])
         self.assertEqual(at.session_state.saved_draft['message_text'], 'Первоначальный текст')
 
-    def test_error_preserves_input_and_does_not_retry_on_theme_change(self):
+    def test_error_preserves_input_and_does_not_retry_on_rerun(self):
         at = self.app()
         at.text_area(key='message_text').set_value('Вопрос клиента').run()
         with patch('api_client.submit', side_effect=api_client.ApiError('Нет связи', uncertain=True)) as submit:
             at.button(key='send_message').click().run()
-            at.toggle(key='dark_theme').set_value(True).run()
+            at.run()
         submit.assert_called_once()
         self.assertEqual(at.text_area(key='message_text').value, 'Вопрос клиента')
         self.assertTrue(at.error)
         self.assertIsNone(at.session_state.pending_submission)
+        self.assertFalse(at.exception)
+
+    def test_error_after_previous_success_cannot_continue_stale_dialogue(self):
+        at = self.app()
+        previous = self.submit(at)
+        self.assertIn('main_continue', [b.key for b in at.button])
+        self.assertNotIn('edit_message', [b.key for b in at.button])
+        at.text_area(key='message_text').set_value('Текущий вопрос клиента').run()
+        with patch('api_client.submit', side_effect=api_client.ApiError('Ошибка отправки', uncertain=False)):
+            at.button(key='send_message').click().run()
+        self.assertEqual(at.session_state.saved_result, previous)
+        self.assertNotIn('main_continue', [b.key for b in at.button])
+        self.assertEqual(at.button(key='edit_message').label, 'Вернуться к обращению')
+        self.assertEqual(len(at.json), 0)
+        with patch('api_client.submit') as post:
+            at.button(key='edit_message').click().run()
+        post.assert_not_called()
+        self.assertEqual(at.text_area(key='message_text').value, 'Текущий вопрос клиента')
+        self.assertEqual(len(at.session_state.history), 1)
+        self.assertFalse(at.session_state.show_result)
         self.assertFalse(at.exception)
 
     def test_all_three_actual_routes_and_unknown_route(self):
