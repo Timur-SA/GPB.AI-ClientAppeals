@@ -125,6 +125,7 @@ class SearchArguments(BaseModel):
     text: str = Field(repr=False)
     products: frozenset[str]
     version: str
+    chunk_ids: frozenset[str] | None = None
 
 
 class SearchResponse(BaseModel):
@@ -133,7 +134,12 @@ class SearchResponse(BaseModel):
 
 def search_tool(engine: HybridSearch) -> Tool[SearchArguments, SearchResponse]:
     def handler(arguments: SearchArguments) -> Mapping[str, object]:
-        hits = engine.search(arguments.text, product=arguments.products, version=arguments.version)
+        hits = engine.search(
+            arguments.text,
+            product=arguments.products,
+            version=arguments.version,
+            chunk_ids=arguments.chunk_ids,
+        )
         return {"hits": hits}
 
     return Tool(SearchArguments, SearchResponse, handler)

@@ -20,12 +20,21 @@ class RecordingEncoder:
 
     def passages(self, texts: list[str]) -> Vectors:
         return np.array(
-            [[0, 1] if text.startswith("7. Накопительный счёт") else [1, 0] for text in texts],
+            [
+                [0, 1]
+                if text.startswith("7. Накопительный счёт")
+                else [-1, 0]
+                if text.startswith("4. Пополнение, частичное снятие")
+                else [1, 0]
+                for text in texts
+            ],
             dtype=np.float32,
         )
 
     def query(self, text: str) -> Vectors:
         self.queries.append(text)
+        if "снять часть" in text:
+            return np.array([-1, 0], dtype=np.float32)
         if "накопительный" in text:
             return np.array([0, 1], dtype=np.float32)
         return np.array([1, 0], dtype=np.float32)
@@ -79,7 +88,7 @@ def test_sources_visible_in_trace(
         assert event["is_stub"] is False
         assert event["edge"] == decision
         details = event["details"]
-        assert len(details["sources"]) == 3
+        assert len(details["sources"]) == (1 if decision == "l2" else 3)
         assert product in {item["product"] for item in details["sources"]}
         for item in details["sources"]:
             assert item["product"] in details["products"]
@@ -178,3 +187,39 @@ def test_app_rejects_index_created_with_different_model(
     monkeypatch.setenv("AGENT_RETRIEVAL_MODEL", "bge")
     with pytest.raises(ValueError, match="Пересоберите индекс"):
         create_app(tmp_path / "api.db")
+
+
+@pytest.mark.parametrize("version", ["1.0", "9.0"])
+def test_l2_ticket_uses_search_results(
+    tmp_path: Path, encoder: RecordingEncoder, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    monkeypatch.setenv("AGENT_RETRIEVAL_VERSION", version)
+    text = "У меня вклад. Хочу снять часть суммы досрочно. Потеряю ли проценты? Карта **** 4321. Телефон 89991234567."
+    with TestClient(create_app(tmp_path / "api.db")) as client:
+        response = client.post("/v1/messages", json=message(text))
+        assert response.status_code == 201
+        payload = response.json()
+        assert payload["decision"] == "l2"
+        request_id = payload["request_id"]
+        response = client.get(f"/v1/tickets/{request_id}")
+        assert response.status_code == 200
+        ticket = response.json()
+        trace = client.get(f"/v1/requests/{request_id}/trace").json()["trace"]
+
+    assert ticket["entities"]["card_masks"] == ["**** 4321"]
+    assert "Потеряю ли проценты?" in ticket["summary"]
+    assert "89991234567" not in ticket["summary"]
+    sources = trace[-2]["details"]["sources"]
+    if version == "1.0":
+        assert len(encoder.queries) == 1
+        assert "89991234567" not in encoder.queries[0]
+        assert ticket["product"] == ticket["queue"] == "deposits"
+        (source,) = sources
+        assert source["chunk_id"] == "deposits-v1.0-4"
+        assert trace[-2]["details"]["products"] == ["deposits"]
+        assert "неснижаемый остаток" in ticket["draft"]
+        assert all(source["source_url"] in ticket[field] for field in ("summary", "draft"))
+    else:
+        assert encoder.queries == []
+        assert sources == []
+        assert all("Регламент нужно уточнить." in ticket[field] for field in ("summary", "draft"))

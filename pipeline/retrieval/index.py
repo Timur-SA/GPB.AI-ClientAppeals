@@ -91,6 +91,7 @@ class HybridSearch:
         product: str | frozenset[str] | None = None,
         version: str | None = None,
         top_k: int = 3,
+        chunk_ids: frozenset[str] | None = None,
     ) -> list[SearchResult]:
         query = query.strip()
         if not query or not any(char.isalnum() for char in query):
@@ -104,6 +105,7 @@ class HybridSearch:
             for index, chunk in enumerate(self.chunks)
             if (products is None or chunk.product in products)
             and (version is None or chunk.version == version)
+            and (chunk_ids is None or chunk.chunk_id in chunk_ids)
         ]
         if not candidates:
             return []
