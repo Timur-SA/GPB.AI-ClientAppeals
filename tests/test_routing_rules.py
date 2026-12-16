@@ -327,3 +327,34 @@ def test_rule_is_visible_in_trace(tmp_path: Path) -> None:
     assert final.reasons == ["fraud_or_security"]
     escalated = final.trace[-1]
     assert escalated.details["routing_rule"] == "fraud_or_security"
+
+
+def test_valid_low_confidence_multi_intent_routes_to_l2() -> None:
+    state = make_state(
+        "Мне нужна помощь с обращением",
+        classification_value=classification(
+            "account_info", "multi_intent", confidence=0.1
+        ),
+    )
+
+    assert requires_l2(state) is True
+    assert evaluate_rules(state) is None
+    assert resolve(state) is Stage.L2
+
+
+def test_vip_low_confidence_multi_intent_still_escalates() -> None:
+    state = make_state(
+        "Мне нужна помощь с обращением",
+        classification_value=classification(
+            "account_info", "multi_intent", confidence=0.1
+        ),
+        segment=ClientSegment.PREMIUM,
+    )
+
+    decision = evaluate_rules(state)
+
+    assert decision is not None
+    assert decision.rule == "vip_segment"
+    assert decision.reason is EscalationReason.VIP_OR_LARGE_AMOUNT
+    assert resolve(state) is Stage.ESCALATED
+    assert resolve(state) is Stage.ESCALATED
