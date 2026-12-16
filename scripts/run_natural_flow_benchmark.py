@@ -107,7 +107,10 @@ def call_candidate(url: str, row: dict[str, object], token: str | None) -> dict[
         "norm_text": str(row["norm_text"]),
         "decision": decision,
         "classification": details,
-        "classification_ran": classification_event is not None,
+        "classification_invoked": classification_event is not None,
+        "classification_ran": bool(
+            classification_event and classification_event.get("status") == "ok"
+        ),
         "classifier_is_stub": bool(classification_event and classification_event.get("is_stub")),
         "safety_blocked": safety_blocked,
         "latency_ms": latency_ms,
@@ -262,29 +265,43 @@ def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> di
 def cache_metrics(results: list[dict[str, object]], cost_per_call: float) -> dict:
     calls_by_group: dict[str, list[dict[str, object]]] = {}
     for result in results:
-        if result["classification_ran"]:
+        if result["classification_invoked"]:
             calls_by_group.setdefault(str(result["norm_text"]), []).append(result)
 
     actual_calls = sum(map(len, calls_by_group.values()))
-    unique_classifier_groups = len(calls_by_group)
-    saved_calls = sum(max(0, len(group_calls) - 1) for group_calls in calls_by_group.values())
-    saved_classifier_ms = sum(
-        float(result["classification_duration_ms"])
-        for group_calls in calls_by_group.values()
-        for result in group_calls[1:]
-    )
+    cache_misses = 0
+    saved_calls = 0
+    saved_classifier_ms = 0.0
+    cached_groups = 0
+    for group_calls in calls_by_group.values():
+        first_success = next(
+            (index for index, result in enumerate(group_calls) if result["classification_ran"]),
+            None,
+        )
+        if first_success is None:
+            # Failed calls cannot populate a cache, so each retry remains a miss.
+            cache_misses += len(group_calls)
+            continue
+
+        cached_groups += 1
+        cache_misses += first_success + 1
+        repeated_calls = group_calls[first_success + 1 :]
+        saved_calls += len(repeated_calls)
+        saved_classifier_ms += sum(
+            float(result["classification_duration_ms"]) for result in repeated_calls
+        )
+
     return {
         "cache_key": "normalized text; classification output only, not routing/CRM decisions",
         "classification_calls_without_cache": actual_calls,
-        "classification_cache_misses_estimated": unique_classifier_groups,
+        "classification_cache_misses_estimated": cache_misses,
         "classification_cache_hits_estimated": saved_calls,
         "estimated_hit_rate": saved_calls / actual_calls if actual_calls else 0.0,
         "estimated_classifier_duration_saved_ms": round(saved_classifier_ms, 3),
         "estimated_classifier_cost_without_cache_usd": round(actual_calls * cost_per_call, 8),
-        "estimated_classifier_cost_with_cache_usd": round(
-            unique_classifier_groups * cost_per_call, 8
-        ),
+        "estimated_classifier_cost_with_cache_usd": round(cache_misses * cost_per_call, 8),
         "estimated_classifier_cost_saved_usd": round(saved_calls * cost_per_call, 8),
+        "unique_groups_with_successful_classification": cached_groups,
         "measurement_note": "Counterfactual from observed trace events; the app does not cache responses.",
     }
 
@@ -303,17 +320,18 @@ def build_report(
     all_classifier_ms = [
         float(result["classification_duration_ms"])
         for result in results
-        if result["classification_ran"]
+        if result["classification_invoked"]
     ]
     unique_classifier_ms = [
         float(result["classification_duration_ms"])
         for result in unique_results
-        if result["classification_ran"]
+        if result["classification_invoked"]
     ]
-    full_classifier_calls = sum(bool(result["classification_ran"]) for result in results)
-    unique_classifier_groups = len(
-        {str(result["norm_text"]) for result in results if result["classification_ran"]}
+    full_classifier_calls = sum(bool(result["classification_invoked"]) for result in results)
+    unique_classifier_calls = sum(
+        bool(result["classification_invoked"]) for result in unique_results
     )
+    cache = cache_metrics(results, cost_per_call)
     repeat_requests = len(frame) - len(unique_results)
 
     return {
@@ -343,19 +361,19 @@ def build_report(
             "basis": "configured USD per classifier invocation; host compute and non-classifier API overhead excluded",
             "configured_cost_per_classifier_invocation_usd": cost_per_call,
             "unique_text_groups": {
-                "classifier_invocations": unique_classifier_groups,
-                "estimated_cost_usd": round(unique_classifier_groups * cost_per_call, 8),
+                "classifier_invocations": unique_classifier_calls,
+                "estimated_cost_usd": round(unique_classifier_calls * cost_per_call, 8),
             },
             "natural_flow_with_repeats_no_cache": {
                 "classifier_invocations": full_classifier_calls,
                 "estimated_cost_usd": round(full_classifier_calls * cost_per_call, 8),
             },
             "natural_flow_with_text_cache_estimate": {
-                "classifier_invocations": unique_classifier_groups,
-                "estimated_cost_usd": round(unique_classifier_groups * cost_per_call, 8),
+                "classifier_invocations": cache["classification_cache_misses_estimated"],
+                "estimated_cost_usd": cache["estimated_classifier_cost_with_cache_usd"],
             },
         },
-        "cache_effect": cache_metrics(results, cost_per_call),
+        "cache_effect": cache,
         "candidate_api_url": candidate_url,
     }
 
