@@ -1,6 +1,8 @@
 from typing import cast
 
-from pipeline.DataModels import AgentState
+from pipeline.DataModels import AgentState, Complexity
+from pipeline.l2.briefing import regulation_filters
+from pipeline.l2.entities import redact_residual_numbers
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
 from pydantic import JsonValue
 
@@ -11,10 +13,14 @@ PRODUCT_GROUPS = {
 }
 
 
-def _products(state: AgentState) -> frozenset[str]:
+def _filters(state: AgentState, version: str) -> tuple[frozenset[str], frozenset[str] | None]:
     assert state.classification is not None
+    if state.classification.complexity is Complexity.COMPLEX:
+        products, chunks = regulation_filters(state.text_l2 or state.text_model, version)
+        if chunks:
+            return products, chunks
     category = state.classification.category
-    return PRODUCT_GROUPS.get(category, frozenset({category}))
+    return PRODUCT_GROUPS.get(category, frozenset({category})), None
 
 
 class RetrievalNode:
@@ -31,18 +37,26 @@ class RetrievalNode:
             raise ValueError("Укажите версию документов для поиска")
 
     def __call__(self, state: AgentState) -> AgentState:
+        products, chunks = _filters(state, self.version)
         result = cast(
             SearchResponse,
             self.tools.invoke(
                 "search_knowledge_base",
-                {"text": state.text_model, "products": _products(state), "version": self.version},
+                {
+                    "text": redact_residual_numbers(state.text_model),
+                    "products": products,
+                    "chunk_ids": chunks,
+                    "version": self.version,
+                },
             ),
         )
         return state.model_copy(update={"retrieved_chunks": result.hits})
 
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
+        products, chunks = _filters(state, self.version)
         return {
-            "products": [*sorted(_products(state))],
+            "products": [*sorted(products)],
+            "chunk_ids": [*sorted(chunks)] if chunks is not None else None,
             "version": self.version,
             "sources": [
                 {
