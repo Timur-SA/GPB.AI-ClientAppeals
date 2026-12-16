@@ -2,6 +2,7 @@ from datetime import datetime
 from enum import Enum
 from uuid import UUID
 
+from pipeline.retrieval.chunks import SearchResult
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue
 
 READY_FOR_PROCESSING = "ready_for_processing"
@@ -56,6 +57,7 @@ class Stage(str, Enum):
     CRM = "crm"
     SAFETY = "safety"
     CLASSIFICATION = "classification"
+    RETRIEVAL = "retrieval"
     AUTO = "auto"
     L2 = "l2"
     ESCALATED = "escalated"
@@ -178,6 +180,7 @@ class AgentState(BaseModel):
     crm_degraded: bool = False
     safety: SafetyVerdict | None = None
     classification: Classification | None = None
+    retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
     ticket_id: UUID | None = None
     ticket_queue: str | None = None
     decision: str
