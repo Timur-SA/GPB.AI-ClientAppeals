@@ -168,7 +168,8 @@ def continue_demo_scenario(saved):
     continuation = case.get('continuation')
     if not continuation:
         return
-    next_saved = _demo_saved(dict(case, text=continuation['text']), continuation['result'], continuation=True)
+    next_case = dict(case, key=saved.get('demo_case'), text=continuation['text'])
+    next_saved = _demo_saved(next_case, continuation['result'], continuation=True)
     history = [item for item in st.session_state.history
                if not (item.get('origin') == 'demo' and item.get('demo_case') == saved.get('demo_case')
                        and item.get('demo_continuation'))]
