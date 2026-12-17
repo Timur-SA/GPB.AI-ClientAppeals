@@ -12,6 +12,7 @@ from pipeline.DataModels import (
     Priority,
     Stage,
 )
+from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review
 
@@ -67,6 +68,8 @@ INTENT_GROUPS: dict[str, tuple[str, ...]] = {
     "complaint": ("жалоб", "претензи", "суд", "иск"),
 }
 
+PERSONAL_REVIEW_PATTERN = re.compile(r"\b(?:хочу|планирую|прошу|у меня|в мо[её]м)\b", re.IGNORECASE)
+
 CONJUNCTION_PATTERN = re.compile(r"\b(?:и|также|плюс)\b", re.IGNORECASE)
 ATTACHMENT_PATTERN = re.compile(
     r"\b(?:видео|видеозапис\w*|запись экрана|"
@@ -93,10 +96,7 @@ def _contains(text: str, markers: tuple[str, ...]) -> bool:
 
 def has_multiple_intents(text: str) -> bool:
     folded = text.casefold()
-    groups = sum(
-        any(marker in folded for marker in markers)
-        for markers in INTENT_GROUPS.values()
-    )
+    groups = sum(any(marker in folded for marker in markers) for markers in INTENT_GROUPS.values())
     return groups >= 2 and CONJUNCTION_PATTERN.search(folded) is not None
 
 
@@ -122,6 +122,10 @@ def requires_l2(state: AgentState) -> bool:
         has_multiple_intents(state.text_raw)
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
+        or (
+            PERSONAL_REVIEW_PATTERN.search(state.text_model) is not None
+            and has_reviewed_scenario(state.text_l2 or state.text_model)
+        )
     )
 
 
@@ -181,17 +185,12 @@ def _missing_classification(state: AgentState) -> EscalationReason | None:
 def _complexity_escalation(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and classification.complexity is Complexity.ESCALATION:
-        return CATEGORY_REASONS.get(
-            classification.category, EscalationReason.COMPLAINT_OR_LEGAL
-        )
+        return CATEGORY_REASONS.get(classification.category, EscalationReason.COMPLAINT_OR_LEGAL)
     return None
 
 
 def _vip_segment(state: AgentState) -> EscalationReason | None:
-    if (
-        state.crm_context is not None
-        and state.crm_context.client_segment in HUMAN_SEGMENTS
-    ):
+    if state.crm_context is not None and state.crm_context.client_segment in HUMAN_SEGMENTS:
         return EscalationReason.VIP_OR_LARGE_AMOUNT
     return None
 
@@ -211,7 +210,6 @@ def _low_confidence(state: AgentState) -> EscalationReason | None:
     return EscalationReason.LOW_CONFIDENCE
 
 
-
 def _out_of_domain(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and (
@@ -225,6 +223,12 @@ def _critical_priority(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and classification.priority is Priority.CRITICAL:
         return EscalationReason.FINANCIAL_ACTION
+    return None
+
+
+def _insufficient_evidence(state: AgentState) -> EscalationReason | None:
+    if state.grounding == "unsupported":
+        return EscalationReason.INSUFFICIENT_EVIDENCE
     return None
 
 
@@ -243,6 +247,7 @@ RULES: tuple[RoutingRule, ...] = (
     RoutingRule("low_confidence", _low_confidence),
     RoutingRule("out_of_domain", _out_of_domain),
     RoutingRule("critical_priority", _critical_priority),
+    RoutingRule("insufficient_evidence", _insufficient_evidence),
 )
 
 
@@ -287,5 +292,7 @@ def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     # никогда не уходят в AUTO: их обрабатывает специалист L2.
     if requires_l2(state):
         return Stage.L2
+    if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
+        return Stage.CLARIFY
 
     return Stage.AUTO if classification.complexity is Complexity.SIMPLE else Stage.L2

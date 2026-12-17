@@ -125,6 +125,17 @@ class L2Node(_TicketNode):
         )
 
 
+class ClarifyNode:
+    name = "clarify"
+    requires = frozenset({"request_id", "clarification"})
+    writes = frozenset({"decision", "reasons"})
+    allowed_tools = frozenset()
+    is_stub = False
+
+    def __call__(self, state: AgentState) -> AgentState:
+        return finalize(state.model_copy(update={"decision": ResolutionType.CLARIFY.value}))
+
+
 class EscalatedNode(_TicketNode):
     name = "escalated"
     requires = frozenset({"request_id", "client_id"})

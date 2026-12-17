@@ -18,6 +18,7 @@ from pipeline.orchestrator.nodes import (
     RetrievalNode,
     SafetyNode,
 )
+from pipeline.orchestrator.nodes.resolution import ClarifyNode
 from pipeline.orchestrator.policy import resolve
 from pipeline.orchestrator.tools import (
     DETECT_SAFETY_ISSUES,
@@ -26,6 +27,8 @@ from pipeline.orchestrator.tools import (
     enrich_client_tool,
     search_tool,
 )
+from pipeline.retrieval.answerability import Answerability
+from pipeline.retrieval.reranker import Reranker
 
 if TYPE_CHECKING:
     from pipeline.retrieval.index import HybridSearch
@@ -49,7 +52,13 @@ def build_graph(
     classifier: Classifier | None = None,
     retrieval: HybridSearch | None = None,
     retrieval_version: str = "1.0",
+    reranker: Reranker | None = None,
+    answerability: Answerability | None = None,
 ) -> Graph:
+    if (reranker is not None or answerability is not None) and retrieval is None:
+        raise ValueError("Для проверки источников нужен индекс поиска")
+    if (reranker is None) != (answerability is None):
+        raise ValueError("Реранкер и проверка опоры должны быть настроены вместе")
     ticket_tools = TicketTools(tickets)
     tools: dict[str, Tool[Any, Any]] = {
         "prepare_text": PREPARE_TEXT,
@@ -61,7 +70,9 @@ def build_graph(
         "escalate_to_human": ticket_tools.escalate_to_human,
     }
     if retrieval is not None:
-        tools["search_knowledge_base"] = search_tool(retrieval)
+        tools["search_knowledge_base"] = search_tool(
+            retrieval, include_vector=answerability is not None
+        )
     registry = ToolRegistry(tools)
     tickets.initialize()
 
@@ -72,7 +83,8 @@ def build_graph(
         Stage.CRM: CrmNode(registry.toolbox(CrmNode.name, CrmNode.allowed_tools)),
         Stage.SAFETY: SafetyNode(registry.toolbox(SafetyNode.name, SafetyNode.allowed_tools)),
         Stage.CLASSIFICATION: ClassificationNode(
-            registry.toolbox(ClassificationNode.name, ClassificationNode.allowed_tools)
+            registry.toolbox(ClassificationNode.name, ClassificationNode.allowed_tools),
+            resolve_clarification=answerability is not None,
         ),
         Stage.AUTO: AutoNode(registry.toolbox(AutoNode.name, AutoNode.allowed_tools)),
         Stage.L2: L2Node(registry.toolbox(L2Node.name, L2Node.allowed_tools)),
@@ -83,10 +95,17 @@ def build_graph(
     edges = EDGES.copy()
     if retrieval is not None:
         nodes[Stage.RETRIEVAL] = RetrievalNode(
-            registry.toolbox(RetrievalNode.name, RetrievalNode.allowed_tools), retrieval_version
+            registry.toolbox(RetrievalNode.name, RetrievalNode.allowed_tools),
+            retrieval_version,
+            reranker,
+            answerability,
         )
         edges[Stage.RETRIEVAL] = edges[Stage.CLASSIFICATION]
         edges[Stage.CLASSIFICATION] = frozenset({Stage.RETRIEVAL, Stage.ESCALATED})
+    if reranker is not None:
+        nodes[Stage.CLARIFY] = ClarifyNode()
+        edges[Stage.CLARIFY] = frozenset()
+        edges[Stage.RETRIEVAL] |= {Stage.CLARIFY}
     return Graph(
         nodes=nodes,
         edges=edges,

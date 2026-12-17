@@ -156,6 +156,11 @@ def _reviewed_sections(scenario: _Scenario) -> tuple[_ReviewedSection, ...]:
     return _catalog().get(scenario.key, ())
 
 
+def has_reviewed_scenario(safe_text: str) -> bool:
+    """Whether the request matches a reviewed operator-handoff scenario."""
+    return _find_scenario(safe_text) is not None
+
+
 def regulation_filters(safe_text: str, version: str) -> tuple[frozenset[str], frozenset[str]]:
     """Return reviewed products and chunks for a single recognized L2 scenario."""
     scenario = _find_scenario(safe_text)

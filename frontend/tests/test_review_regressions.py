@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from pipeline.agent_intake.main import create_app
@@ -30,6 +31,31 @@ class ReviewRegressionTests(unittest.TestCase):
         at = AppTest.from_file(str(FRONTEND / "app.py")).run(timeout=15)
         self.assertFalse(at.exception)
         return at
+
+    def test_clarification_is_displayed_without_a_ticket_read(self):
+        accepted = {
+            "request_id": str(uuid4()),
+            "thread_id": str(uuid4()),
+            "decision": "clarify",
+            "reasons": ["clarification_required"],
+            "clarification": "Уточните, о каком лимите речь?",
+        }
+        post = Mock()
+        post.json.return_value = accepted
+        trace = Mock()
+        trace.json.return_value = dict(accepted, trace=[])
+        at = self.app()
+        at.text_area(key="message_text").set_value("Какой лимит по карте?").run()
+        with (
+            patch("api_client.requests.post", return_value=post),
+            patch("api_client.requests.get", return_value=trace) as read,
+        ):
+            at.button(key="send_message").click().run()
+        read.assert_called_once()
+        self.assertIn("/trace", read.call_args.args[0])
+        self.assertEqual(at.session_state.saved_result["result"]["read_notes"], [])
+        self.assertIn(accepted["clarification"], [element.value for element in at.text])
+        self.assertFalse(at.exception)
 
     def test_api_sources_reach_the_workspace_with_their_actual_links(self):
         # Exercise the production HTTP endpoints and retrieval trace serializer.
