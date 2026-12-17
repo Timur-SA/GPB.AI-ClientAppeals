@@ -20,6 +20,9 @@ ROUTES = {'auto': ('Автоматически', 'Простое обращен�
 CASES = {'auto': ('Простой вопрос', 'Как получить выписку?'),
          'l2': ('Не пришёл перевод', 'Перевод по СБП не приходит.'),
          'escalated': ('Подозрение на мошенничество', 'Подозреваю мошенничество: обнаружил незнакомую операцию.')}
+DEMO_SCENARIOS = json.loads((HERE / 'tests' / 'fixtures' / 'ui_scenarios.json').read_text(encoding='utf-8'))['cases']
+DEMO_LABELS = {'auto': 'Ответ с банковским документом', 'l2': 'Передача специалисту L2',
+               'escalated': 'Эскалация оператору (HITL)'}
 REASONS = {'request_validated': 'Входные данные проверены', 'financial_action': 'Требуется финансовое действие',
            'complaint_or_legal': 'Жалоба или правовой вопрос', 'fraud_or_security': 'Риск мошенничества',
            'prompt_injection': 'Попытка подмены инструкций', 'low_confidence': 'Недостаточная уверенность',
@@ -132,6 +135,51 @@ def continue_dialogue(saved):
     request_focus()
 
 
+def _demo_saved(case, result, *, continuation=False):
+    return {'text': case['text'], 'client_id': case['client_id'], 'channel': case['channel'],
+            'sent_at': datetime.now().astimezone().isoformat(), 'elapsed': None, 'attachments': [],
+            'result': json.loads(json.dumps(result)), 'origin': 'demo', 'demo_case': case['key'],
+            'demo_continuation': continuation}
+
+
+def play_demo_scenario(case_key):
+    case = dict(DEMO_SCENARIOS[case_key], key=case_key)
+    keep_draft()
+    saved = _demo_saved(case, case['result'])
+    history = [item for item in st.session_state.history
+               if not (item.get('origin') == 'demo' and item.get('demo_case') == case_key)]
+    st.session_state.history = (history + [saved])[-20:]
+    st.session_state.saved_result = saved
+    st.session_state.message_text = case['text']
+    st.session_state.client_id = case['client_id']
+    st.session_state.channel = case['channel']
+    st.session_state.thread_id = ''
+    st.session_state.carried_attachments = []
+    st.session_state.upload_version += 1
+    st.session_state.client_example = None
+    st.session_state.ui_error = None
+    st.session_state.view = 'compose'
+    st.session_state.history_selection = None
+    st.session_state.show_result = True
+
+
+def continue_demo_scenario(saved):
+    case = DEMO_SCENARIOS.get(saved.get('demo_case'), {})
+    continuation = case.get('continuation')
+    if not continuation:
+        return
+    next_case = dict(case, key=saved.get('demo_case'), text=continuation['text'])
+    next_saved = _demo_saved(next_case, continuation['result'], continuation=True)
+    history = [item for item in st.session_state.history
+               if not (item.get('origin') == 'demo' and item.get('demo_case') == saved.get('demo_case')
+                       and item.get('demo_continuation'))]
+    st.session_state.history = (history + [next_saved])[-20:]
+    # This is a history preview, not a submission or an editor action. Keep the
+    # active result, draft backup, uploads and any uncertain API outcome intact.
+    st.session_state.view = 'history'
+    st.session_state.history_selection = str(next_saved['result']['request_id'])
+
+
 def use_example(case):
     keep_draft()
     st.session_state.message_text = CASES[case][1]
@@ -165,7 +213,9 @@ def run_submission():
 PRIORITIES = {'low': 'Низкий', 'normal': 'Обычный', 'high': 'Высокий', 'urgent': 'Срочный', 'critical': 'Критический'}
 COMPLEXITIES = {'simple': 'Типовой вопрос', 'complex': 'Нужна дополнительная проверка', 'escalation': 'Требуется участие человека'}
 STEPS = {'intake': 'Приём сообщения', 'crm': 'Проверка данных клиента', 'safety': 'Проверка безопасности',
-         'classification': 'Определение темы', 'auto': 'Подготовка ответа', 'l2': 'Передача специалисту', 'escalated': 'Передача человеку'}
+         'classification': 'Определение темы', 'retrieval': 'Поиск по документам', 'knowledge': 'Поиск по документам',
+         'auto': 'Подготовка ответа', 'l2': 'Передача специалисту', 'escalated': 'Передача человеку',
+         'human_review': 'Проверка оператором', 'hitl': 'Проверка оператором', 'operator': 'Проверка оператором'}
 ENTITY_LABELS = {'amount': 'Сумма', 'currency': 'Валюта', 'transaction_id': 'ID операции', 'date': 'Дата',
                  'product': 'Продукт', 'recipient': 'Получатель', 'account': 'Счёт'}
 
@@ -192,11 +242,54 @@ def facts(items):
         st.markdown(f'<dl class="facts">{rows}</dl>', unsafe_allow_html=True)
 
 
+def _document_items(value):
+    if isinstance(value, dict):
+        nested_keys = ('documents', 'document', 'sources', 'source', 'citations', 'references',
+                       'retrieved_documents', 'chunks', 'results', 'details', 'retrieval', 'knowledge',
+                       'evidence', 'matches')
+        nested = [item for key in nested_keys if key in value for item in _document_items(value[key])]
+        document_fields = ('title', 'document_title', 'document_name', 'name', 'chunk_id', 'section',
+                           'section_id', 'chapter', 'url', 'uri', 'link', 'source_url', 'quote', 'excerpt', 'snippet',
+                           'text_snippet', 'citation')
+        own_document = bool(_document_value(value, *document_fields))
+        # Retrieval details also contain the search version, including for zero
+        # hits. A container's version/date alone does not describe another source.
+        if not any(key in value for key in nested_keys):
+            own_document = own_document or bool(_document_value(
+                value, 'version', 'document_version', 'revision', 'date', 'effective_date',
+                'published_at', 'valid_from'))
+        return nested + ([value] if own_document else [])
+    if isinstance(value, list):
+        return [item for value_item in value for item in _document_items(value_item)]
+    return []
+
+
+def _document_value(document, *keys, default=''):
+    return next((document[key] for key in keys if document.get(key) not in (None, '')), default)
+
+
 def documents_for(result):
-    docs = result.get('documents') or result.get('sources') or result.get('source') or []
-    if isinstance(docs, dict):
-        docs = [docs]
-    return [d for d in docs if isinstance(d, dict) and (d.get('title') or d.get('document_title'))] if isinstance(docs, list) else []
+    candidates = []
+    for key in ('documents', 'sources', 'citations', 'source', 'references', 'retrieved_documents'):
+        candidates.extend(_document_items(result.get(key)))
+    events = result.get('trace', [])
+    if isinstance(events, list):
+        for event in events:
+            if isinstance(event, dict):
+                candidates.extend(_document_items(event))
+
+    documents = []
+    seen = set()
+    for document in candidates:
+        if not isinstance(document, dict):
+            continue
+        # Two citations can point to the same section yet contain different evidence or links.
+        # Collapse only equivalent JSON objects after normalizing key order.
+        identity = json.dumps(document, sort_keys=True, ensure_ascii=False, default=str)
+        if identity not in seen:
+            seen.add(identity)
+            documents.append(document)
+    return documents
 
 
 def render_documents(result):
@@ -205,14 +298,25 @@ def render_documents(result):
         st.caption('Банковский документ в ответе агента не указан.')
         return
     st.markdown('**Документы**')
-    for i, doc in enumerate(docs):
-        title = doc.get('title', doc.get('document_title'))
-        with st.expander(str(title)):
-            facts([('Версия', doc.get('version', 'Не передана')), ('Дата', doc.get('date', 'Не передана')),
-                   ('Раздел', doc.get('section', 'Не передан'))])
-            if doc.get('quote'):
-                st.text(str(doc['quote']))
-            url = doc.get('url')
+    for doc in docs:
+        title = _document_value(doc, 'title', 'document_title', 'document_name', 'name')
+        url = _document_value(doc, 'url', 'uri', 'link', 'source_url')
+        section = _document_value(doc, 'section', 'section_id', 'chapter')
+        label = title or (f'Раздел {section}' if section else url or 'Документ без названия')
+        with st.expander(str(label)):
+            details = [('ID фрагмента', doc.get('chunk_id')),
+                       ('Версия', _document_value(doc, 'version', 'document_version', 'revision')),
+                       ('Дата', _document_value(doc, 'date', 'effective_date', 'published_at', 'valid_from')),
+                       ('Раздел', _document_value(doc, 'section', 'section_id', 'chapter'))]
+            citation = _document_value(doc, 'citation')
+            if citation and not isinstance(citation, (dict, list)):
+                details.append(('Цитата', citation))
+            if url and not (isinstance(url, str) and url.startswith(('https://', 'http://'))):
+                details.append(('Ссылка', url))
+            facts(details)
+            quote = _document_value(doc, 'quote', 'excerpt', 'snippet', 'text_snippet')
+            if quote:
+                st.text(str(quote))
             if isinstance(url, str) and url.startswith(('https://', 'http://')):
                 st.link_button('Открыть документ', url)
 
@@ -284,7 +388,8 @@ def render_outcome(saved, *, prefix):
             'l2': '<circle cx="16" cy="10" r="4"/><path d="M8 27v-3a8 8 0 0 1 16 0v3"/>',
             'escalated': '<path d="m16 4 13 24H3L16 4Z"/><path d="M16 12v7m0 4v1"/>'}.get(route, '<path d="M7 6h18v20H7zM12 12h8m-8 5h8"/>')
     st.markdown(f'<div class="outcome-title" data-route="{esc(route)}"><span class="outcome-icon"><svg viewBox="0 0 32 32" aria-hidden="true">{icon}</svg></span><h2>{esc(title)}</h2></div>', unsafe_allow_html=True)
-    st.caption(f'{ROUTES.get(route, (result["decision"],))[0]} · {stamp(saved["sent_at"])}')
+    demo_mark = ' · ДЕМО, API не вызывался' if saved.get('origin') == 'demo' else ''
+    st.caption(f'{ROUTES.get(route, (result["decision"],))[0]} · {stamp(saved["sent_at"])}{demo_mark}')
     reply = result.get('response')
     ticket = result.get('ticket')
     ticket = ticket if isinstance(ticket, dict) else {}
@@ -410,7 +515,15 @@ def render_history_view(sending):
     st.markdown('<div class="workspace-heading"><h1>Просмотр диалога</h1><p>Текущий черновик сохранён.</p></div>', unsafe_allow_html=True)
     a, b = st.columns(2)
     a.button('К черновику', key='return_to_draft', on_click=return_to_draft, disabled=sending, use_container_width=True)
-    b.button('Продолжить диалог', key='history_continue', on_click=continue_dialogue, args=(selected,), disabled=sending, type='primary', use_container_width=True)
+    if selected.get('origin') == 'demo':
+        case = DEMO_SCENARIOS.get(selected.get('demo_case'), {})
+        if case.get('continuation') and not selected.get('demo_continuation'):
+            b.button('Показать продолжение демо-треда', key='history_continue_demo', on_click=continue_demo_scenario,
+                     args=(selected,), disabled=sending, type='primary', use_container_width=True)
+        else:
+            b.caption('В демо показан готовый ответ; API не вызывается.')
+    else:
+        b.button('Продолжить диалог', key='history_continue', on_click=continue_dialogue, args=(selected,), disabled=sending, type='primary', use_container_width=True)
     thread_id = str(selected['result']['thread_id'])
     conversation = [x for x in st.session_state.history if str(x['result']['thread_id']) == thread_id]
     for i, saved in enumerate(conversation):
@@ -538,9 +651,23 @@ def main():
                                     if error:
                                         st.button('Вернуться к обращению', key='edit_message', on_click=return_to_draft, type='primary', use_container_width=True)
                                     elif st.session_state.saved_result:
-                                        st.button('Продолжить диалог', key='main_continue', on_click=continue_dialogue, args=(st.session_state.saved_result,), type='primary', use_container_width=True)
+                                        saved = st.session_state.saved_result
+                                        if saved.get('origin') == 'demo':
+                                            case = DEMO_SCENARIOS.get(saved.get('demo_case'), {})
+                                            if case.get('continuation') and not saved.get('demo_continuation'):
+                                                st.button('Продолжить демо-тред', key='main_continue_demo', on_click=continue_demo_scenario,
+                                                          args=(saved,), type='primary', use_container_width=True)
+                                        else:
+                                            st.button('Продолжить диалог', key='main_continue', on_click=continue_dialogue,
+                                                      args=(saved,), type='primary', use_container_width=True)
                                 with fresh:
                                     st.button('Новое обращение', key='result_new', on_click=new_dialogue, use_container_width=True)
+                            with st.expander('Демонстрационные сценарии', expanded=False):
+                                st.caption('Заготовленные данные для показа документа, трассы, L2/HITL и продолжения треда. Запрос к API не отправляется.')
+                                demo_key = st.selectbox('Сценарий', list(DEMO_SCENARIOS), key='demo_scenario_picker',
+                                                        format_func=lambda key: DEMO_LABELS.get(key, key))
+                                st.button('Воспроизвести сценарий', key='play_demo_scenario', on_click=play_demo_scenario,
+                                          args=(demo_key,), use_container_width=True)
             if submitted:
                 try:
                     payload = api_client.make_payload(text, client_id, channel, attachment_meta(), thread_id)
