@@ -174,11 +174,10 @@ def continue_demo_scenario(saved):
                if not (item.get('origin') == 'demo' and item.get('demo_case') == saved.get('demo_case')
                        and item.get('demo_continuation'))]
     st.session_state.history = (history + [next_saved])[-20:]
-    st.session_state.saved_result = next_saved
-    st.session_state.ui_error = None
+    # This is a history preview, not a submission or an editor action. Keep the
+    # active result, draft backup, uploads and any uncertain API outcome intact.
     st.session_state.view = 'history'
     st.session_state.history_selection = str(next_saved['result']['request_id'])
-    st.session_state.show_result = True
 
 
 def use_example(case):
@@ -249,11 +248,16 @@ def _document_items(value):
                        'retrieved_documents', 'chunks', 'results', 'details', 'retrieval', 'knowledge',
                        'evidence', 'matches')
         nested = [item for key in nested_keys if key in value for item in _document_items(value[key])]
-        document_fields = ('title', 'document_title', 'document_name', 'name', 'version', 'document_version',
-                           'revision', 'date', 'effective_date', 'published_at', 'valid_from', 'section',
-                           'section_id', 'chapter', 'url', 'uri', 'link', 'quote', 'excerpt', 'snippet',
+        document_fields = ('title', 'document_title', 'document_name', 'name', 'section',
+                           'section_id', 'chapter', 'url', 'uri', 'link', 'source_url', 'quote', 'excerpt', 'snippet',
                            'text_snippet', 'citation')
         own_document = bool(_document_value(value, *document_fields))
+        # Retrieval details also contain the search version, including for zero
+        # hits. A container's version/date alone does not describe another source.
+        if not any(key in value for key in nested_keys):
+            own_document = own_document or bool(_document_value(
+                value, 'version', 'document_version', 'revision', 'date', 'effective_date',
+                'published_at', 'valid_from'))
         return nested + ([value] if own_document else [])
     if isinstance(value, list):
         return [item for value_item in value for item in _document_items(value_item)]
@@ -294,9 +298,9 @@ def render_documents(result):
         st.caption('Банковский документ в ответе агента не указан.')
         return
     st.markdown('**Документы**')
-    for i, doc in enumerate(docs):
+    for doc in docs:
         title = _document_value(doc, 'title', 'document_title', 'document_name', 'name')
-        url = _document_value(doc, 'url', 'uri', 'link')
+        url = _document_value(doc, 'url', 'uri', 'link', 'source_url')
         section = _document_value(doc, 'section', 'section_id', 'chapter')
         label = title or (f'Раздел {section}' if section else url or 'Документ без названия')
         with st.expander(str(label)):
