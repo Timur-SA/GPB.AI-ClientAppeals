@@ -76,6 +76,7 @@ class ReviewRegressionTests(unittest.TestCase):
                             f"Раздел {chunk.section}", [item.label for item in at.expander]
                         )
                         self.assertIn(chunk.version, markup)
+                        self.assertIn(f"<dt>ID фрагмента</dt><dd>{chunk.chunk_id}</dd>", markup)
                         links = at.get("link_button")
                         self.assertEqual(len(links), 1)
                         self.assertEqual(links[0].proto.url, str(chunk.source_url))
@@ -109,7 +110,11 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertEqual(workspace.documents_for(result), [first, second])
 
     def test_url_only_source_and_metadata_only_source_are_not_hidden(self):
-        for document in ({"source_url": "https://example.test/a"}, {"version": "1.0"}):
+        for document in (
+            {"source_url": "https://example.test/a"},
+            {"version": "1.0"},
+            {"chunk_id": "deposits-v1.0-1"},
+        ):
             with self.subTest(document=document):
                 self.assertEqual(workspace.documents_for({"sources": [document]}), [document])
 
