@@ -248,7 +248,7 @@ def _document_items(value):
                        'retrieved_documents', 'chunks', 'results', 'details', 'retrieval', 'knowledge',
                        'evidence', 'matches')
         nested = [item for key in nested_keys if key in value for item in _document_items(value[key])]
-        document_fields = ('title', 'document_title', 'document_name', 'name', 'section',
+        document_fields = ('title', 'document_title', 'document_name', 'name', 'chunk_id', 'section',
                            'section_id', 'chapter', 'url', 'uri', 'link', 'source_url', 'quote', 'excerpt', 'snippet',
                            'text_snippet', 'citation')
         own_document = bool(_document_value(value, *document_fields))
@@ -304,7 +304,8 @@ def render_documents(result):
         section = _document_value(doc, 'section', 'section_id', 'chapter')
         label = title or (f'Раздел {section}' if section else url or 'Документ без названия')
         with st.expander(str(label)):
-            details = [('Версия', _document_value(doc, 'version', 'document_version', 'revision')),
+            details = [('ID фрагмента', doc.get('chunk_id')),
+                       ('Версия', _document_value(doc, 'version', 'document_version', 'revision')),
                        ('Дата', _document_value(doc, 'date', 'effective_date', 'published_at', 'valid_from')),
                        ('Раздел', _document_value(doc, 'section', 'section_id', 'chapter'))]
             citation = _document_value(doc, 'citation')
