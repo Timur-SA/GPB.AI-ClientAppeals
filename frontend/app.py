@@ -175,14 +175,6 @@ def continue_demo_scenario(saved):
                        and item.get('demo_continuation'))]
     st.session_state.history = (history + [next_saved])[-20:]
     st.session_state.saved_result = next_saved
-    st.session_state.message_text = next_saved['text']
-    st.session_state.client_id = next_saved['client_id']
-    st.session_state.channel = next_saved['channel']
-    # This scripted follow-up uses the same fixture thread; do not send its synthetic ID to the live API.
-    st.session_state.thread_id = ''
-    st.session_state.carried_attachments = []
-    st.session_state.upload_version += 1
-    st.session_state.client_example = None
     st.session_state.ui_error = None
     st.session_state.view = 'history'
     st.session_state.history_selection = str(next_saved['result']['request_id'])
@@ -257,9 +249,12 @@ def _document_items(value):
                        'retrieved_documents', 'chunks', 'results', 'details', 'retrieval', 'knowledge',
                        'evidence', 'matches')
         nested = [item for key in nested_keys if key in value for item in _document_items(value[key])]
-        if nested:
-            return nested
-        return [value] if _document_value(value, 'title', 'document_title', 'document_name', 'name') else []
+        document_fields = ('title', 'document_title', 'document_name', 'name', 'version', 'document_version',
+                           'revision', 'date', 'effective_date', 'published_at', 'valid_from', 'section',
+                           'section_id', 'chapter', 'url', 'uri', 'link', 'quote', 'excerpt', 'snippet',
+                           'text_snippet', 'citation')
+        own_document = bool(_document_value(value, *document_fields))
+        return nested + ([value] if own_document else [])
     if isinstance(value, list):
         return [item for value_item in value for item in _document_items(value_item)]
     return []
@@ -284,12 +279,9 @@ def documents_for(result):
     for document in candidates:
         if not isinstance(document, dict):
             continue
-        title = _document_value(document, 'title', 'document_title', 'document_name', 'name')
-        if not title:
-            continue
-        identity = (str(title), str(_document_value(document, 'version', 'document_version', 'revision')),
-                    str(_document_value(document, 'date', 'effective_date', 'published_at', 'valid_from')),
-                    str(_document_value(document, 'section', 'section_id', 'chapter')))
+        # Two citations can point to the same section yet contain different evidence or links.
+        # Collapse only equivalent JSON objects after normalizing key order.
+        identity = json.dumps(document, sort_keys=True, ensure_ascii=False, default=str)
         if identity not in seen:
             seen.add(identity)
             documents.append(document)
@@ -304,14 +296,22 @@ def render_documents(result):
     st.markdown('**Документы**')
     for i, doc in enumerate(docs):
         title = _document_value(doc, 'title', 'document_title', 'document_name', 'name')
-        with st.expander(str(title)):
-            facts([('Версия', _document_value(doc, 'version', 'document_version', 'revision', default='Не передана')),
-                   ('Дата', _document_value(doc, 'date', 'effective_date', 'published_at', 'valid_from', default='Не передана')),
-                   ('Раздел', _document_value(doc, 'section', 'section_id', 'chapter', default='Не передан'))])
+        url = _document_value(doc, 'url', 'uri', 'link')
+        section = _document_value(doc, 'section', 'section_id', 'chapter')
+        label = title or (f'Раздел {section}' if section else url or 'Документ без названия')
+        with st.expander(str(label)):
+            details = [('Версия', _document_value(doc, 'version', 'document_version', 'revision')),
+                       ('Дата', _document_value(doc, 'date', 'effective_date', 'published_at', 'valid_from')),
+                       ('Раздел', _document_value(doc, 'section', 'section_id', 'chapter'))]
+            citation = _document_value(doc, 'citation')
+            if citation and not isinstance(citation, (dict, list)):
+                details.append(('Цитата', citation))
+            if url and not (isinstance(url, str) and url.startswith(('https://', 'http://'))):
+                details.append(('Ссылка', url))
+            facts(details)
             quote = _document_value(doc, 'quote', 'excerpt', 'snippet', 'text_snippet')
             if quote:
                 st.text(str(quote))
-            url = _document_value(doc, 'url', 'uri', 'link')
             if isinstance(url, str) and url.startswith(('https://', 'http://')):
                 st.link_button('Открыть документ', url)
 
