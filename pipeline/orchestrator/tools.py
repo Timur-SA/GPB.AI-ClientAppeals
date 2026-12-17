@@ -72,9 +72,7 @@ def detect_safety(arguments: DetectSafetyArguments) -> Mapping[str, object]:
     return {"reasons": [EscalationReason(reason) for reason in reasons]}
 
 
-DETECT_SAFETY_ISSUES = Tool(
-    DetectSafetyArguments, DetectSafetyResult, detect_safety
-)
+DETECT_SAFETY_ISSUES = Tool(DetectSafetyArguments, DetectSafetyResult, detect_safety)
 
 
 class EnrichClientArguments(BaseModel):
@@ -130,23 +128,42 @@ class SearchArguments(BaseModel):
 
 class SearchResponse(BaseModel):
     hits: list[SearchResult]
+    query_vector: list[float] | None = Field(default=None, repr=False)
+    encoder_identity: str | None = None
 
 
-def search_tool(engine: HybridSearch) -> Tool[SearchArguments, SearchResponse]:
+def search_tool(
+    engine: HybridSearch, *, include_vector: bool = False
+) -> Tool[SearchArguments, SearchResponse]:
     def handler(arguments: SearchArguments) -> Mapping[str, object]:
-        hits = engine.search(
+        if not include_vector:
+            return {
+                "hits": engine.search(
+                    arguments.text,
+                    product=arguments.products,
+                    version=arguments.version,
+                    chunk_ids=arguments.chunk_ids,
+                )
+            }
+        hits, vector = engine.search_with_vector(
             arguments.text,
             product=arguments.products,
             version=arguments.version,
             chunk_ids=arguments.chunk_ids,
         )
-        return {"hits": hits}
+        return {
+            "hits": hits,
+            "query_vector": vector.tolist() if vector is not None else None,
+            "encoder_identity": engine.encoder.identity,
+        }
 
     return Tool(SearchArguments, SearchResponse, handler)
 
 
 class ToolBox:
-    def __init__(self, owner: str, allowed: frozenset[str], tools: Mapping[str, Tool[Any, Any]]) -> None:
+    def __init__(
+        self, owner: str, allowed: frozenset[str], tools: Mapping[str, Tool[Any, Any]]
+    ) -> None:
         self.owner = owner
         self.allowed = allowed
         self._tools = tools

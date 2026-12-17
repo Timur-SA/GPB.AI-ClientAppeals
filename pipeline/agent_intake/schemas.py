@@ -35,6 +35,7 @@ class AcceptedMessage(BaseModel):
     thread_id: UUID
     decision: str
     reasons: list[str]
+    clarification: str | None = None
 
 
 class CRMReadResponse(BaseModel):
