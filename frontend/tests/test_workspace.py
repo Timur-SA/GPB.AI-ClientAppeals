@@ -12,13 +12,19 @@ from streamlit.testing.v1 import AppTest
 FRONTEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(FRONTEND))
 import api_client
+import app as workspace
 
 ENDPOINT = 'http://127.0.0.1:8502/v1/messages'
 FIXTURES = json.loads((FRONTEND / 'tests/fixtures/api_responses.json').read_text())['cases']
+UI_SCENARIOS = json.loads((FRONTEND / 'tests/fixtures/ui_scenarios.json').read_text())['cases']
 
 
 def recorded(route='l2'):
     return json.loads(json.dumps(FIXTURES[route]))
+
+
+def scenario(route):
+    return json.loads(json.dumps(UI_SCENARIOS[route]))
 
 
 def button(at, label):
@@ -70,6 +76,30 @@ class ApiContractTests(unittest.TestCase):
         post.assert_called_once()
 
 
+class DocumentExtractionTests(unittest.TestCase):
+    def test_titleless_document_is_visible_and_distinct_citations_are_preserved(self):
+        first = {'version': 'v2', 'section': '4.2', 'url': 'https://example.test/a', 'quote': 'Первая цитата'}
+        second = {'version': 'v2', 'section': '4.2', 'url': 'https://example.test/b', 'quote': 'Вторая цитата'}
+        result = {'documents': [first, first.copy(), second]}
+
+        documents = workspace.documents_for(result)
+
+        self.assertEqual(len(documents), 2)
+        self.assertEqual({doc['quote'] for doc in documents}, {'Первая цитата', 'Вторая цитата'})
+        self.assertEqual(documents[0]['url'], 'https://example.test/a')
+
+    def test_document_metadata_nested_in_trace_is_found_without_a_title(self):
+        result = {'trace': [{'details': {'knowledge': {'sources': [
+            {'document_version': 'v5', 'effective_date': '2026-12-01', 'section_id': '8.1'}
+        ]}}}]}
+
+        documents = workspace.documents_for(result)
+
+        self.assertEqual(len(documents), 1)
+        self.assertEqual(documents[0]['document_version'], 'v5')
+        self.assertEqual(documents[0]['section_id'], '8.1')
+
+
 class WorkspaceTests(unittest.TestCase):
     def setUp(self):
         p = patch('api_client.health', return_value=True)
@@ -103,6 +133,33 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(at.text_area(key='message_text').value, 'Неотправленный черновик')
         self.assertEqual(at.text_input(key='client_id').value, 'another-client')
         self.assertEqual(at.selectbox(key='channel').value, 'email')
+        self.assertFalse(at.exception)
+
+    def test_demo_continuation_keeps_the_current_unsaved_draft(self):
+        at = self.app()
+        case = scenario('auto')
+        saved = {'text': case['text'], 'client_id': case['client_id'], 'channel': case['channel'],
+                 'sent_at': '2026-12-16T08:00:00+00:00', 'elapsed': None, 'attachments': [],
+                 'result': case['result'], 'origin': 'demo', 'demo_case': 'auto', 'demo_continuation': False}
+        at.session_state.history = [saved]
+        at.session_state.saved_result = saved
+        at.session_state.message_text = 'Мой несохранённый черновик'
+        at.session_state.client_id = 'client-with-draft'
+        at.session_state.channel = 'email'
+        at.session_state.thread_id = 'thread-with-draft'
+        at.session_state.view = 'history'
+        at.session_state.history_selection = str(case['result']['request_id'])
+        at.session_state.show_result = True
+        at.run()
+
+        at.button(key='history_continue_demo').click().run()
+
+        self.assertEqual(at.text_area(key='message_text').value, 'Мой несохранённый черновик')
+        self.assertEqual(at.text_input(key='client_id').value, 'client-with-draft')
+        self.assertEqual(at.selectbox(key='channel').value, 'email')
+        self.assertEqual(at.text_input(key='thread_id').value, 'thread-with-draft')
+        self.assertEqual(at.session_state.saved_draft, None)
+        self.assertEqual(at.session_state.view, 'history')
         self.assertFalse(at.exception)
 
     def test_explicit_continue_backs_up_draft_and_restores_it(self):
@@ -220,6 +277,24 @@ class WorkspaceTests(unittest.TestCase):
             at.button(key='main_good').click().run()
         post.assert_not_called()
         self.assertEqual(at.session_state.feedback[result['request_id']], 'helpful')
+        self.assertFalse(at.exception)
+
+    def test_titleless_document_metadata_and_link_are_rendered(self):
+        at = self.app()
+        result = recorded('auto')['result']
+        result['documents'] = [{'version': 'v7', 'date': '2026-12-01', 'section': '8.1',
+                                'quote': 'Условия тарифа', 'url': 'https://example.test/tariff'}]
+        at.text_area(key='message_text').set_value('Где посмотреть тариф?').run()
+        with patch('api_client.submit', return_value=result):
+            at.button(key='send_message').click().run()
+
+        markup = '\n'.join(item.value for item in at.markdown)
+        self.assertIn('Раздел 8.1', [item.label for item in at.expander])
+        self.assertIn('v7', markup)
+        self.assertIn('2026-12-01', markup)
+        self.assertIn('8.1', markup)
+        self.assertIn('Условия тарифа', [item.value for item in at.text])
+        self.assertTrue(any(item.label == 'Открыть документ' for item in at.get('link_button')))
         self.assertFalse(at.exception)
 
     def test_auto_without_reply_never_invents_one_or_a_document(self):
