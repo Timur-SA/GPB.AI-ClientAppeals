@@ -1,0 +1,269 @@
+<span class="workspace-script" hidden aria-hidden="true"></span>
+<script>
+(() => {
+    const main = document.querySelector('[data-testid="stMain"]');
+    if (!main) return;
+    const revision = 'stable-workspace-2';
+    if (window.gpbWorkspaceOwner === main && window.gpbWorkspaceRevision === revision) {
+        window.gpbWorkspaceSync?.();
+        return;
+    }
+    window.gpbWorkspaceCleanup?.();
+    let lastOutcome = '', lastHistory = '';
+    let queued = null, timer, intentTimer, visualTimer;
+    let pressVisualUntil = 0, submitStartedAt = 0, phaseTimer;
+    const setPhase = value => {
+        const workbench = main.querySelector('.st-key-workbench');
+        if (!workbench) return;
+        if (value) workbench.dataset.submitPhase = value;
+        else delete workbench.dataset.submitPhase;
+        const step = workbench.querySelector('.appeal-steps li:nth-child(2)');
+        step?.setAttribute('aria-busy', String(value === 'sending'));
+    };
+    let submissionIntent = false;
+    let forwarding = false, scheduled = false, disposed = false;
+    const elements = () => ({
+        field: main.querySelector('.st-key-compose_card textarea'),
+        state: main.querySelector('.compose-state'),
+        button: main.querySelector('.st-key-send_message button'),
+    });
+    const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const forward = resolve => {
+        const target = resolve();
+        if (!target || disposed) return;
+        forwarding = true;
+        try { target.click(); } finally { forwarding = false; }
+    };
+    const focusPanel = selector => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const panel = main.querySelector(selector);
+        if (!panel || disposed || !panel.getClientRects().length) return;
+        const top = panel.getBoundingClientRect().top;
+        const header = main.querySelector('.st-key-site_header')?.getBoundingClientRect().bottom || 64;
+        if (top < header || top > innerHeight * .75) {
+            panel.scrollIntoView({block: 'start', behavior: reduced() ? 'instant' : 'smooth'});
+        }
+        const heading = panel.querySelector('h2');
+        heading?.setAttribute('tabindex', '-1');
+        heading?.focus({preventScroll: true});
+    }));
+    const markSendIntent = () => {
+        submissionIntent = true;
+        submitStartedAt = Date.now();
+        clearTimeout(phaseTimer);
+        setPhase('sending');
+        clearTimeout(intentTimer);
+        const {button} = elements();
+        if (button) {
+            button.dataset.submitting = 'true';
+            button.setAttribute('aria-busy', 'true');
+        }
+        // Bridge the local click to Streamlit's loading delta. Server pending
+        // state keeps the same visual treatment after this short bridge expires.
+        intentTimer = setTimeout(() => { submissionIntent = false; sync(); }, 2000);
+    };
+    const revealed = new WeakSet();
+    const revealObserver = reduced() ? null : new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) {
+                entry.target.classList.add('neon-visible');
+                revealObserver.unobserve(entry.target);
+            }
+        }
+    }, {threshold: .1});
+    const observeSections = () => {
+        if (!revealObserver) return;
+        for (const block of main.querySelectorAll('.facts,.escalation-note,.missing-answer')) {
+            if (!revealed.has(block)) {
+                revealed.add(block);
+                block.classList.add('neon-rise');
+                revealObserver.observe(block);
+            }
+        }
+    };
+    const sync = () => {
+        if (disposed) return;
+        const {field, state, button} = elements();
+        if (field && state && button) {
+            const pending = state.dataset.pending === 'true';
+            const busy = state.dataset.sending === 'true' || submissionIntent;
+            if (state.dataset.sending === 'true' && !submitStartedAt) {
+                submitStartedAt = Date.now();
+                setPhase('sending');
+            }
+            const submitting = busy || Date.now() < pressVisualUntil;
+            button.dataset.submitting = String(submitting);
+            button.setAttribute('aria-busy', String(busy));
+            button.disabled = pending || !field.value.trim();
+            if (queued) {
+                if (Date.now() > queued.deadline || field.value !== queued.text || pending) {
+                    queued = null;
+                } else if (state.dataset.text === queued.text && !scheduled) {
+                    // Finish the React commit before replaying exactly one requested action.
+                    scheduled = true;
+                    requestAnimationFrame(() => requestAnimationFrame(() => {
+                        scheduled = false;
+                        if (disposed || !queued) return;
+                        const current = elements();
+                        if (current.state?.dataset.text !== queued.text || current.state?.dataset.pending === 'true') return;
+                        const action = queued.resolve;
+                        queued = null;
+                        forward(action);
+                    }));
+                }
+            }
+        }
+        const outcome = main.querySelector('.outcome-state')?.dataset.outcome || '';
+        if (outcome !== lastOutcome) {
+            lastOutcome = outcome;
+            if (outcome) {
+                // Keep the loading screen until step two completes. The request
+                // itself is never delayed or sent again for this transition.
+                clearTimeout(phaseTimer);
+                if (submitStartedAt) {
+                    setPhase('sending');
+                    const remaining = Math.max(0, 900 - (Date.now() - submitStartedAt));
+                    phaseTimer = setTimeout(() => {
+                        setPhase('handoff');
+                        phaseTimer = setTimeout(() => {
+                            setPhase('');
+                            submitStartedAt = 0;
+                            focusPanel('.st-key-result_card');
+                        }, 250);
+                    }, remaining);
+                } else {
+                    setPhase('');
+                    submitStartedAt = 0;
+                    focusPanel('.st-key-result_card');
+                }
+                submissionIntent = false;
+                pressVisualUntil = 0;
+                clearTimeout(intentTimer);
+                clearTimeout(visualTimer);
+                if (button && state?.dataset.sending !== 'true') {
+                    button.dataset.submitting = 'false';
+                    button.setAttribute('aria-busy', 'false');
+                }
+            }
+        }
+        if (!outcome && !submissionIntent && state?.dataset.sending !== 'true') {
+            clearTimeout(phaseTimer);
+            setPhase('');
+            submitStartedAt = 0;
+        }
+        const history = main.querySelector('.view-history')?.dataset.selection || '';
+        if (history !== lastHistory) {
+            lastHistory = history;
+            if (history) focusPanel('.st-key-history_panel');
+        }
+        observeSections();
+        const settings = main.querySelector('.st-key-site_header [data-testid="stPopover"] button');
+        if (settings?.getAttribute('aria-label') !== 'Настройки подключения') settings?.setAttribute('aria-label', 'Настройки подключения');
+    };
+    const commitThenAct = resolve => {
+        const {field, state} = elements();
+        if (!field || !state || state.dataset.pending === 'true' || queued) return;
+        if (state.dataset.text === field.value) {
+            forward(resolve);
+            return;
+        }
+        // Streamlit commits textarea edits on blur. Defer navigation,
+        // examples and submission until the server echoes that exact draft back.
+        queued = {text: field.value, resolve, deadline: Date.now() + 5000};
+        field.blur();
+        const poll = () => {
+            sync();
+            if (queued && !disposed) timer = setTimeout(poll, 50);
+        };
+        timer = setTimeout(poll, 30);
+    };
+    const resolveAction = target => {
+        const button = target.closest('button');
+        if (!button) return null;
+        const owner = button.closest('[data-testid="stElementContainer"]');
+        const key = owner && [...owner.classList].find(name => name.startsWith('st-key-'));
+        if (!key) return null;
+        const index = [...owner.querySelectorAll('button')].indexOf(button);
+        return () => main.querySelectorAll(`.${CSS.escape(key)} button`)[index];
+    };
+    const press = e => {
+        const button = e.target.closest('.st-key-send_message button');
+        if (!button || button.disabled) return;
+        // React may disable the button on pointer-up before the click delta.
+        // Start the colour bridge on pointer-down without changing submission.
+        pressVisualUntil = Date.now() + 2000;
+        button.dataset.submitting = 'true';
+        clearTimeout(visualTimer);
+        visualTimer = setTimeout(() => { pressVisualUntil = 0; sync(); }, 2000);
+    };
+    const input = e => {
+        if (e.target.matches('.st-key-compose_card textarea')) {
+            queued = null;
+            sync();
+        }
+    };
+    const keydown = e => {
+        if (e.target.matches('.st-key-compose_card textarea') && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (e.target.value.trim() && elements().state?.dataset.pending !== 'true' && !submissionIntent) {
+                markSendIntent();
+                commitThenAct(() => main.querySelector('.st-key-send_message button'));
+            }
+        }
+    };
+    const click = async e => {
+        const copy = e.target.closest('[data-copy-text]');
+        if (copy) {
+            const status = copy.parentElement.querySelector('.copy-status');
+            try {
+                await navigator.clipboard.writeText(copy.dataset.copyText);
+                if (status) status.textContent = 'Скопировано';
+            } catch {
+                if (status) status.textContent = 'Не удалось скопировать. Выделите текст ответа.';
+            }
+            return;
+        }
+        if (forwarding) return;
+        const send = e.target.closest('.st-key-send_message button');
+        if (send && submissionIntent) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        const {field, state} = elements();
+        if (send && field?.value.trim() && state?.dataset.pending !== 'true') markSendIntent();
+        if (!field || !state || state.dataset.pending === 'true' || field.value === state.dataset.text) return;
+        const resolve = resolveAction(e.target);
+        if (resolve) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            commitThenAct(resolve);
+        }
+    };
+    document.addEventListener('pointerdown', press, true);
+    document.addEventListener('input', input, true);
+    document.addEventListener('keydown', keydown, true);
+    document.addEventListener('click', click, true);
+    const observer = new MutationObserver(sync);
+    observer.observe(main, {subtree: true, childList: true, attributes: true,
+                           attributeFilter: ['data-text', 'data-pending', 'data-sending', 'data-selection', 'data-outcome']});
+    sync();
+    window.gpbWorkspaceOwner = main;
+    window.gpbWorkspaceRevision = revision;
+    window.gpbWorkspaceSync = sync;
+    window.gpbWorkspaceCleanup = () => {
+        disposed = true;
+        clearTimeout(timer);
+        clearTimeout(intentTimer);
+        clearTimeout(visualTimer);
+        clearTimeout(phaseTimer);
+        setPhase('');
+        observer.disconnect();
+        revealObserver?.disconnect();
+        document.removeEventListener('pointerdown', press, true);
+        document.removeEventListener('input', input, true);
+        document.removeEventListener('keydown', keydown, true);
+        document.removeEventListener('click', click, true);
+    };
+})();
+</script>
