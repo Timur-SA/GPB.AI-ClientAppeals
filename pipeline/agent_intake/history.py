@@ -1,12 +1,12 @@
 import json
 import re
-import sqlite3
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from pipeline.DataModels import ACCEPTED_DECISIONS, HistoryMessage
+from pipeline.storage import connect_database, enable_wal
 from pydantic import BaseModel, Field, field_validator
 
 from .tools import REDACTION_PATTERN
@@ -42,7 +42,8 @@ class SQLiteHistory:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        enable_wal(self.path)
+        with closing(connect_database(self.path)) as connection, connection:
             connection.executescript(
                 """
                 BEGIN IMMEDIATE;
@@ -93,7 +94,7 @@ class SQLiteHistory:
             if l2_message is not None
             else (None, None, None, None)
         )
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
@@ -160,7 +161,7 @@ class SQLiteHistory:
         stored = self.get_l2_message(client_id, thread_id, request_id)
         if stored is None:
             raise ThreadNotFound
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_database(self.path)) as connection:
             rows = connection.execute(
                 """
                 SELECT request_id, timestamp, text_model FROM messages
@@ -180,7 +181,7 @@ class SQLiteHistory:
         return history[-1].text_model, history[:-1], stored
 
     def feedback(self, request_id: UUID, client_id: str, rating: int) -> UUID:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 """
@@ -203,7 +204,7 @@ class SQLiteHistory:
         return UUID(row[0])
 
     def update_l2(self, request_id: str, l2_message: L2Message) -> None:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute(
                 """
                 UPDATE messages
@@ -222,7 +223,7 @@ class SQLiteHistory:
             )
 
     def get_l2_message(self, client_id: str, thread_id: UUID, request_id: str) -> L2Message | None:
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_database(self.path)) as connection:
             row = connection.execute(
                 """
                 SELECT m.text_l2, m.l2_mask_map, m.decision, m.reasons

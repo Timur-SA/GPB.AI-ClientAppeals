@@ -13,6 +13,7 @@ from pipeline.DataModels import (
     Stage,
     TraceEvent,
 )
+from pipeline.storage import connect_database
 from pydantic import BaseModel
 
 
@@ -62,7 +63,7 @@ class Sessions:
 
     def initialize(self) -> None:
         self.lock_path.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS intake_sessions (
@@ -85,31 +86,49 @@ class Sessions:
             finally:
                 connection.rollback()
 
-    def open(self, request_id: UUID, fingerprint: str) -> tuple[Checkpoint | None, bool]:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
-            connection.execute(
-                "INSERT OR IGNORE INTO intake_sessions (request_id, fingerprint) VALUES (?, ?)",
-                (str(request_id), fingerprint),
-            )
-            stored, data, finished = connection.execute(
+    def open(self, request_id: UUID, client_id: str, fingerprint: str) -> tuple[Checkpoint | None, bool]:
+        key = (str(request_id),)
+        with closing(connect_database(self.path)) as connection, connection:
+            session = connection.execute(
                 "SELECT fingerprint, checkpoint, finished FROM intake_sessions WHERE request_id = ?",
-                (str(request_id),),
+                key,
             ).fetchone()
+            message = connection.execute(
+                "SELECT threads.client_id FROM messages JOIN threads USING (thread_id) "
+                "WHERE messages.request_id = ?",
+                key,
+            ).fetchone()
+            ticket = connection.execute(
+                "SELECT client_id FROM tickets WHERE request_id = ?", key
+            ).fetchone()
+
+            # Records from before sessions have no fingerprint that can verify a retry.
+            if message is not None and (session is None or message[0] != client_id):
+                raise RequestConflict
+            if ticket is not None and ticket[0] != client_id:
+                raise RequestConflict
+            if session is None:
+                connection.execute(
+                    "INSERT INTO intake_sessions (request_id, fingerprint) VALUES (?, ?)",
+                    (str(request_id), fingerprint),
+                )
+                return None, False
+
+        stored, data, finished = session
         if stored != fingerprint:
             raise RequestConflict
         return (Checkpoint.model_validate_json(data) if data else None), bool(finished)
 
     def save(self, state: AgentState, next_stage: Stage | None) -> None:
         data = Checkpoint.capture(state, next_stage).model_dump_json()
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute(
                 "UPDATE intake_sessions SET checkpoint = ? WHERE request_id = ?",
                 (data, state.request_id),
             )
 
     def finish(self, request_id: str) -> None:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute(
                 "UPDATE intake_sessions SET finished = 1 WHERE request_id = ?", (request_id,)
             )
-
