@@ -27,6 +27,9 @@ class SearchResult(BaseModel):
     score: float
     bm25_score: float
     dense_score: float
+    reranker_score: float | None = None
+    answerability_score: float | None = None
+    constraints_satisfied: bool | None = None
 
 
 def load_chunks(path: Path) -> list[Chunk]:

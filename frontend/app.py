@@ -16,6 +16,7 @@ API_URL = os.getenv('AGENT_API_URL', 'http://127.0.0.1:8502/v1/messages')
 CHANNEL_LABELS = {'app_chat': 'Чат в приложении', 'web_chat': 'Чат на сайте', 'email': 'Электронная почта',
                   'messenger': 'Мессенджер', 'web_form': 'Форма на сайте'}
 ROUTES = {'auto': ('Автоматически', 'Простое обращение'), 'l2': ('Специалисту', 'Нужна проверка'),
+          'clarify': ('Уточнение', 'Нужны дополнительные сведения'),
           'escalated': ('Эскалация', 'Требуется эксперт'), 'ready_for_processing': ('Принято', 'Ожидает обработки')}
 CASES = {'auto': ('Простой вопрос', 'Как получить выписку?'),
          'l2': ('Не пришёл перевод', 'Перевод по СБП не приходит.'),
@@ -24,6 +25,7 @@ DEMO_SCENARIOS = json.loads((HERE / 'tests' / 'fixtures' / 'ui_scenarios.json').
 DEMO_LABELS = {'auto': 'Ответ с банковским документом', 'l2': 'Передача специалисту L2',
                'escalated': 'Эскалация оператору (HITL)'}
 REASONS = {'request_validated': 'Входные данные проверены', 'financial_action': 'Требуется финансовое действие',
+           'clarification_required': 'Требуется уточнение', 'insufficient_evidence': 'Недостаточно опоры на источник',
            'complaint_or_legal': 'Жалоба или правовой вопрос', 'fraud_or_security': 'Риск мошенничества',
            'prompt_injection': 'Попытка подмены инструкций', 'low_confidence': 'Недостаточная уверенность',
            'vip_or_large_amount': 'Премиальный клиент или крупная сумма', 'out_of_domain': 'Запрос вне банковской тематики',
@@ -383,7 +385,7 @@ def render_feedback(result, prefix):
 def render_outcome(saved, *, prefix):
     result = saved['result']
     route = result['decision'].lower()
-    title = {'auto': 'Ответ клиенту', 'l2': 'Карточка для специалиста', 'escalated': 'Передача человеку', 'ready_for_processing': 'Обращение принято'}.get(route, 'Результат агента')
+    title = {'auto': 'Ответ клиенту', 'l2': 'Карточка для специалиста', 'escalated': 'Передача человеку', 'clarify': 'Уточняющий вопрос', 'ready_for_processing': 'Обращение принято'}.get(route, 'Результат агента')
     icon = {'auto': '<path d="M6 6h20v16H13l-7 5V6Z"/><path d="m11 13 3 3 7-7"/>',
             'l2': '<circle cx="16" cy="10" r="4"/><path d="M8 27v-3a8 8 0 0 1 16 0v3"/>',
             'escalated': '<path d="m16 4 13 24H3L16 4Z"/><path d="M16 12v7m0 4v1"/>'}.get(route, '<path d="M7 6h18v20H7zM12 12h8m-8 5h8"/>')
@@ -405,6 +407,8 @@ def render_outcome(saved, *, prefix):
             st.markdown(f'<button class="copy-response" data-copy-text="{attr(reply)}" type="button">Скопировать ответ</button><span class="copy-status" role="status"></span>', unsafe_allow_html=True)
         else:
             st.markdown('<div class="missing-answer"><strong>Текст ответа не получен</strong><p>Агент выбрал автоматический маршрут, но эта сборка API пока не формирует ответ клиенту.</p></div>', unsafe_allow_html=True)
+    elif route == 'clarify':
+        st.text(result.get('clarification') or 'Требуется уточнение обращения.')
     elif route in {'l2', 'escalated'}:
         if route == 'escalated':
             escalation = ticket.get('escalation_reason')

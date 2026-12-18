@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from pipeline.DataModels import ACCEPTED_DECISIONS, HistoryMessage
+from pipeline.DataModels import ACCEPTED_DECISIONS, HistoryMessage, ResolutionType
 from pydantic import BaseModel, Field, field_validator
 
 from .tools import REDACTION_PATTERN
@@ -108,19 +108,28 @@ class SQLiteHistory:
 
             rows = connection.execute(
                 f"""
-                SELECT request_id, timestamp, text_model
+                SELECT request_id, timestamp, text_model,
+                    decision = ? AND sequence = (
+                        SELECT MAX(sequence) FROM messages WHERE thread_id = ?
+                    )
                 FROM messages WHERE thread_id = ? AND decision IN ({", ".join("?" for _ in ACCEPTED_DECISIONS)})
                 ORDER BY sequence
                 """,
-                (str(thread_id), *sorted(ACCEPTED_DECISIONS)),
+                (
+                    ResolutionType.CLARIFY.value,
+                    str(thread_id),
+                    str(thread_id),
+                    *sorted(ACCEPTED_DECISIONS),
+                ),
             )
             history = [
                 HistoryMessage(
                     request_id=request_id,
                     timestamp=datetime.fromisoformat(timestamp),
                     text_model=text,
+                    awaiting_clarification=bool(awaiting_clarification),
                 )
-                for request_id, timestamp, text in rows
+                for request_id, timestamp, text, awaiting_clarification in rows
             ]
             connection.execute(
                 """
@@ -151,9 +160,7 @@ class SQLiteHistory:
                 """,
                 (
                     l2_message.text_l2,
-                    json.dumps(
-                        L2Message.keep_card_masks(l2_message.mask_map), ensure_ascii=False
-                    ),
+                    json.dumps(L2Message.keep_card_masks(l2_message.mask_map), ensure_ascii=False),
                     l2_message.decision,
                     json.dumps(l2_message.reasons, ensure_ascii=False),
                     request_id,

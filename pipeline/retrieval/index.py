@@ -93,6 +93,20 @@ class HybridSearch:
         top_k: int = 3,
         chunk_ids: frozenset[str] | None = None,
     ) -> list[SearchResult]:
+        hits, _ = self.search_with_vector(
+            query, product=product, version=version, top_k=top_k, chunk_ids=chunk_ids
+        )
+        return hits
+
+    def search_with_vector(
+        self,
+        query: str,
+        *,
+        product: str | frozenset[str] | None = None,
+        version: str | None = None,
+        top_k: int = 3,
+        chunk_ids: frozenset[str] | None = None,
+    ) -> tuple[list[SearchResult], Vectors | None]:
         query = query.strip()
         if not query or not any(char.isalnum() for char in query):
             raise ValueError("Укажите поисковый запрос")
@@ -108,7 +122,7 @@ class HybridSearch:
             and (chunk_ids is None or chunk.chunk_id in chunk_ids)
         ]
         if not candidates:
-            return []
+            return [], None
 
         candidate_set = set(candidates)
         lexical = self.lexical.scores(query, candidate_set)
@@ -130,4 +144,4 @@ class HybridSearch:
                 dense_score=dense[index],
             )
             for index in best
-        ]
+        ], query_vector
