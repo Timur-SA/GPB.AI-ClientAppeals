@@ -49,7 +49,10 @@ def enrich(endpoint, accepted):
     request_id = str(result["request_id"])
     base = api_base(endpoint)
     notes = []
-    for field, url in [("trace", f"/v1/requests/{request_id}/trace"), ("ticket", f"/v1/tickets/{request_id}")]:
+    detail_urls = [("trace", f"/v1/requests/{request_id}/trace")]
+    if result["decision"].lower() != "clarify":
+        detail_urls.append(("ticket", f"/v1/tickets/{request_id}"))
+    for field, url in detail_urls:
         try:
             response = requests.get(base + url, timeout=(2, 8))
             response.raise_for_status()

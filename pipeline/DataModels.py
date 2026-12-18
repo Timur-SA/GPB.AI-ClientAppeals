@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 from uuid import UUID
 
 from pipeline.retrieval.chunks import SearchResult
@@ -43,12 +44,13 @@ class Sentiment(str, Enum):
 
 class ResolutionType(str, Enum):
     AUTO = "auto"
+    CLARIFY = "clarify"
     L2 = "l2"
     ESCALATED = "escalated"
 
 
 ACCEPTED_DECISIONS = frozenset(
-    {ResolutionType.AUTO.value, ResolutionType.L2.value, READY_FOR_PROCESSING}
+    {ResolutionType.AUTO.value, ResolutionType.L2.value, ResolutionType.CLARIFY.value, READY_FOR_PROCESSING}
 )
 
 
@@ -58,6 +60,7 @@ class Stage(str, Enum):
     SAFETY = "safety"
     CLASSIFICATION = "classification"
     RETRIEVAL = "retrieval"
+    CLARIFY = "clarify"
     AUTO = "auto"
     L2 = "l2"
     ESCALATED = "escalated"
@@ -77,6 +80,7 @@ class EscalationReason(str, Enum):
     VIP_OR_LARGE_AMOUNT = "vip_or_large_amount"# Сегмент VIP/Private или крупная сумма
     OUT_OF_DOMAIN = "out_of_domain"            # Вне банковской таксономии
     ATTACHMENT_REQUIRED = "attachment_required"# Смысл скрыт во вложении
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
     SYSTEM_FALLBACK = "system_fallback"        # Сбой внутренних сервисов
 
 
@@ -126,6 +130,7 @@ class HistoryMessage(BaseModel):
     request_id: str
     timestamp: AwareDatetime
     text_model: str = Field(repr=False)
+    awaiting_clarification: bool = False
 
 
 class SafetyVerdict(BaseModel):
@@ -180,6 +185,10 @@ class AgentState(BaseModel):
     crm_degraded: bool = False
     safety: SafetyVerdict | None = None
     classification: Classification | None = None
+    resolved_question: str | None = Field(default=None, repr=False)
+    grounding: Literal["supported", "clarify", "unsupported"] | None = None
+    clarification: str | None = None
+    evidence_excerpt: str | None = Field(default=None, repr=False)
     retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
     ticket_id: UUID | None = None
     ticket_queue: str | None = None
