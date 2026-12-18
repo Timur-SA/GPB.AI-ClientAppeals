@@ -1,10 +1,10 @@
 import json
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
 from pipeline.DataModels import AgentState, TraceEvent
+from pipeline.storage import connect_database
 from pydantic import BaseModel
 
 
@@ -22,7 +22,7 @@ class TraceRepository:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS request_traces (
@@ -38,7 +38,7 @@ class TraceRepository:
     def save(self, state: AgentState) -> None:
         if state.thread_id is None:
             raise ValueError("cannot persist a trace without thread_id")
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute(
                 """
                 INSERT OR REPLACE INTO request_traces (
@@ -58,7 +58,7 @@ class TraceRepository:
             )
 
     def get(self, request_id: UUID) -> TraceRecord | None:
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_database(self.path)) as connection:
             row = connection.execute(
                 """
                 SELECT request_id, thread_id, decision, reasons_json, trace_json
