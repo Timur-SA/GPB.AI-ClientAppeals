@@ -55,7 +55,7 @@ class IntakeService:
         canonical = message.model_copy(update={"request_id": request_id})
         fingerprint = sha256(canonical.model_dump_json().encode("utf-8")).hexdigest()
         with self.sessions.lock(request_id):
-            checkpoint, finished = self.sessions.open(request_id, fingerprint)
+            checkpoint, finished = self.sessions.open(request_id, message.client_id, fingerprint)
             if checkpoint is not None:
                 state = self._restore(state, checkpoint)
             if finished:

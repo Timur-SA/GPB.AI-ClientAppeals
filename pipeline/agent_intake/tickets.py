@@ -13,7 +13,9 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
 from pipeline.DataModels import Priority
+from pipeline.storage import connect_database
 
+from .sessions import RequestConflict
 from .tools import Tool
 
 
@@ -125,7 +127,7 @@ class TicketRepository:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_database(self.path)) as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tickets (
@@ -144,7 +146,7 @@ class TicketRepository:
             )
 
     def create(self, arguments: TicketCreate) -> tuple[TicketRecord, bool]:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT * FROM tickets WHERE request_id = ?", (str(arguments.request_id),)
@@ -182,10 +184,13 @@ class TicketRepository:
                     ),
                 )
                 return record, True
-            return self._to_record(row), False
+            existing = self._to_record(row)
+            if existing.client_id != arguments.client_id:
+                raise RequestConflict
+            return existing, False
 
     def route(self, request_id: UUID, product: str) -> TicketRecord:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute(
                 "UPDATE tickets SET product = ?, queue = ? WHERE request_id = ?",
@@ -199,7 +204,7 @@ class TicketRepository:
             return self._to_record(row)
 
     def escalate(self, request_id: UUID, request: EscalateTicketRequest) -> TicketRecord:
-        with closing(sqlite3.connect(self.path)) as connection, connection:
+        with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute(
                 """
@@ -223,7 +228,7 @@ class TicketRepository:
             return self._to_record(row)
 
     def get(self, request_id: UUID) -> TicketRecord:
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_database(self.path)) as connection:
             row = connection.execute(
                 "SELECT * FROM tickets WHERE request_id = ?", (str(request_id),)
             ).fetchone()

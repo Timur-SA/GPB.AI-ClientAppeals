@@ -135,9 +135,9 @@ class BatchProcessor:
                 UUID(source_id)
             except ValueError:
                 client_id = data.get("client_id")
-                data["request_id"] = uuid5(
-                    NAMESPACE_URL, f"gpb-ai-clientappeals:dataset:{client_id!s}:{source_id}"
-                )
+                if isinstance(client_id, str):
+                    identity = json.dumps([client_id, source_id], separators=(",", ":"))
+                    data["request_id"] = uuid5(NAMESPACE_URL, f"gpb-ai-clientappeals:dataset:{identity}")
         try:
             message = IncomingMessage.model_validate(data)
         except ValidationError as error:

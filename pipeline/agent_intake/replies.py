@@ -20,4 +20,3 @@ def client_reply(state: AgentState) -> str:
     if state.decision == ResolutionType.L2:
         return "Обращение принято и направлено в профильную команду."
     return "Обращение принято и передано специалисту для проверки."
-
