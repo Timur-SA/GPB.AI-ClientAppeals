@@ -4,16 +4,19 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
 from textwrap import dedent
 from time import perf_counter
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pipeline.agent_intake.history import SQLiteHistory
 from pipeline.agent_intake.main import create_app
-from pipeline.DataModels import Channel
+from pipeline.agent_intake.tickets import TicketCreate, TicketRepository
+from pipeline.DataModels import Channel, HistoryMessage
 
 
 def message(**fields):
@@ -90,6 +93,66 @@ def test_dataset_batch_and_trace(tmp_path: Path) -> None:
             assert trace["trace"][-1]["details"]["tool_calls"]
             assert all(event["details"]["cost_rub"] == 0 for event in trace["trace"])
             assert "demo@example.test" not in json.dumps(trace)
+
+
+def test_existing_message_without_session_is_preserved(tmp_path: Path) -> None:
+    db = tmp_path / "agent.sqlite3"
+    payload = message()
+    history = SQLiteHistory(db)
+    history.initialize()
+    previous = HistoryMessage(
+        request_id=payload["request_id"],
+        timestamp=datetime(2026, 12, 14, tzinfo=UTC),
+        text_model="Исходное обращение",
+    )
+    thread_id, _ = history.append(payload["client_id"], None, previous)
+
+    with TestClient(create_app(db)) as client:
+        response = client.post("/v1/messages", json={**payload, "thread_id": str(thread_id)})
+    assert response.status_code == 409
+    with closing(sqlite3.connect(db)) as con:
+        assert con.execute("SELECT text_model, text_l2 FROM messages").fetchall() == [
+            (previous.text_model, None),
+        ]
+        assert con.execute("SELECT count(*) FROM intake_sessions").fetchone() == (0,)
+        assert con.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
+
+
+def test_existing_ticket_is_bound_to_its_client(tmp_path: Path) -> None:
+    db = tmp_path / "agent.sqlite3"
+    payload = message()
+    repository = TicketRepository(db)
+    repository.initialize()
+    existing, _ = repository.create(TicketCreate(
+        request_id=UUID(payload["request_id"]),
+        client_id="ticket-owner",
+        product="test-product",
+        summary="Первоначальный тикет",
+    ))
+
+    with TestClient(create_app(db)) as client:
+        assert client.post("/v1/messages", json=payload).status_code == 409
+        with closing(sqlite3.connect(db)) as con:
+            assert con.execute("SELECT count(*) FROM messages").fetchone() == (0,)
+            assert con.execute("SELECT count(*) FROM intake_sessions").fetchone() == (0,)
+        assert repository.get(existing.request_id) == existing
+
+        matching_owner = {**payload, "client_id": existing.client_id}
+        assert client.post("/v1/messages", json=matching_owner).status_code == 201
+        assert repository.get(existing.request_id).ticket_id == existing.ticket_id
+
+
+def test_dataset_ids_distinguish_client_and_request_parts(tmp_path: Path) -> None:
+    rows = [
+        message(client_id="sample:office", request_id="1"),
+        message(client_id="sample", request_id="office:1"),
+    ]
+    batch = {"format": "jsonl", "content": "\n".join(map(json.dumps, rows))}
+    with TestClient(create_app(tmp_path / "agent.sqlite3")) as client:
+        result = client.post("/v1/batch", json=batch).json()
+        assert result["accepted"] == 2
+        assert len({item["internal_request_id"] for item in result["items"]}) == 2
+        assert client.post("/v1/batch", json=batch).json() == result
 
 
 @pytest.mark.parametrize("stop_before", ["crm", None], ids=["after-intake", "after-ticket"])
@@ -173,4 +236,3 @@ def test_fifty_concurrent_sessions_and_retries(tmp_path: Path) -> None:
     assert errors == duplicate_count == 0
     assert ticket_count == len(first)
     assert [body for _, body, _ in retries] == [body for _, body, _ in first + first[:10]]
-

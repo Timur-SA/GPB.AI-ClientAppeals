@@ -162,7 +162,13 @@ def test_search_failure_uses_safe_fallback(
         assert post.json()["reasons"] == ["system_fallback"]
         trace = client.get(f"/v1/requests/{post.json()['request_id']}/trace").json()["trace"]
         assert trace[-2]["node"] == "retrieval"
-        assert trace[-2]["details"] == {"error": "RuntimeError"}
+        details = trace[-2]["details"]
+        assert details["error"] == "RuntimeError"
+        assert details["cost_rub"] == 0.0
+        [call] = details["tool_calls"]
+        assert call["name"] == "search_knowledge_base"
+        assert call["status"] == "error"
+        assert call["duration_ms"] >= 0
 
 
 def test_app_uses_bge_index_from_configuration(
