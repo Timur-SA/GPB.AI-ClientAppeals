@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from pipeline.DataModels import ACCEPTED_DECISIONS, HistoryMessage
+from pipeline.DataModels import ACCEPTED_DECISIONS, HistoryMessage, ResolutionType
 from pipeline.storage import connect_database, enable_wal
 from pydantic import BaseModel, Field, field_validator
 
@@ -122,21 +122,35 @@ class SQLiteHistory:
 
             rows = connection.execute(
                 f"""
-                SELECT request_id, timestamp, text_model
+                SELECT request_id, timestamp, text_model,
+                    decision = ? AND sequence = (
+                        SELECT MAX(sequence) FROM messages
+                        WHERE thread_id = ? AND sequence < COALESCE(
+                            (SELECT sequence FROM messages WHERE request_id = ?), 9223372036854775807
+                        )
+                    )
                 FROM messages WHERE thread_id = ? AND sequence < COALESCE(
                     (SELECT sequence FROM messages WHERE request_id = ?), 9223372036854775807
                 ) AND decision IN ({", ".join("?" for _ in ACCEPTED_DECISIONS)})
                 ORDER BY sequence
                 """,
-                (str(thread_id), message.request_id, *sorted(ACCEPTED_DECISIONS)),
+                (
+                    ResolutionType.CLARIFY.value,
+                    str(thread_id),
+                    message.request_id,
+                    str(thread_id),
+                    message.request_id,
+                    *sorted(ACCEPTED_DECISIONS),
+                ),
             )
             history = [
                 HistoryMessage(
                     request_id=request_id,
                     timestamp=datetime.fromisoformat(timestamp),
                     text_model=text,
+                    awaiting_clarification=bool(awaiting_clarification),
                 )
-                for request_id, timestamp, text in rows
+                for request_id, timestamp, text, awaiting_clarification in rows
             ]
             connection.execute(
                 """
@@ -163,20 +177,39 @@ class SQLiteHistory:
             raise ThreadNotFound
         with closing(connect_database(self.path)) as connection:
             rows = connection.execute(
-                """
-                SELECT request_id, timestamp, text_model FROM messages
-                WHERE thread_id = ? AND (
+                f"""
+                SELECT request_id, timestamp, text_model,
+                    decision = ? AND sequence = (
+                        SELECT MAX(sequence) FROM messages
+                        WHERE thread_id = ? AND sequence < (
+                            SELECT sequence FROM messages WHERE request_id = ?
+                        )
+                    )
+                FROM messages WHERE thread_id = ? AND (
                     request_id = ? OR (
                         sequence < (SELECT sequence FROM messages WHERE request_id = ?)
-                        AND decision IN ({})
+                        AND decision IN ({", ".join("?" for _ in ACCEPTED_DECISIONS)})
                     )
                 ) ORDER BY sequence
-                """.format(", ".join("?" for _ in ACCEPTED_DECISIONS)),
-                (str(thread_id), request_id, request_id, *sorted(ACCEPTED_DECISIONS)),
+                """,
+                (
+                    ResolutionType.CLARIFY.value,
+                    str(thread_id),
+                    request_id,
+                    str(thread_id),
+                    request_id,
+                    request_id,
+                    *sorted(ACCEPTED_DECISIONS),
+                ),
             ).fetchall()
         history = [
-            HistoryMessage(request_id=key, timestamp=datetime.fromisoformat(timestamp), text_model=text)
-            for key, timestamp, text in rows
+            HistoryMessage(
+                request_id=key,
+                timestamp=datetime.fromisoformat(timestamp),
+                text_model=text,
+                awaiting_clarification=bool(awaiting_clarification),
+            )
+            for key, timestamp, text, awaiting_clarification in rows
         ]
         return history[-1].text_model, history[:-1], stored
 
@@ -188,7 +221,7 @@ class SQLiteHistory:
                 SELECT m.thread_id FROM messages AS m
                 JOIN threads AS t ON t.thread_id = m.thread_id
                 WHERE m.request_id = ? AND t.client_id = ?
-                  AND m.decision IN ('auto', 'l2', 'escalated')
+                  AND m.decision IN ('auto', 'l2', 'escalated', 'clarify')
                 """,
                 (str(request_id), client_id),
             ).fetchone()
@@ -213,9 +246,7 @@ class SQLiteHistory:
                 """,
                 (
                     l2_message.text_l2,
-                    json.dumps(
-                        L2Message.keep_card_masks(l2_message.mask_map), ensure_ascii=False
-                    ),
+                    json.dumps(L2Message.keep_card_masks(l2_message.mask_map), ensure_ascii=False),
                     l2_message.decision,
                     json.dumps(l2_message.reasons, ensure_ascii=False),
                     request_id,

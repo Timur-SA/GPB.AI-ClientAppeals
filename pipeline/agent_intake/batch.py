@@ -20,7 +20,6 @@ from .schemas import IncomingMessage
 from .service import IntakeService
 from .sessions import RequestConflict
 
-
 MAX_BATCH_RECORDS = 500
 
 
@@ -46,6 +45,7 @@ class BatchItemResult(BaseModel):
     decision: str | None = None
     reasons: list[str] = Field(default_factory=list)
     error: str | None = None
+    clarification: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class BatchResponse(BaseModel):
@@ -60,7 +60,11 @@ class BatchProcessor:
         self.intake = intake
 
     def process(self, request: BatchRequest) -> BatchResponse:
-        rows = self._csv_rows(request.content) if request.format == "csv" else self._jsonl_rows(request.content)
+        rows = (
+            self._csv_rows(request.content)
+            if request.format == "csv"
+            else self._jsonl_rows(request.content)
+        )
         if len(rows) > MAX_BATCH_RECORDS:
             raise BatchTooLarge
 
@@ -141,7 +145,9 @@ class BatchProcessor:
         try:
             message = IncomingMessage.model_validate(data)
         except ValidationError as error:
-            fields = sorted({".".join(str(part) for part in item["loc"]) for item in error.errors()})
+            fields = sorted(
+                {".".join(str(part) for part in item["loc"]) for item in error.errors()}
+            )
             return BatchItemResult(
                 line=line,
                 status="rejected",
@@ -174,6 +180,7 @@ class BatchProcessor:
             thread_id=state.thread_id,
             decision=state.decision,
             reasons=state.reasons,
+            clarification=state.clarification,
         )
 
 

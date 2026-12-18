@@ -13,10 +13,20 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from pipeline.agent_intake.history import SQLiteHistory
+from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.main import create_app
+from pipeline.agent_intake.sessions import Checkpoint
 from pipeline.agent_intake.tickets import TicketCreate, TicketRepository
-from pipeline.DataModels import Channel, HistoryMessage
+from pipeline.DataModels import (
+    AgentState,
+    Channel,
+    Classification,
+    Complexity,
+    HistoryMessage,
+    Priority,
+    Stage,
+)
+from pipeline.retrieval.chunks import Chunk, SearchResult
 
 
 def message(**fields):
@@ -207,6 +217,91 @@ def test_resume_after_worker_restart(tmp_path: Path, stop_before: str | None) ->
         data = con.execute("SELECT checkpoint FROM intake_sessions").fetchone()[0]
         assert payload["text"] not in data
         assert payload["client_id"] not in data
+
+
+def test_checkpoint_persists_grounding_and_clarification(tmp_path: Path) -> None:
+    chunk = Chunk(
+        chunk_id="cards-1",
+        product="cards",
+        version="1.0",
+        date="2026-01-01",
+        section="Лимиты",
+        source_url="https://example.org/cards-1",
+        text="Дневной лимит снятия наличных — 100 000 ₽.",
+    )
+    state = AgentState(
+        request_id=str(uuid4()),
+        thread_id=uuid4(),
+        channel=Channel.WEB_CHAT,
+        client_id="test-client",
+        attachments_meta=[],
+        timestamp=datetime(2026, 12, 18, tzinfo=UTC),
+        history=[],
+        text_raw="Какой лимит по карте?",
+        text_model="Какой лимит по карте?",
+        mask_map={},
+        classification=Classification(
+            category="cards",
+            subcategory="limits",
+            complexity=Complexity.SIMPLE,
+            priority=Priority.NORMAL,
+            confidence=0.9,
+        ),
+        resolved_question="Какой лимит по карте?",
+        grounding="clarify",
+        clarification="Уточните, пожалуйста, о каком лимите речь?",
+        evidence_excerpt=chunk.text,
+        retrieved_chunks=[
+            SearchResult(chunk=chunk, score=1.0, bm25_score=0.5, dense_score=0.5)
+        ],
+        decision="clarify",
+        reasons=[],
+        stage=Stage.CLARIFY,
+    )
+    checkpoint = Checkpoint.capture(state, None)
+    restored = Checkpoint.model_validate_json(checkpoint.model_dump_json())
+    assert restored.resolved_question == state.resolved_question
+    assert restored.grounding == "clarify"
+    assert restored.clarification == state.clarification
+    assert restored.evidence_excerpt == chunk.text
+    assert [item.chunk.chunk_id for item in restored.retrieved_chunks] == ["cards-1"]
+
+
+def test_history_restore_marks_awaiting_clarification(tmp_path: Path) -> None:
+    db = tmp_path / "agent.sqlite3"
+    history = SQLiteHistory(db)
+    history.initialize()
+    first = HistoryMessage(
+        request_id=str(uuid4()),
+        timestamp=datetime(2026, 12, 18, tzinfo=UTC),
+        text_model="Какой лимит по карте?",
+    )
+    thread_id, _ = history.append(
+        "test-client",
+        None,
+        first,
+        l2_message=L2Message(
+            text_l2=first.text_model,
+            mask_map={},
+            decision="clarify",
+            reasons=["clarification_required"],
+        ),
+    )
+    second = HistoryMessage(
+        request_id=str(uuid4()),
+        timestamp=datetime(2026, 12, 18, 0, 5, tzinfo=UTC),
+        text_model="На покупки",
+    )
+    history.append("test-client", thread_id, second)
+    history.update_l2(
+        second.request_id,
+        L2Message(text_l2=second.text_model, mask_map={}, decision="auto", reasons=["request_validated"]),
+    )
+    text, restored_history, stored = history.restore("test-client", thread_id, second.request_id)
+    assert text == second.text_model
+    assert [item.request_id for item in restored_history] == [first.request_id]
+    assert restored_history[0].awaiting_clarification is True
+    assert stored.decision == "auto"
 
 
 def test_fifty_concurrent_sessions_and_retries(tmp_path: Path) -> None:

@@ -38,13 +38,14 @@ class AcceptedMessage(BaseModel):
     thread_id: UUID
     decision: str
     reasons: list[str]
+    clarification: str | None = None
 
 
 class ChannelAcceptedMessage(AcceptedMessage):
     channel: Channel
     reply: str
-    ticket_id: UUID
-    ticket_queue: str
+    ticket_id: UUID | None = None
+    ticket_queue: str | None = None
 
 
 class FeedbackPayload(BaseModel):
