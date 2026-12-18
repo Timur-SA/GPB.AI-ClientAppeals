@@ -1,9 +1,17 @@
+import logging
+import re
+from math import isfinite
 from typing import cast
 
 from pipeline.DataModels import AgentState, Complexity
 from pipeline.l2.briefing import regulation_filters
 from pipeline.l2.entities import redact_residual_numbers
+from pipeline.orchestrator.clarification import is_card_limit_question
+from pipeline.orchestrator.policy import requires_l2
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
+from pipeline.retrieval.answerability import Answerability
+from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.reranker import Reranker
 from pydantic import JsonValue
 
 # В GPB-45 отдельные документы уточняют продукт внутри категории классификатора.
@@ -13,51 +21,168 @@ PRODUCT_GROUPS = {
 }
 
 
-def _filters(state: AgentState, version: str) -> tuple[frozenset[str], frozenset[str] | None]:
+def _filters(
+    state: AgentState, version: str, *, explicit_products: bool = False
+) -> tuple[frozenset[str], frozenset[str] | None]:
     assert state.classification is not None
-    if state.classification.complexity is Complexity.COMPLEX:
+    if state.classification.complexity is Complexity.COMPLEX or requires_l2(state):
         products, chunks = regulation_filters(state.text_l2 or state.text_model, version)
         if chunks:
             return products, chunks
     category = state.classification.category
+    if not explicit_products:
+        return PRODUCT_GROUPS.get(category, frozenset({category})), None
+    # Explicit product names disambiguate generic classifier categories. Keep
+    # reviewed L2 documents above, and do not widen a specific product to a loan.
+    question = (state.resolved_question or state.text_model).casefold()
+    if state.resolved_question is not None:
+        # A short reply resolves the operation, but not the card type. Do not
+        # silently substitute debit, credit or SBP-specific limits.
+        return frozenset({"cards"}), None
+    explicit = {
+        product
+        for product, pattern in (
+            ("credit_cards", r"\bкредитк\w*\b|\bкредитн\w*\s+карт\w*\b"),
+            ("debit_cards", r"\bдебетов\w*\s+карт\w*\b|\bдебетник\w*\b"),
+            ("savings_accounts", r"\bнакопительн\w*\s+сч[её]т\w*\b"),
+        )
+        if re.search(pattern, question)
+    }
+    if len(explicit) == 1:
+        product = next(iter(explicit))
+        return frozenset(
+            {product, "cards"} if product in {"credit_cards", "debit_cards"} else {product}
+        ), None
     return PRODUCT_GROUPS.get(category, frozenset({category})), None
 
 
 class RetrievalNode:
     name = "retrieval"
     requires = frozenset({"classification", "text_model"})
-    writes = frozenset({"retrieved_chunks"})
+    writes = frozenset({"retrieved_chunks", "grounding", "clarification", "evidence_excerpt"})
     allowed_tools = frozenset({"search_knowledge_base"})
     is_stub = False
 
-    def __init__(self, tools: ToolBox, version: str) -> None:
+    def __init__(
+        self,
+        tools: ToolBox,
+        version: str,
+        reranker: Reranker | None = None,
+        answerability: Answerability | None = None,
+    ) -> None:
         self.tools = tools
+        self.reranker = reranker
+        self.answerability = answerability
         self.version = version.strip()
         if not self.version:
             raise ValueError("Укажите версию документов для поиска")
 
+    def _check_grounding(self, state: AgentState) -> bool:
+        return (
+            self.answerability is not None
+            and state.classification is not None
+            and state.classification.complexity is Complexity.SIMPLE
+            and not requires_l2(state)
+        )
+
     def __call__(self, state: AgentState) -> AgentState:
-        products, chunks = _filters(state, self.version)
+        check_grounding = self._check_grounding(state)
+        query = redact_residual_numbers(state.resolved_question or state.text_model)
+        if check_grounding and is_card_limit_question(query):
+            return state.model_copy(
+                update={
+                    "grounding": "clarify",
+                    "clarification": "Уточните, пожалуйста, о каком лимите речь: на снятие наличных, покупки или переводы?",
+                }
+            )
+
+        products, chunks = _filters(
+            state, self.version, explicit_products=self.answerability is not None
+        )
         result = cast(
             SearchResponse,
             self.tools.invoke(
                 "search_knowledge_base",
                 {
-                    "text": redact_residual_numbers(state.text_model),
+                    "text": query,
                     "products": products,
                     "chunk_ids": chunks,
                     "version": self.version,
                 },
             ),
         )
-        return state.model_copy(update={"retrieved_chunks": result.hits})
+        hits = [
+            hit
+            for hit in result.hits
+            if hit.chunk.product in products
+            and hit.chunk.version == self.version
+            and (chunks is None or hit.chunk.chunk_id in chunks)
+        ]
+        # L2 keeps the curated GPB-55 document order. Other L2 requests may
+        # benefit from reranking, but model failure must not block their handoff.
+        if (
+            hits
+            and self.reranker is not None
+            and (check_grounding or (chunks is None and len(hits) > 1))
+        ):
+            try:
+                scores = self.reranker.score(query, [hit.chunk.text for hit in hits])
+                if len(scores) != len(hits) or not all(isfinite(score) for score in scores):
+                    raise ValueError("Некорректные оценки реранкера")
+                hits = [
+                    hits[index].model_copy(update={"reranker_score": scores[index]})
+                    for index in sorted(range(len(hits)), key=scores.__getitem__, reverse=True)
+                ]
+            except Exception as error:
+                if check_grounding:
+                    raise
+                logging.getLogger(__name__).warning(
+                    "L2 search retained its original ranking after %s", type(error).__name__
+                )
+        if not check_grounding:
+            return state.model_copy(update={"retrieved_chunks": hits})
+
+        # The trained classifier predicts whether the first reranked candidate
+        # contains sufficient information; it was calibrated on this exact order.
+        if hits and self.answerability is not None:
+            candidate = hits[0]
+            if candidate.reranker_score is None:
+                raise ValueError("Источник не получил оценку реранкера")
+            score = self.answerability.score(
+                query, candidate.reranker_score, result.query_vector, result.encoder_identity
+            )
+            if not isfinite(score) or not 0 <= score <= 1:
+                raise ValueError("Некорректная вероятность опоры")
+            constraints_satisfied = covers_quantitative_constraints(query, candidate.chunk)
+            candidate = candidate.model_copy(
+                update={
+                    "answerability_score": score,
+                    "constraints_satisfied": constraints_satisfied,
+                }
+            )
+            hits[0] = candidate
+            if score >= self.answerability.threshold and constraints_satisfied:
+                return state.model_copy(
+                    update={
+                        "grounding": "supported",
+                        "retrieved_chunks": [candidate],
+                        "evidence_excerpt": candidate.chunk.text,
+                    }
+                )
+        return state.model_copy(update={"grounding": "unsupported", "retrieved_chunks": hits})
 
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
-        products, chunks = _filters(state, self.version)
+        products, chunks = _filters(
+            state, self.version, explicit_products=self.answerability is not None
+        )
         return {
             "products": [*sorted(products)],
             "chunk_ids": [*sorted(chunks)] if chunks is not None else None,
             "version": self.version,
+            "grounding": state.grounding,
+            "answerability_threshold": self.answerability.threshold
+            if self.answerability is not None
+            else None,
             "sources": [
                 {
                     "chunk_id": hit.chunk.chunk_id,
@@ -68,6 +193,9 @@ class RetrievalNode:
                     "score": hit.score,
                     "bm25_score": hit.bm25_score,
                     "dense_score": hit.dense_score,
+                    "reranker_score": hit.reranker_score,
+                    "answerability_score": hit.answerability_score,
+                    "constraints_satisfied": hit.constraints_satisfied,
                 }
                 for hit in state.retrieved_chunks
             ],

@@ -13,6 +13,7 @@ FINAL_DECISIONS = frozenset(
     {
         ResolutionType.AUTO.value,
         ResolutionType.L2.value,
+        ResolutionType.CLARIFY.value,
         ResolutionType.ESCALATED.value,
     }
 )
@@ -29,6 +30,8 @@ def final_reasons(state: AgentState) -> list[str]:
         else:
             cause = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
             reasons = [cause.value]
+    elif state.decision == ResolutionType.CLARIFY.value:
+        reasons = ["clarification_required"]
     else:
         reasons = ["request_validated"]
 
@@ -68,10 +71,22 @@ def assert_consistent(
         problems.append(f"reasons {state.reasons} are not derived from state")
     if state.crm_degraded != ("crm_degraded" in state.reasons):
         problems.append("crm_degraded flag and reasons disagree")
-    if state.ticket_id is None:
-        problems.append("ticket_id is missing")
-    if state.ticket_queue is None:
-        problems.append("ticket_queue is missing")
+    if state.grounding == "supported" and (
+        not state.evidence_excerpt
+        or len(state.retrieved_chunks) != 1
+        or state.evidence_excerpt not in state.retrieved_chunks[0].chunk.text
+    ):
+        problems.append("grounding must contain one source and an exact excerpt")
+    if state.decision == ResolutionType.CLARIFY.value:
+        if not state.clarification or state.grounding != "clarify":
+            problems.append("missing clarification")
+        if state.ticket_id is not None or state.ticket_queue is not None or ticket is not None:
+            problems.append("clarification must not create a ticket")
+    else:
+        if state.ticket_id is None:
+            problems.append("ticket_id is missing")
+        if state.ticket_queue is None:
+            problems.append("ticket_queue is missing")
 
     if state.decision in {ResolutionType.AUTO.value, ResolutionType.L2.value}:
         classification = state.classification
@@ -86,11 +101,10 @@ def assert_consistent(
             and classification.complexity is not Complexity.SIMPLE
         ):
             problems.append("auto decision is not simple")
-    else:
+    elif state.decision == ResolutionType.ESCALATED.value:
         cause = escalation_cause(state)
-        recovered = (
-            EscalationReason.SYSTEM_FALLBACK.value in state.reasons
-            and any(event.status is TraceStatus.ERROR for event in state.trace)
+        recovered = EscalationReason.SYSTEM_FALLBACK.value in state.reasons and any(
+            event.status is TraceStatus.ERROR for event in state.trace
         )
         if cause is None:
             if not recovered:

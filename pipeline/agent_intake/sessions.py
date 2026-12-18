@@ -3,6 +3,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from pipeline.DataModels import (
@@ -13,8 +14,9 @@ from pipeline.DataModels import (
     Stage,
     TraceEvent,
 )
+from pipeline.retrieval.chunks import SearchResult
 from pipeline.storage import connect_database
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class RequestConflict(Exception):
@@ -35,9 +37,14 @@ class Checkpoint(BaseModel):
     reasons: list[str]
     ticket_id: UUID | None
     ticket_queue: str | None
+    resolved_question: str | None = None
+    grounding: Literal["supported", "clarify", "unsupported"] | None = None
+    clarification: str | None = None
+    evidence_excerpt: str | None = None
+    retrieved_chunks: list[SearchResult] = Field(default_factory=list)
 
     @classmethod
-    def capture(cls, state: AgentState, next_stage: Stage | None) -> "Checkpoint":
+    def capture(cls, state: AgentState, next_stage: Stage | None) -> Checkpoint:
         assert state.thread_id is not None
         return cls(
             thread_id=state.thread_id,
@@ -53,6 +60,11 @@ class Checkpoint(BaseModel):
             reasons=state.reasons,
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
+            resolved_question=state.resolved_question,
+            grounding=state.grounding,
+            clarification=state.clarification,
+            evidence_excerpt=state.evidence_excerpt,
+            retrieved_chunks=state.retrieved_chunks,
         )
 
 

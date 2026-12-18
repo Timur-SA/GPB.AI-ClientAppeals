@@ -17,6 +17,8 @@ def client_reply(state: AgentState) -> str:
             state.classification.category,
             "Обращение принято. Уточните, пожалуйста, о каком продукте или услуге идёт речь.",
         )
+    if state.decision == ResolutionType.CLARIFY:
+        return state.clarification or "Уточните, пожалуйста, подробности обращения."
     if state.decision == ResolutionType.L2:
         return "Обращение принято и направлено в профильную команду."
     return "Обращение принято и передано специалисту для проверки."

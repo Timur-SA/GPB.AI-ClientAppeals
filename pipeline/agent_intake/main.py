@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -79,11 +79,26 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         if not path.is_file():
             raise ValueError(f"Индекс {path} не найден. Соберите его для модели {name}.")
         retrieval = HybridSearch(DEFAULT_SOURCE, path, create_encoder(name))
+    reranker = None
+    answerability = None
+    grounding = os.environ.get("AGENT_GROUNDING", "1" if retrieval is not None else "0")
+    if grounding not in {"0", "1"}:
+        raise ValueError("AGENT_GROUNDING должен быть 0 или 1")
+    if grounding == "1":
+        if retrieval is None:
+            raise ValueError("AGENT_GROUNDING=1 требует включённого поиска")
+        from pipeline.retrieval.answerability import create_answerability
+        from pipeline.retrieval.reranker import EnglishRussianMiniLMReranker
+
+        reranker = EnglishRussianMiniLMReranker()
+        answerability = create_answerability(retrieval.encoder)
     graph = build_graph(
         history=history,
         crm=crm,
         tickets=tickets,
         retrieval=retrieval,
+        reranker=reranker,
+        answerability=answerability,
         retrieval_version=os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0"),
     )
     sessions = Sessions(database_path)
@@ -92,7 +107,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     batch = BatchProcessor(service)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         history.initialize()
         tickets.initialize()
         traces.initialize()
@@ -127,6 +142,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     @app.post(
         "/v1/messages",
         status_code=status.HTTP_201_CREATED,
+        response_model_exclude_none=True,
         summary="Принять сообщение",
         response_description="Сообщение принято",
         responses={
@@ -142,17 +158,20 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         except ThreadNotFound as error:
             raise HTTPException(status_code=404, detail="Thread not found") from error
 
+        assert state.thread_id is not None  # IntakeService validates this invariant.
         return AcceptedMessage(
             request_id=UUID(state.request_id),
             thread_id=state.thread_id,
             decision=state.decision,
             reasons=state.reasons,
+            clarification=state.clarification,
         )
 
     @app.post(
         "/v1/channels/{channel}/messages",
         status_code=status.HTTP_201_CREATED,
         response_model=ChannelAcceptedMessage,
+        response_model_exclude_none=True,
         summary="Принять сообщение через шлюз канала",
         responses={
             404: {"model": ErrorResponse, "description": "Диалог недоступен или не найден"},
@@ -171,12 +190,13 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
             state = service.accept(message)
         except ThreadNotFound as error:
             raise HTTPException(status_code=404, detail="Thread not found") from error
-        assert state.thread_id is not None and state.ticket_id is not None and state.ticket_queue
+        assert state.thread_id is not None  # IntakeService validates this invariant.
         return ChannelAcceptedMessage(
             request_id=UUID(state.request_id),
             thread_id=state.thread_id,
             decision=state.decision,
             reasons=state.reasons,
+            clarification=state.clarification,
             channel=state.channel,
             reply=client_reply(state),
             ticket_id=state.ticket_id,
