@@ -7,6 +7,7 @@ from time import perf_counter
 from typing import Protocol
 
 from pipeline.agent_intake.history import ThreadNotFound
+from pipeline.agent_intake.sessions import RequestConflict
 from pipeline.DataModels import (
     AgentState,
     EscalationReason,
@@ -44,7 +45,9 @@ class Node(Protocol):
     requires: frozenset[str]
     writes: frozenset[str]
     allowed_tools: frozenset[str]
-    is_stub: bool
+
+    @property
+    def is_stub(self) -> bool | Callable[[AgentState], bool]: ...
 
     def __call__(self, state: AgentState) -> AgentState: ...
 
@@ -82,7 +85,7 @@ class Graph:
             try:
                 with capture_tool_calls() as calls:
                     updated = node(current)
-            except ThreadNotFound:
+            except (RequestConflict, ThreadNotFound):
                 raise
             except Exception as error:
                 current = self._recover(
@@ -106,9 +109,9 @@ class Graph:
 
             outgoing = self.edges[current.stage]
             details: dict[str, JsonValue] = {
-                "changed": sorted(changed),
+                "changed": [*sorted(changed)],
                 "decision": updated.decision,
-                "reasons": updated.reasons,
+                "reasons": [*updated.reasons],
                 "tool_calls": calls,
                 "cost_rub": 0.0,
             }

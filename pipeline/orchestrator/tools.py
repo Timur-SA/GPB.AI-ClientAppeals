@@ -4,25 +4,36 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pipeline.agent_intake import safety
 from pipeline.agent_intake.tools import Tool
 from pipeline.DataModels import AttachmentMeta, Classification, CRMClientContext, EscalationReason
 from pipeline.orchestrator.classification import Classifier
+from pipeline.retrieval.chunks import SearchResult
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+if TYPE_CHECKING:
+    from pipeline.retrieval.index import HybridSearch
 
 FORBIDDEN_TOOLS = frozenset(
     {
         "execute_transfer",
         "move_money",
+        "send_money",
         "block_card",
         "unblock_card",
         "change_limit",
+        "change_tariff",
         "close_product",
+        "close_account",
+        "issue_loan",
         "update_personal_data",
         "confirm_operation",
         "kyc_check",
+        "kyc_verify",
+        "give_financial_advice",
+        "give_legal_advice",
     }
 )
 
@@ -109,6 +120,32 @@ def classify_tool(classifier: Classifier) -> Tool[ClassifyArguments, ClassifyRes
         return {"classification": classification}
 
     return Tool(ClassifyArguments, ClassifyResult, handler)
+
+
+class SearchArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(repr=False)
+    products: frozenset[str]
+    version: str
+    chunk_ids: frozenset[str] | None = None
+
+
+class SearchResponse(BaseModel):
+    hits: list[SearchResult]
+
+
+def search_tool(engine: HybridSearch) -> Tool[SearchArguments, SearchResponse]:
+    def handler(arguments: SearchArguments) -> Mapping[str, object]:
+        hits = engine.search(
+            arguments.text,
+            product=arguments.products,
+            version=arguments.version,
+            chunk_ids=arguments.chunk_ids,
+        )
+        return {"hits": hits}
+
+    return Tool(SearchArguments, SearchResponse, handler)
 
 
 _calls: ContextVar[list[JsonValue] | None] = ContextVar("tool_calls", default=None)

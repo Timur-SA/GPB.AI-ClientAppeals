@@ -4,8 +4,9 @@ from uuid import UUID
 from pipeline.agent_intake.replies import client_reply
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
 from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
+from pipeline.l2.briefing import L2Briefing, build_l2_briefing
 from pipeline.orchestrator.finalize import finalize
-from pipeline.orchestrator.policy import escalation_cause
+from pipeline.orchestrator.policy import escalation_cause, escalation_rule
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
 
@@ -16,8 +17,11 @@ CATEGORY_PRODUCTS = {
 }
 
 
-def _ticket_product(state: AgentState) -> str:
-    category = state.classification.category if state.classification else "other"
+def _ticket_product(state: AgentState, briefing: L2Briefing | None = None) -> str:
+    if briefing and briefing.reference:
+        category = briefing.reference.product
+    else:
+        category = state.classification.category if state.classification else "other"
     return CATEGORY_PRODUCTS.get(category, category)
 
 
@@ -42,7 +46,9 @@ class _TicketNode:
     def __init__(self, tools: ToolBox) -> None:
         self.tools = tools
 
-    def _create_ticket(self, state: AgentState) -> CreateTicketResult:
+    def _create_ticket(
+        self, state: AgentState, briefing: L2Briefing | None = None
+    ) -> CreateTicketResult:
         classification = state.classification
         return cast(
             CreateTicketResult,
@@ -51,11 +57,11 @@ class _TicketNode:
                 {
                     "request_id": UUID(state.request_id),
                     "client_id": state.client_id,
-                    "product": _ticket_product(state),
+                    "product": _ticket_product(state, briefing),
                     "priority": classification.priority if classification else Priority.HIGH,
-                    "entities": {},
-                    "summary": _ticket_summary(state),
-                    "draft": "",
+                    "entities": briefing.entities.model_dump(mode="json") if briefing else {},
+                    "summary": briefing.summary if briefing else _ticket_summary(state),
+                    "draft": briefing.draft if briefing else "",
                 },
             ),
         )
@@ -92,14 +98,21 @@ class L2Node(_TicketNode):
     requires = frozenset({"request_id", "client_id", "classification"})
     writes = frozenset({"decision", "reasons", "ticket_id", "ticket_queue"})
     allowed_tools = frozenset({"create_ticket", "route_ticket"})
+    is_stub = False
 
     def __call__(self, state: AgentState) -> AgentState:
-        ticket = self._create_ticket(state)
+        briefing = build_l2_briefing(
+            state.text_raw,
+            state.mask_map,
+            (hit.chunk for hit in state.retrieved_chunks),
+            text_l2=state.text_l2,
+        )
+        ticket = self._create_ticket(state, briefing)
         self.tools.invoke(
             "route_ticket",
             {
                 "request_id": UUID(state.request_id),
-                "product": _ticket_product(state),
+                "product": _ticket_product(state, briefing),
             },
         )
         return finalize(
@@ -154,4 +167,5 @@ class EscalatedNode(_TicketNode):
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
         details = super().describe(state)
         details["escalation_reason"] = state.reasons[0] if state.reasons else None
+        details["routing_rule"] = escalation_rule(state)
         return details

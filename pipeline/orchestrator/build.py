@@ -1,8 +1,9 @@
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from pipeline.agent_intake.history import SQLiteHistory
 from pipeline.agent_intake.tickets import TicketRepository, TicketTools
-from pipeline.agent_intake.tools import PREPARE_TEXT
+from pipeline.agent_intake.tools import PREPARE_TEXT, Tool
 from pipeline.classification.factory import default_classifier
 from pipeline.DataModels import Stage
 from pipeline.orchestrator.classification import Classifier
@@ -14,6 +15,7 @@ from pipeline.orchestrator.nodes import (
     EscalatedNode,
     IntakeNode,
     L2Node,
+    RetrievalNode,
     SafetyNode,
 )
 from pipeline.orchestrator.policy import resolve
@@ -22,7 +24,11 @@ from pipeline.orchestrator.tools import (
     ToolRegistry,
     classify_tool,
     enrich_client_tool,
+    search_tool,
 )
+
+if TYPE_CHECKING:
+    from pipeline.retrieval.index import HybridSearch
 
 EDGES = {
     Stage.INTAKE: frozenset({Stage.CRM, Stage.ESCALATED}),
@@ -41,19 +47,22 @@ def build_graph(
     crm: Any,
     tickets: TicketRepository,
     classifier: Classifier | None = None,
+    retrieval: HybridSearch | None = None,
+    retrieval_version: str = "1.0",
 ) -> Graph:
     ticket_tools = TicketTools(tickets)
-    registry = ToolRegistry(
-        {
-            "prepare_text": PREPARE_TEXT,
-            "detect_safety_issues": DETECT_SAFETY_ISSUES,
-            "enrich_client_context": enrich_client_tool(crm),
-            "classify_request": classify_tool(classifier or default_classifier()),
-            "create_ticket": ticket_tools.create_ticket,
-            "route_ticket": ticket_tools.route_ticket,
-            "escalate_to_human": ticket_tools.escalate_to_human,
-        }
-    )
+    tools: dict[str, Tool[Any, Any]] = {
+        "prepare_text": PREPARE_TEXT,
+        "detect_safety_issues": DETECT_SAFETY_ISSUES,
+        "enrich_client_context": enrich_client_tool(crm),
+        "classify_request": classify_tool(classifier or default_classifier()),
+        "create_ticket": ticket_tools.create_ticket,
+        "route_ticket": ticket_tools.route_ticket,
+        "escalate_to_human": ticket_tools.escalate_to_human,
+    }
+    if retrieval is not None:
+        tools["search_knowledge_base"] = search_tool(retrieval)
+    registry = ToolRegistry(tools)
     tickets.initialize()
 
     nodes = {
@@ -61,9 +70,7 @@ def build_graph(
             history, registry.toolbox(IntakeNode.name, IntakeNode.allowed_tools)
         ),
         Stage.CRM: CrmNode(registry.toolbox(CrmNode.name, CrmNode.allowed_tools)),
-        Stage.SAFETY: SafetyNode(
-            registry.toolbox(SafetyNode.name, SafetyNode.allowed_tools)
-        ),
+        Stage.SAFETY: SafetyNode(registry.toolbox(SafetyNode.name, SafetyNode.allowed_tools)),
         Stage.CLASSIFICATION: ClassificationNode(
             registry.toolbox(ClassificationNode.name, ClassificationNode.allowed_tools)
         ),
@@ -73,4 +80,15 @@ def build_graph(
             registry.toolbox(EscalatedNode.name, EscalatedNode.allowed_tools)
         ),
     }
-    return Graph(nodes=nodes, edges=EDGES, resolve=resolve)
+    edges = EDGES.copy()
+    if retrieval is not None:
+        nodes[Stage.RETRIEVAL] = RetrievalNode(
+            registry.toolbox(RetrievalNode.name, RetrievalNode.allowed_tools), retrieval_version
+        )
+        edges[Stage.RETRIEVAL] = edges[Stage.CLASSIFICATION]
+        edges[Stage.CLASSIFICATION] = frozenset({Stage.RETRIEVAL, Stage.ESCALATED})
+    return Graph(
+        nodes=nodes,
+        edges=edges,
+        resolve=partial(resolve, retrieval_enabled=retrieval is not None),
+    )

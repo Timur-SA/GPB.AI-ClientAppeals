@@ -1,0 +1,95 @@
+{
+  "about": "Synthetic, deterministic UI examples. No production customer data or live routing.",
+  "cases": {
+    "auto": {
+      "text": "Как получить выписку?",
+      "client_id": "demo-s3-07-auto",
+      "channel": "app_chat",
+      "result": {
+        "request_id": "31588aaf-7f16-47e0-84e3-992998c0673d",
+        "thread_id": "ed2deea3-51e5-4124-ac80-fe72a191998c",
+        "decision": "auto",
+        "reasons": ["request_validated"],
+        "response": "Выписку можно скачать в разделе «Документы» мобильного банка.",
+        "source": {"code": "knowledge_base", "label": "База знаний"},
+        "trace": [
+          {"node": "intake", "status": "ok", "edge": "retrieval", "started_at": "2026-12-16T08:00:00Z", "duration_ms": 1.2, "details": {"decision": "auto"}},
+          {"node": "retrieval", "status": "ok", "edge": "classification", "started_at": "2026-12-16T08:00:00Z", "duration_ms": 8.4, "details": {"knowledge": {"sources": [{"document_name": "Руководство по выпискам", "document_version": "3.2", "effective_date": "2026-11-01", "section_id": "4.2", "excerpt": "Выписка доступна в разделе «Документы»."}]}}},
+          {"node": "classification", "status": "ok", "edge": "auto", "started_at": "2026-12-16T08:00:00Z", "duration_ms": 2.1, "details": {"category": "account_info", "complexity": "simple"}},
+          {"node": "auto", "status": "ok", "edge": null, "started_at": "2026-12-16T08:00:00Z", "duration_ms": 5.3, "details": {"reply_generated": true}}
+        ]
+      },
+      "continuation": {
+        "text": "Спасибо. Как открыть выписку за прошлый месяц?",
+        "result": {
+          "request_id": "61588aaf-7f16-47e0-84e3-993998c0673d",
+          "thread_id": "ed2deea3-51e5-4124-ac80-fe72a191998c",
+          "decision": "auto",
+          "reasons": ["request_validated"],
+          "response": "В разделе «Документы» выберите нужный период и скачайте выписку.",
+          "source": {"code": "knowledge_base", "label": "База знаний"},
+          "trace": [
+            {"node": "intake", "status": "ok", "edge": "retrieval", "started_at": "2026-12-16T08:02:00Z", "duration_ms": 1.1, "details": {"decision": "auto"}},
+            {"node": "retrieval", "status": "ok", "edge": "classification", "started_at": "2026-12-16T08:02:00Z", "duration_ms": 7.6, "details": {"knowledge": {"sources": [{"document_name": "Руководство по выпискам", "document_version": "3.2", "effective_date": "2026-11-01", "section_id": "4.2", "excerpt": "Выберите период выписки в разделе «Документы»."}]}}},
+            {"node": "classification", "status": "ok", "edge": "auto", "started_at": "2026-12-16T08:02:00Z", "duration_ms": 2.0, "details": {"category": "account_info", "complexity": "simple"}},
+            {"node": "auto", "status": "ok", "edge": null, "started_at": "2026-12-16T08:02:00Z", "duration_ms": 4.8, "details": {"reply_generated": true}}
+          ]
+        }
+      }
+    },
+    "l2": {
+      "text": "Перевод по СБП списан, но получатель его не получил.",
+      "client_id": "demo-s3-07-l2",
+      "channel": "app_chat",
+      "result": {
+        "request_id": "41588aaf-7f16-47e0-84e3-992998c0673d",
+        "thread_id": "25c15127-bca8-4d1f-84b6-fe49583803a1",
+        "decision": "l2",
+        "reasons": ["financial_action"],
+        "source": {"code": "routing_rules", "label": "Правила маршрутизации"},
+        "trace": [
+          {"node": "intake", "status": "ok", "edge": "classification", "started_at": "2026-12-16T08:05:00Z", "duration_ms": 1.1, "details": {}},
+          {"node": "classification", "status": "ok", "edge": "l2", "started_at": "2026-12-16T08:05:00Z", "duration_ms": 2.8, "details": {"category": "payments_transfers", "complexity": "complex"}},
+          {"node": "l2", "status": "ok", "edge": null, "started_at": "2026-12-16T08:05:00Z", "duration_ms": 1.7, "details": {"queue": "payments", "ticket_created": true}}
+        ],
+        "ticket": {
+          "ticket_id": "6a4ef5c0-7e6a-4af4-9bcb-1e3449053f9e",
+          "request_id": "41588aaf-7f16-47e0-84e3-992998c0673d",
+          "summary": "Перевод списан, но не зачислен получателю",
+          "queue": "payments",
+          "priority": "high",
+          "entities": {"amount": 2500, "currency": "RUB", "date": "2026-12-16"},
+          "draft": "Проверим статус перевода и сообщим результат.",
+          "escalation_reason": null
+        }
+      }
+    },
+    "escalated": {
+      "text": "Подозреваю мошенничество: вижу незнакомую операцию по карте.",
+      "client_id": "demo-s3-07-escalated",
+      "channel": "app_chat",
+      "result": {
+        "request_id": "51588aaf-7f16-47e0-84e3-992998c0673d",
+        "thread_id": "35c15127-bca8-4d1f-84b6-fe49583803a1",
+        "decision": "escalated",
+        "reasons": ["fraud_or_security"],
+        "source": {"code": "safety", "label": "Проверка безопасности"},
+        "trace": [
+          {"node": "intake", "status": "ok", "edge": "safety", "started_at": "2026-12-16T08:10:00Z", "duration_ms": 1.0, "details": {}},
+          {"node": "safety", "status": "ok", "edge": "human_review", "started_at": "2026-12-16T08:10:00Z", "duration_ms": 1.5, "details": {"blocks": true}},
+          {"node": "human_review", "status": "ok", "edge": null, "started_at": "2026-12-16T08:10:00Z", "duration_ms": 0.9, "details": {"queue": "human_review"}}
+        ],
+        "ticket": {
+          "ticket_id": "7b5ef5c0-7e6a-4af4-9bcb-1e3449053f9e",
+          "request_id": "51588aaf-7f16-47e0-84e3-992998c0673d",
+          "summary": "Незнакомая операция по карте",
+          "queue": "human_review",
+          "priority": "critical",
+          "entities": {"product": "карта"},
+          "draft": "Передать обращение специалисту по безопасности.",
+          "escalation_reason": "fraud_or_security"
+        }
+      }
+    }
+  }
+}
