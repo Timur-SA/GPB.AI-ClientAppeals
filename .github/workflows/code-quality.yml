@@ -1,0 +1,45 @@
+name: Code quality
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+jobs:
+  tests:
+    name: Full pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install API and test dependencies
+        run: >-
+          python -m pip install -r requirements-api.txt
+          "pandas>=2.2" "scikit-learn>=1.9.1" "pytest>=8.3" httpx2
+      - name: Run full test suite
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q
+
+  lint:
+    name: Ruff and ty
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install project, lint and type dependencies
+        run: >-
+          python -m pip install -r requirements-api.txt
+          "pandas>=2.2" "scikit-learn>=1.9.1" "pytest>=8.3" httpx2
+          "ruff>=0.8" "ty>=0.0.1a0"
+      - name: Ruff lint
+        run: ruff check pipeline tests
+      - name: Ruff format check
+        run: ruff format --check pipeline tests
+      - name: Type check
+        run: ty check

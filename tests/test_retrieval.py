@@ -103,8 +103,8 @@ def test_larger_page_keeps_existing_results(source: Path, tmp_path: Path) -> Non
         def passages(self, texts: list[str]) -> Vectors:
             return np.tile(self.query(""), (len(texts), 1))
 
-    template = json.loads(source.read_text().splitlines()[0])
-    with source.open("w") as file:
+    template = json.loads(source.read_text(encoding="utf-8").splitlines()[0])
+    with source.open("w", encoding="utf-8") as file:
         for i in range(25):
             text = "кредит" if i == 24 else "вклад"
             print(json.dumps({**template, "chunk_id": str(i), "text": text}), file=file)
@@ -124,10 +124,10 @@ def test_invalid_query(source: Path, index_path: Path, query: str, k: int) -> No
 
 @pytest.mark.parametrize("line", ["", "{}", "{broken", "duplicate"])
 def test_bad_input(source: Path, line: str) -> None:
-    first = source.read_text().splitlines()[0]
+    first = source.read_text(encoding="utf-8").splitlines()[0]
     if line == "duplicate":
         line = first + "\n" + first
-    source.write_text(line)
+    source.write_text(line, encoding="utf-8")
     with pytest.raises(ValueError):
         load_chunks(source)
 
@@ -137,7 +137,10 @@ def test_stale_index_requires_rebuild(source: Path, index_path: Path) -> None:
     encoder.identity = "fixture-v2"
     with pytest.raises(ValueError, match="Пересоберите"):
         HybridSearch(source, index_path, encoder)
-    source.write_text(source.read_text().replace("Старая", "Первая"))
+    source.write_text(
+        source.read_text(encoding="utf-8").replace("Старая", "Первая"),
+        encoding="utf-8",
+    )
     with pytest.raises(ValueError, match="Пересоберите"):
         HybridSearch(source, index_path, FixtureEncoder())
     build_index(source, index_path, encoder)

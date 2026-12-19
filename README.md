@@ -32,14 +32,14 @@ python -m pip install -r requirements-api.txt
 python -m uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
 ```
 
-Для API-тестов в той же среде установите `pytest` и `httpx`.
+Для API-тестов в той же среде установите `pytest` и `httpx2`.
 
 ```sh
-python -m pip install pytest httpx
+python -m pip install "pytest>=8.3" httpx2
 python -m pytest -s tests/test_backend_delivery.py tests/test_orchestrator_regressions.py tests/test_intake_crm.py
 ```
 
-Тест нагрузки создаёт 50 параллельных сессий, повторяет обращения и печатает p50, p95, число ошибок и дублей. Тест восстановления принудительно завершает отдельный процесс после записи контрольной точки и поднимает новый экземпляр API на той же SQLite. Для полного набора тестов проекта нужен `uv sync --locked`, после него запустите `uv run pytest`.
+Тест нагрузки создаёт 50 параллельных сессий, повторяет обращения и печатает p50, p95, число ошибок и дублей. Тест восстановления принудительно завершает отдельный процесс после записи контрольной точки и поднимает новый экземпляр API на той же SQLite. Для полного набора тестов проекта нужен `uv sync --locked`, после него запустите `uv run pytest`. Локальные проверки (`pytest`, `ruff`, `ty`), правила веток и оформления PR описаны в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Контракт
 

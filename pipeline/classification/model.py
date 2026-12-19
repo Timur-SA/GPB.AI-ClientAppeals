@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pickle
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,9 +66,7 @@ def train_classifier(
     synthetic = _with_norm_text(synthetic) if synthetic is not None else _empty_frame()
 
     frames = {
-        target: build_train(
-            "both", original, synthetic, target=target, dedupe=dedupe
-        )
+        target: build_train("both", original, synthetic, target=target, dedupe=dedupe)
         for target in TARGETS
     }
 
@@ -166,9 +165,11 @@ class SklearnClassifier:
         return apply_taxonomy(classification)
 
     @staticmethod
-    def _coerce[T](enum_type: type[T], pipeline: Pipeline, sample: np.ndarray, default: T) -> T:
+    def _coerce[T](
+        enum_type: Callable[[str], T], pipeline: Pipeline, sample: np.ndarray, default: T
+    ) -> T:
         value = str(pipeline.predict(sample)[0])
         try:
-            return enum_type(value)  # type: ignore[call-arg]
+            return enum_type(value)
         except ValueError:
             return default

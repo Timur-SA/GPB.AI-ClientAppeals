@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NoReturn
 from uuid import UUID, uuid4
 
 import pytest
@@ -135,7 +136,7 @@ def test_crm_degradation_is_visible_in_trace(tmp_path: Path) -> None:
     history = SQLiteHistory(path)
     history.initialize()
 
-    def unavailable(_: str) -> None:
+    def unavailable(_: str) -> NoReturn:
         raise TimeoutError("CRM is unavailable")
 
     graph = build_graph(
@@ -184,9 +185,7 @@ def test_failed_node_is_marked_in_trace_and_escalated(tmp_path: Path) -> None:
             Stage.CRM: frozenset({Stage.ESCALATED}),
             Stage.ESCALATED: frozenset(),
         },
-        resolve=lambda state: (
-            Stage.CRM if state.stage is Stage.INTAKE else Stage.ESCALATED
-        ),
+        resolve=lambda state: Stage.CRM if state.stage is Stage.INTAKE else Stage.ESCALATED,
     )
 
     final = graph.run(make_state("текст"))
@@ -202,6 +201,7 @@ def test_failed_node_is_marked_in_trace_and_escalated(tmp_path: Path) -> None:
 def test_node_cannot_write_undeclared_fields(tmp_path: Path) -> None:
     class RogueNode:
         name = "intake"
+        is_stub = False
         requires = frozenset()
         writes = frozenset()
         allowed_tools = frozenset()
@@ -221,6 +221,7 @@ def test_node_cannot_write_undeclared_fields(tmp_path: Path) -> None:
 
 def test_undeclared_transition_is_rejected(tmp_path: Path) -> None:
     class PassNode:
+        is_stub = False
         requires = frozenset()
         writes = frozenset()
         allowed_tools = frozenset()

@@ -171,7 +171,9 @@ class SQLiteHistory:
 
         return thread_id, history
 
-    def restore(self, client_id: str, thread_id: UUID, request_id: str) -> tuple[str, list[HistoryMessage], L2Message]:
+    def restore(
+        self, client_id: str, thread_id: UUID, request_id: str
+    ) -> tuple[str, list[HistoryMessage], L2Message]:
         stored = self.get_l2_message(client_id, thread_id, request_id)
         if stored is None:
             raise ThreadNotFound

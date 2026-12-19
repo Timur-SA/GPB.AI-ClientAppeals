@@ -16,7 +16,9 @@ class IncomingMessage(BaseModel):
     attachments_meta: list[AttachmentMeta]
     timestamp: AwareDatetime
     thread_id: UUID | None = Field(default=None, description="Omit to start a new thread")
-    request_id: UUID | None = Field(default=None, description="Reuse when retrying the same message")
+    request_id: UUID | None = Field(
+        default=None, description="Reuse when retrying the same message"
+    )
 
 
 class ChannelMessagePayload(BaseModel):
@@ -29,7 +31,9 @@ class ChannelMessagePayload(BaseModel):
     attachments_meta: list[AttachmentMeta]
     timestamp: AwareDatetime
     thread_id: UUID | None = Field(default=None, description="Omit to start a new thread")
-    request_id: UUID | None = Field(default=None, description="Reuse when retrying the same message")
+    request_id: UUID | None = Field(
+        default=None, description="Reuse when retrying the same message"
+    )
     channel: Channel | None = None
 
 

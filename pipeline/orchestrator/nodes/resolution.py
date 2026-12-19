@@ -158,10 +158,14 @@ class EscalatedNode(_TicketNode):
                     "entities": {
                         "channel": state.channel.value,
                         "category": state.classification.category if state.classification else None,
-                        "subcategory": state.classification.subcategory if state.classification else None,
+                        "subcategory": state.classification.subcategory
+                        if state.classification
+                        else None,
                     },
                     "summary": _ticket_summary(state),
-                    "draft": client_reply(state.model_copy(update={"decision": ResolutionType.ESCALATED.value})),
+                    "draft": client_reply(
+                        state.model_copy(update={"decision": ResolutionType.ESCALATED.value})
+                    ),
                 },
             ),
         )
