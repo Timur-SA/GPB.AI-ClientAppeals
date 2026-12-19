@@ -1,5 +1,5 @@
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
@@ -11,38 +11,43 @@ PENDING_DECISION = "pending"
 
 
 # Enums
-class Channel(str, Enum):
+class Channel(StrEnum):
     APP_CHAT = "app_chat"
     WEB_CHAT = "web_chat"
     EMAIL = "email"
     WEB_FORM = "web_form"
     MESSENGER = "messenger"
 
-class ClientSegment(str, Enum):
+
+class ClientSegment(StrEnum):
     MASS = "mass"
     MASS_AFFLUENT = "mass_affluent"
     PREMIUM = "premium"
     PRIVATE = "private"
     SME = "sme"
 
-class Complexity(str, Enum):
+
+class Complexity(StrEnum):
     SIMPLE = "simple"
     COMPLEX = "complex"
     ESCALATION = "escalation"
 
-class Priority(str, Enum):
+
+class Priority(StrEnum):
     LOW = "low"
     NORMAL = "normal"
     HIGH = "high"
     CRITICAL = "critical"
 
-class Sentiment(str, Enum):
+
+class Sentiment(StrEnum):
     NEGATIVE = "negative"
     NEUTRAL = "neutral"
     POSITIVE = "positive"
     UNKNOWN = "unknown"
 
-class ResolutionType(str, Enum):
+
+class ResolutionType(StrEnum):
     AUTO = "auto"
     CLARIFY = "clarify"
     L2 = "l2"
@@ -50,11 +55,16 @@ class ResolutionType(str, Enum):
 
 
 ACCEPTED_DECISIONS = frozenset(
-    {ResolutionType.AUTO.value, ResolutionType.L2.value, ResolutionType.CLARIFY.value, READY_FOR_PROCESSING}
+    {
+        ResolutionType.AUTO.value,
+        ResolutionType.L2.value,
+        ResolutionType.CLARIFY.value,
+        READY_FOR_PROCESSING,
+    }
 )
 
 
-class Stage(str, Enum):
+class Stage(StrEnum):
     INTAKE = "intake"
     CRM = "crm"
     SAFETY = "safety"
@@ -66,22 +76,22 @@ class Stage(str, Enum):
     ESCALATED = "escalated"
 
 
-class EscalationReason(str, Enum):
+class EscalationReason(StrEnum):
     EMPTY_MESSAGE = "empty_message"
     SPAM = "spam"
     UNSUPPORTED_LANGUAGE = "unsupported_language"
     TOXIC_CONTENT = "toxic_content"
     SENSITIVE_DATA = "sensitive_data"
-    FINANCIAL_ACTION = "financial_action"      # Возвраты, блокировки, смена тарифа/лимитов
+    FINANCIAL_ACTION = "financial_action"  # Возвраты, блокировки, смена тарифа/лимитов
     COMPLAINT_OR_LEGAL = "complaint_or_legal"  # Жалобы, угрозы, претензии
-    FRAUD_OR_SECURITY = "fraud_or_security"    # Мошенничество, утеря карты
-    PROMPT_INJECTION = "prompt_injection"      # Попытка инъекции
-    LOW_CONFIDENCE = "low_confidence"          # Низкая уверенность классификатора или RAG
-    VIP_OR_LARGE_AMOUNT = "vip_or_large_amount"# Сегмент VIP/Private или крупная сумма
-    OUT_OF_DOMAIN = "out_of_domain"            # Вне банковской таксономии
-    ATTACHMENT_REQUIRED = "attachment_required"# Смысл скрыт во вложении
+    FRAUD_OR_SECURITY = "fraud_or_security"  # Мошенничество, утеря карты
+    PROMPT_INJECTION = "prompt_injection"  # Попытка инъекции
+    LOW_CONFIDENCE = "low_confidence"  # Низкая уверенность классификатора или RAG
+    VIP_OR_LARGE_AMOUNT = "vip_or_large_amount"  # Сегмент VIP/Private или крупная сумма
+    OUT_OF_DOMAIN = "out_of_domain"  # Вне банковской таксономии
+    ATTACHMENT_REQUIRED = "attachment_required"  # Смысл скрыт во вложении
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"
-    SYSTEM_FALLBACK = "system_fallback"        # Сбой внутренних сервисов
+    SYSTEM_FALLBACK = "system_fallback"  # Сбой внутренних сервисов
 
 
 # Entities
@@ -92,6 +102,7 @@ class AttachmentMeta(BaseModel):
     has_extracted_text: bool = False
     extracted_text: str | None = None
 
+
 class IncomingRequest(BaseModel):
     request_id: str
     channel: Channel
@@ -99,6 +110,7 @@ class IncomingRequest(BaseModel):
     client_id: str
     text: str
     attachments_meta: list[AttachmentMeta] = Field(default_factory=list)
+
 
 class CRMOpenTicket(BaseModel):
     ticket_id: str
@@ -152,7 +164,7 @@ class Classification(BaseModel):
     source: str = "unknown"
 
 
-class TraceStatus(str, Enum):
+class TraceStatus(StrEnum):
     OK = "ok"
     ERROR = "error"
 

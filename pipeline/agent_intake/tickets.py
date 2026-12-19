@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
-
 from pipeline.DataModels import Priority
 from pipeline.storage import connect_database
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
 from .sessions import RequestConflict
 from .tools import Tool
-
 
 NonBlankString = Annotated[str, StringConstraints(strict=True, pattern=r"\S")]
 

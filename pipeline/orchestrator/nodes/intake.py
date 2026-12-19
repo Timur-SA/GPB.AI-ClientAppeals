@@ -52,17 +52,14 @@ class IntakeNode:
 
         try:
             source_text = state.text_raw + "".join(
-                f"\n\nВложение {index}:\n{text}"
-                for index, text in enumerate(attachment_texts, 1)
+                f"\n\nВложение {index}:\n{text}" for index, text in enumerate(attachment_texts, 1)
             )
             prepared = cast(
                 PrepareTextResult, self.tools.invoke("prepare_text", {"text": source_text})
             )
             degraded = False
-        except (ValidationError, RuntimeError):
-            prepared = PrepareTextResult(
-                text_model="", text_l2="[Текст не проверен]", mask_map={}
-            )
+        except ValidationError, RuntimeError:
+            prepared = PrepareTextResult(text_model="", text_l2="[Текст не проверен]", mask_map={})
             degraded = True
 
         current = HistoryMessage(

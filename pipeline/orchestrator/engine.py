@@ -85,7 +85,7 @@ class Graph:
             try:
                 with capture_tool_calls() as calls:
                     updated = node(current)
-            except (RequestConflict, ThreadNotFound):
+            except RequestConflict, ThreadNotFound:
                 raise
             except Exception as error:
                 current = self._recover(
