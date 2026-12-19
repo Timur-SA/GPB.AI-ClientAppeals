@@ -1,68 +1,89 @@
-# GPB.AI Client Appeals — API
+# GPB.AI Client Appeals
 
-FastAPI принимает тестовое клиентское обращение, обогащает его контекстом мок-CRM, определяет маршрут и сохраняет тикет, историю и трейс в SQLite.
+Ассистент обработки клиентских обращений: FastAPI-API с графом обработки (safety-фильтры, mock-CRM, классификация, маршрутизация, RAG-поиск по базе знаний, тикеты и трейсы) и Streamlit-интерфейс эксперта.
 
-## Запуск с Docker Compose
+## Быстрый старт
 
 Из корня репозитория:
 
 ```sh
 docker compose up --build --wait
-curl http://127.0.0.1:8000/healthz
 ```
 
-Ожидаемый ответ — `{"status":"ok"}`. Swagger доступен по адресу [localhost:8000/docs](http://127.0.0.1:8000/docs).
+- API: http://127.0.0.1:8000 (Swagger — `/docs`, health — `/healthz`)
+- UI эксперта: http://127.0.0.1:8501
 
-Эта же команда поднимает Streamlit-интерфейс эксперта `assistant-ui` по адресу http://127.0.0.1:8501/ — он собирается из `Dockerfile.frontend` и `requirements-frontend.txt`. Порт и адрес привязки задаются переменными `UI_PORT` (8501) и `UI_BIND_HOST` (127.0.0.1). Интерфейс обращается к API по внутренней сети Compose; адрес можно переопределить переменной `AGENT_API_URL` (по умолчанию `http://assistant-api:8000/v1/messages`).
+## Зависимости
 
-Переменные окружения Compose — `API_PORT` (8000), `API_BIND_HOST` (127.0.0.1) и `CLASSIFIER_CONFIDENCE_THRESHOLD` (0.5). Данные SQLite и контрольные точки остаются в томе после `docker compose down`. Для мок-CRM и встроенного классификатора ключи не нужны. Используйте синтетические обращения в демонстрационной среде.
+- **Docker + Docker Compose** — для запуска всего стека.
+- **Python 3.14** — локально и для разработки.
+- **uv** (рекомендуется, версии зафиксированы в `uv.lock`).
+- **Лёгкий API:** `requirements-api.txt` (FastAPI, pydantic, uvicorn).
+- **UI:** `requirements-frontend.txt` (Streamlit, requests).
+- **ML и RAG:** зависимости из `pyproject.toml` (scikit-learn, numpy, pandas, torch, transformers, datasets, matplotlib, seaborn).
 
-## Локальный запуск и тесты
-
-Понадобится Python **3.14** или Docker. Локальный API ставится отдельно от тяжёлых зависимостей для обучения классификатора:
+## Окружение для разработки
 
 ```sh
-python -m venv .venv
+uv sync --locked                      # API, ML-зависимости, pytest/ruff/ty
+uv sync --locked --extra frontend     # дополнительно Streamlit-интерфейс
 ```
 
-Активируйте среду через `.venv\Scripts\Activate.ps1` в PowerShell или `source .venv/bin/activate` в bash.
+Локальный запуск:
 
 ```sh
-python -m pip install -r requirements-api.txt
-python -m uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
+# API
+uv run uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
+
+# UI (в отдельном терминале)
+AGENT_API_URL=http://127.0.0.1:8000/v1/messages \
+uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-Для API-тестов в той же среде установите `pytest` и `httpx2`.
+Обученный классификатор сохраняется в `artifacts/classifier.pkl`:
 
 ```sh
-python -m pip install "pytest>=8.3" httpx2
-python -m pytest -s tests/test_backend_delivery.py tests/test_orchestrator_regressions.py tests/test_intake_crm.py
+PYTHONPATH=. python scripts/train_classifier.py
 ```
 
-Тест нагрузки создаёт 50 параллельных сессий, повторяет обращения и печатает p50, p95, число ошибок и дублей. Тест восстановления принудительно завершает отдельный процесс после записи контрольной точки и поднимает новый экземпляр API на той же SQLite. Для полного набора тестов проекта нужен `uv sync --locked`, после него запустите `uv run pytest`. Локальные проверки (`pytest`, `ruff`, `ty`), правила веток и оформления PR описаны в [CONTRIBUTING.md](CONTRIBUTING.md).
+Подключается через `CLASSIFIER_ARTIFACT`; без артефакта используется `keyword_stub`.
 
-## Контракт
+Проверки перед PR:
 
-- `POST /v1/messages` принимает `text`, `channel`, `client_id`, `attachments_meta` и `timestamp` с часовым поясом. Передайте прежний `thread_id` и новый `request_id` для следующего сообщения. Если `request_id` не задан, API создаёт новый UUID.
-- `POST /v1/channels/{channel}/messages` использует те же поля. `channel` определяется маршрутом и может отсутствовать в теле. Поддерживаются `app_chat`, `web_chat`, `email`, `web_form` и `messenger`. Ответ содержит `reply`, `ticket_id` и `ticket_queue`.
-- `POST /v1/batch` принимает объект с `format` (`csv` или `jsonl`) и `content` (строка). В CSV-выгрузке проекта дата может называться `created_at`. Даты этой выгрузки без часового пояса интерпретируются как UTC, исторические ответы и метки не передаются классификатору. При нестандартном ID выгрузки результат сохраняет исходный `request_id` и возвращает `internal_request_id` для API тикетов и трейса. Максимум 500 строк на запрос.
-- `PUT /v1/requests/{request_id}/feedback` принимает `{"client_id":"demo-client","rating":5}`. Оценка от 1 до 5 заменяет прежнюю оценку того же обращения. Для аналитики оценки доступны в SQLite в `message_feedback`.
-- `GET /v1/requests/{request_id}/trace` возвращает маршрут, причины, метаданные входа, длительность и вызовы инструментов по узлам. Стоимость локальных операций — 0 ₽. В трейс не записываются текст клиента, содержимое вложений, значения масок и аргументы вызовов.
-
-### Повтор и восстановление
-
-Для восстановления после перезапуска отправьте **то же тело с тем же `request_id`**. API продолжит с сохранённого узла либо вернёт уже завершённый результат. Изменённое тело с прежним UUID получает HTTP 409. Тот же статус возвращается для старого обращения без записи о сессии и для UUID, занятого тикетом другого клиента. Контрольная точка содержит состояние маршрутизации и ссылается на уже сохранённую историю. Исходный текст для продолжения берётся из повторного запроса. Тикеты создаются идемпотентно по UUID обращения.
-
-### Пример
-
-```json
-{
-  "request_id": "b57746b4-02e7-4d4e-91a9-33a4592b5910",
-  "client_id": "demo-client",
-  "text": "Где посмотреть выписку по счёту?",
-  "attachments_meta": [],
-  "timestamp": "2026-12-14T09:00:00Z"
-}
+```sh
+python -m pytest -q
+ruff check pipeline tests
+ruff format --check pipeline tests
+ty check
+python -m unittest discover -s frontend/tests -v   # фронтенд
 ```
 
-Отправьте тело в `POST /v1/channels/web_chat/messages`. Для проверки альтернативных маршрутов попробуйте «Хочу досрочно погасить кредит» и «У меня украли карту» с новыми `request_id`.
+ML-бенчмарки: `scripts/run_release_benchmark.py` и `scripts/run_natural_flow_benchmark.py`; подробности — в `docs/release-benchmark.md` и `docs/natural-flow-metrics.md`. Процесс разработки, ветки и оформление PR — в `CONTRIBUTING.md`.
+
+## Деплой
+
+`docker compose up --build --wait` собирает и поднимает два сервиса:
+
+| Сервис | Порт (по умолчанию) | Переменные |
+| --- | --- | --- |
+| `assistant-api` | `127.0.0.1:8000` | `API_PORT`, `API_BIND_HOST`, `CLASSIFIER_CONFIDENCE_THRESHOLD` (0.5) |
+| `assistant-ui` | `127.0.0.1:8501` | `UI_PORT`, `UI_BIND_HOST`, `AGENT_API_URL` (`http://assistant-api:8000/v1/messages`) |
+
+Данные SQLite хранятся в томе `assistant-data` (`/app/data/agent.sqlite3`) и сохраняются после `docker compose down`. UI стартует после healthcheck API. В Docker-образ API входят только лёгкие зависимости (`requirements-api.txt`): для обученного классификатора и RAG нужен локальный запуск с полным окружением. Для мок-CRM и встроенного классификатора ключи не требуются; используйте синтетические обращения в демонстрационной среде.
+
+## API
+
+Базовый адрес — `http://127.0.0.1:8000`; документация — `/docs`, проверка — `GET /healthz`.
+
+| Метод и путь | Назначение |
+| --- | --- |
+| `POST /v1/messages` | Принять обращение: вернуть `request_id`, `thread_id`, `decision`, `reasons`, тикет и очередь |
+| `POST /v1/channels/{channel}/messages` | То же через маршрут канала (`app_chat`, `web_chat`, `email`, `web_form`, `messenger`) |
+| `POST /v1/batch` | Пакетная обработка CSV/JSONL, до 500 строк |
+| `GET /v1/requests/{request_id}/trace` | Трасса прохождения графа, длительности, вызовы инструментов и источники |
+| `PUT /v1/requests/{request_id}/feedback` | Оценка ответа 1–5 |
+| `GET /v1/tickets/{request_id}` | Тикет по обращению |
+| `POST /v1/tickets`, `POST /v1/tickets/{request_id}/route`, `POST /v1/tickets/{request_id}/escalate` | Идемпотентное создание, маршрутизация и эскалация тикета |
+| `GET /v1/crm/{client_id}` | Контекст mock-CRM |
+
+Поля запроса: `text`, `channel`, `client_id`, `attachments_meta`, `timestamp` (с часовым поясом), а также `thread_id`/`request_id` для продолжения диалога. Повтор с тем же `request_id` восстанавливает обработку после перезапуска; изменённое тело с тем же UUID получает HTTP 409. В трейс не записываются текст клиента, содержимое вложений, значения масок и аргументы вызовов.
