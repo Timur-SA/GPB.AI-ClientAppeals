@@ -1,0 +1,24 @@
+from pipeline.DataModels import AgentState, ResolutionType
+
+AUTO_REPLIES = {
+    "account_info": "Выписки и реквизиты доступны в приложении в разделе нужного счёта.",
+    "cards": "Информацию по карте можно посмотреть в приложении в разделе «Карты».",
+    "credits": "Информация по кредиту и график платежей доступны в разделе «Кредиты».",
+    "payments_transfers": "Статус платежа или перевода можно посмотреть в истории операций.",
+    "tariffs_fees": "Условия и комиссии указаны в тарифах выбранного продукта в приложении.",
+    "deposits": "Условия и сроки по вкладу доступны в разделе «Вклады».",
+    "dbo_tech": "Проверьте настройки приложения. Если вопрос останется, уточните, на каком шаге возникла проблема.",
+}
+
+
+def client_reply(state: AgentState) -> str:
+    if state.decision == ResolutionType.AUTO and state.classification is not None:
+        return AUTO_REPLIES.get(
+            state.classification.category,
+            "Обращение принято. Уточните, пожалуйста, о каком продукте или услуге идёт речь.",
+        )
+    if state.decision == ResolutionType.CLARIFY:
+        return state.clarification or "Уточните, пожалуйста, подробности обращения."
+    if state.decision == ResolutionType.L2:
+        return "Обращение принято и направлено в профильную команду."
+    return "Обращение принято и передано специалисту для проверки."

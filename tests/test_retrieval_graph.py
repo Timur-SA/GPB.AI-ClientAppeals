@@ -164,7 +164,13 @@ def test_search_failure_uses_safe_fallback(
         assert post.json()["reasons"] == ["system_fallback"]
         trace = client.get(f"/v1/requests/{post.json()['request_id']}/trace").json()["trace"]
         assert trace[-2]["node"] == "retrieval"
-        assert trace[-2]["details"] == {"error": "RuntimeError"}
+        details = trace[-2]["details"]
+        assert details["error"] == "RuntimeError"
+        assert details["cost_rub"] == 0.0
+        [call] = details["tool_calls"]
+        assert call["name"] == "search_knowledge_base"
+        assert call["status"] == "error"
+        assert call["duration_ms"] >= 0
 
 
 def test_app_uses_bge_index_from_configuration(
@@ -341,6 +347,19 @@ def test_grounding_routes_through_api(
             (item,) = batch.json()["items"]
             assert item["decision"] == "clarify"
             assert item["clarification"] == payload["clarification"]
+            channel = client.post("/v1/channels/web_chat/messages", json=message(text))
+            assert channel.status_code == 201
+            channel_body = channel.json()
+            assert channel_body["decision"] == "clarify"
+            assert channel_body["clarification"] == payload["clarification"]
+            assert channel_body["reply"] == payload["clarification"]
+            assert "ticket_id" not in channel_body
+            assert "ticket_queue" not in channel_body
+            feedback = client.put(
+                f"/v1/requests/{channel_body['request_id']}/feedback",
+                json={"client_id": "test-client", "rating": 5},
+            )
+            assert feedback.status_code == 200
             assert encoder.queries == []
         else:
             assert "clarification" not in payload
@@ -349,7 +368,9 @@ def test_grounding_routes_through_api(
             source = "faq-v1.0-4-1" if "остаток по кредиту" in text else "transfers-v1.0-3"
             assert [item["chunk_id"] for item in step["details"]["sources"]] == [source]
         if reason == "system_fallback":
-            assert step["details"] == {"error": "RuntimeError"}
+            assert step["details"]["error"] == "RuntimeError"
+            assert step["details"]["cost_rub"] == 0.0
+            assert step["details"]["tool_calls"]
 
 
 @pytest.mark.parametrize("score, decision", [(0.499, "escalated"), (0.5, "auto")])
