@@ -17,17 +17,22 @@ from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
 from .crm import MockCRM
 from .gateways import CHANNEL_GATEWAYS
 from .history import SQLiteHistory, ThreadNotFound
+from .replies import client_reply
 from .schemas import (
     AcceptedMessage,
+    ChannelAcceptedMessage,
     ChannelMessagePayload,
     CRMReadResponse,
     ErrorResponse,
+    FeedbackPayload,
+    FeedbackResponse,
     FieldValidationError,
     IncomingMessage,
     InvalidRequestResponse,
     TraceResponse,
 )
 from .service import IntakeService
+from .sessions import RequestConflict, Sessions
 from .tickets import (
     EscalateTicketRequest,
     RouteTicketRequest,
@@ -96,7 +101,8 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         answerability=answerability,
         retrieval_version=os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0"),
     )
-    service = IntakeService(history, crm, graph=graph, traces=traces)
+    sessions = Sessions(database_path)
+    service = IntakeService(history, crm, graph=graph, traces=traces, sessions=sessions)
     ticket_tools = TicketTools(tickets)
     batch = BatchProcessor(service)
 
@@ -105,6 +111,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         history.initialize()
         tickets.initialize()
         traces.initialize()
+        sessions.initialize()
         yield
 
     app = FastAPI(title="Assistant Message Intake", version="0.1.1", lifespan=lifespan)
@@ -125,6 +132,12 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
             ]
         )
         return JSONResponse(status_code=422, content=response.model_dump(mode="json"))
+
+    @app.exception_handler(RequestConflict)
+    async def request_conflict(_: Request, __: RequestConflict) -> JSONResponse:
+        return JSONResponse(
+            status_code=409, content={"detail": "Request ID already in use"}
+        )
 
     @app.post(
         "/v1/messages",
@@ -157,7 +170,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     @app.post(
         "/v1/channels/{channel}/messages",
         status_code=status.HTTP_201_CREATED,
-        response_model=AcceptedMessage,
+        response_model=ChannelAcceptedMessage,
         response_model_exclude_none=True,
         summary="Принять сообщение через шлюз канала",
         responses={
@@ -165,20 +178,38 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
             422: {"model": InvalidRequestResponse, "description": "Ошибка во входных данных"},
         },
     )
-    def accept_channel_message(channel: Channel, payload: ChannelMessagePayload) -> AcceptedMessage:
-        message = CHANNEL_GATEWAYS[channel].normalize(payload.model_dump(mode="json"))
+    def accept_channel_message(
+        channel: Channel, payload: ChannelMessagePayload
+    ) -> ChannelAcceptedMessage:
+        if payload.channel is not None and payload.channel != channel:
+            raise HTTPException(status_code=422, detail="Channel does not match the endpoint")
+        message = CHANNEL_GATEWAYS[channel].normalize(
+            payload.model_dump(mode="json", exclude_none=True)
+        )
         try:
             state = service.accept(message)
         except ThreadNotFound as error:
             raise HTTPException(status_code=404, detail="Thread not found") from error
         assert state.thread_id is not None  # IntakeService validates this invariant.
-        return AcceptedMessage(
+        return ChannelAcceptedMessage(
             request_id=UUID(state.request_id),
             thread_id=state.thread_id,
             decision=state.decision,
             reasons=state.reasons,
             clarification=state.clarification,
+            channel=state.channel,
+            reply=client_reply(state),
+            ticket_id=state.ticket_id,
+            ticket_queue=state.ticket_queue,
         )
+
+    @app.put("/v1/requests/{request_id}/feedback", response_model=FeedbackResponse)
+    def save_feedback(request_id: UUID, payload: FeedbackPayload) -> FeedbackResponse:
+        try:
+            thread_id = history.feedback(request_id, payload.client_id, payload.rating)
+        except ThreadNotFound as error:
+            raise HTTPException(status_code=404, detail="Request not found") from error
+        return FeedbackResponse(request_id=request_id, thread_id=thread_id, rating=payload.rating)
 
     @app.get("/v1/crm/{client_id}", response_model=CRMReadResponse, summary="Получить контекст CRM")
     def read_crm_context(client_id: str) -> CRMReadResponse:
@@ -203,7 +234,8 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         summary="Создать тикет идемпотентно по request_id",
     )
     def create_ticket(payload: TicketCreate, response: Response) -> TicketRecord:
-        result = ticket_tools.create_ticket.invoke(payload.model_dump(mode="python"))
+        with sessions.lock(payload.request_id):
+            result = ticket_tools.create_ticket.invoke(payload.model_dump(mode="python"))
         response.status_code = status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
         return TicketRecord(**result.model_dump(exclude={"created"}))
 

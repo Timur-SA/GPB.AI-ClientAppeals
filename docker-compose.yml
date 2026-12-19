@@ -3,9 +3,10 @@ services:
     build:
       context: .
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
     environment:
       AGENT_DB_PATH: /app/data/agent.sqlite3
+      CLASSIFIER_CONFIDENCE_THRESHOLD: "${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.5}"
     volumes:
       - assistant-data:/app/data
     restart: unless-stopped
