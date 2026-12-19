@@ -9,5 +9,7 @@ __pycache__/
 .env.*
 data/
 outputs/
-tests/
+/tests/
 uv.lock
+results/
+.multitool/
