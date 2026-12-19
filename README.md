@@ -13,6 +13,8 @@ curl http://127.0.0.1:8000/healthz
 
 Ожидаемый ответ — `{"status":"ok"}`. Swagger доступен по адресу [localhost:8000/docs](http://127.0.0.1:8000/docs).
 
+Эта же команда поднимает Streamlit-интерфейс эксперта `assistant-ui` по адресу http://127.0.0.1:8501/ — он собирается из `Dockerfile.frontend` и `requirements-frontend.txt`. Порт и адрес привязки задаются переменными `UI_PORT` (8501) и `UI_BIND_HOST` (127.0.0.1). Интерфейс обращается к API по внутренней сети Compose; адрес можно переопределить переменной `AGENT_API_URL` (по умолчанию `http://assistant-api:8000/v1/messages`).
+
 Переменные окружения Compose — `API_PORT` (8000), `API_BIND_HOST` (127.0.0.1) и `CLASSIFIER_CONFIDENCE_THRESHOLD` (0.5). Данные SQLite и контрольные точки остаются в томе после `docker compose down`. Для мок-CRM и встроенного классификатора ключи не нужны. Используйте синтетические обращения в демонстрационной среде.
 
 ## Локальный запуск и тесты
