@@ -1,0 +1,4 @@
+-r requirements-api.txt
+pandas>=2.2,<4
+scikit-learn>=1.9.1,<2
+httpx2>=2.18.1,<3

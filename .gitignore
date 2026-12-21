@@ -236,3 +236,4 @@ data/*.sqlite3.locks/
 
 # Trained classifier artifacts
 artifacts/
+results/release_benchmark.json
