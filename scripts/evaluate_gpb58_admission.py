@@ -3,11 +3,15 @@
 import argparse
 import csv
 import json
+import sys
 from dataclasses import dataclass
 from math import inf, isfinite, nextafter
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, load_chunks
 from pipeline.retrieval.reranker import EnglishRussianMiniLMReranker

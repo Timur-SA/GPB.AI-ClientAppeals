@@ -1,13 +1,14 @@
 
-import pandas as pd
 from pathlib import Path
+
+import pandas as pd
 import seaborn as sns
 
 # Находим главную папку проекта
 project_dir = Path(__file__).resolve().parent.parent
 
 # Указываем путь к нашему датасету
-file_path = project_dir / "data" / "Bank_support_dataset.csv"
+file_path = project_dir / "data" / "bank_support_dataset.csv"
 
 # Загружаем таблицу
 df = pd.read_csv(file_path)
@@ -517,6 +518,7 @@ print("После нормализации:", t.nunique())
 # Анализ скрытых дубликатов по PII
 
 import re
+
 
 def normalize(t):
     t = t.lower()

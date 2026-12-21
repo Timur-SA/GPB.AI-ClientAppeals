@@ -1,18 +1,20 @@
-import pandas as pd
 import re
+import sys
 from pathlib import Path
 
-from sklearn.model_selection import GroupKFold
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
     precision_score,
     recall_score,
-    f1_score,
-    classification_report,
-    confusion_matrix
 )
+from sklearn.model_selection import GroupKFold
 
 project_dir = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(project_dir))
 
 p = project_dir / "data"
 out = project_dir / "results"
@@ -21,7 +23,11 @@ out.mkdir(exist_ok=True)
 
 # 1. Загрузка данных
 
-df = pd.read_csv(p / "Bank_support_dataset.csv")
+from pipeline.evaluation.integrity import validate_dataset
+
+validate_dataset(p / "bank_support_dataset.csv")
+
+df = pd.read_csv(p / "bank_support_dataset.csv")
 
 synthetic = pd.read_csv(
     p / "synthetic_test.csv"

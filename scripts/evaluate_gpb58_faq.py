@@ -1,9 +1,14 @@
 """Measure whether a question is close enough to an existing FAQ answer."""
 
 import csv
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from math import inf, nextafter
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline.orchestrator.nodes.retrieval import PRODUCT_GROUPS
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, load_chunks
