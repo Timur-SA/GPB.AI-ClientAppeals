@@ -95,17 +95,22 @@ class ReviewRegressionTests(unittest.TestCase):
                     self.assertEqual(result["decision"], "auto")
                     self.assertEqual(result["read_notes"], [])
                     event = next(event for event in result["trace"] if event["node"] == "retrieval")
-                    self.assertEqual(workspace.documents_for(result), event["details"]["sources"])
+                    self.assertEqual(workspace.documents_for(result), result["sources"])
+                    self.assertEqual(len(result["sources"]), len(event["details"]["sources"]))
                     if hits:
                         markup = "\n".join(item.value for item in at.markdown)
                         self.assertIn(
-                            f"Раздел {chunk.section}", [item.label for item in at.expander]
+                            result["sources"][0]["document_name"], [item.label for item in at.expander]
                         )
                         self.assertIn(chunk.version, markup)
                         self.assertIn(f"<dt>ID фрагмента</dt><dd>{chunk.chunk_id}</dd>", markup)
                         links = at.get("link_button")
                         self.assertEqual(len(links), 1)
-                        self.assertEqual(links[0].proto.url, str(chunk.source_url))
+                        self.assertIn("/v1/documents/deposits?version=1.0#", links[0].proto.url)
+                        reader_url = urlsplit(links[0].proto.url)
+                        reader = client.get(reader_url.path + "?" + reader_url.query)
+                        self.assertEqual(reader.status_code, 200)
+                        self.assertIn(chunk.section, reader.text)
                     else:
                         markup = "\n".join(item.value for item in at.markdown)
                         self.assertIn("Не указан агентом", markup)
