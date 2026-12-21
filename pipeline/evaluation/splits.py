@@ -1,6 +1,6 @@
 """Схемы разбиения датасета без утечки текстовых шаблонов.
 
-В датасете 1805 размеченных строк, но всего 41 уникальный шаблон: тексты
+В датасете 1806 размеченных строк, но всего 41 уникальный шаблон: тексты
 различаются только масками PII. Случайное разбиение по строкам помещает один
 и тот же шаблон и в обучение, и в проверку, поэтому метрики становятся
 фиктивными. Все схемы здесь группируют строки по ``norm_text`` и переносят
@@ -29,8 +29,10 @@ from .datasets import (
     HOLDOUT_TEST,
     HOLDOUT_TRAIN,
     HOLDOUT_VAL,
+    ORIGINAL_RAW,
     load_frame,
 )
+from .integrity import validate_dataset
 
 DEFAULT_FOLDS = 5
 
@@ -106,6 +108,7 @@ def grouped_folds(
 def load_holdout_split(data_dir: Path = DEFAULT_DATA_DIR) -> HoldoutSplit:
     """Читает фиксированное разбиение и проверяет, что оно без утечки."""
     data_dir = Path(data_dir)
+    validate_dataset(data_dir / ORIGINAL_RAW)
     split = HoldoutSplit(
         train=load_frame(data_dir / HOLDOUT_TRAIN, id_prefix="REQ"),
         val=load_frame(data_dir / HOLDOUT_VAL, id_prefix="REQ"),
