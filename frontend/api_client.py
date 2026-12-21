@@ -1,7 +1,8 @@
 """HTTP adapter for the intake, trace and ticket APIs. No routing decisions here."""
+import os
 from datetime import datetime, timezone
-from urllib.parse import urlsplit, urlunsplit
-from uuid import UUID
+from urllib.parse import quote, urlsplit, urlunsplit
+from uuid import UUID, uuid4
 
 import requests
 
@@ -33,7 +34,12 @@ def validate_accepted(data):
         raise ValueError("Не передан маршрут")
     if not isinstance(data.get("reasons"), list) or not all(isinstance(x, str) for x in data["reasons"]):
         raise ValueError("Некорректный список причин")
-    return dict(data)
+    result = dict(data)
+    if "reply" not in result and isinstance(result.get("response"), str):
+        result["reply"] = result["response"]  # Older recorded responses.
+    if "reply" in result and not isinstance(result["reply"], str):
+        raise ValueError("Некорректный текст ответа")
+    return result
 
 
 def health(endpoint):
@@ -42,6 +48,15 @@ def health(endpoint):
         return response.ok and response.json().get("status") == "ok"
     except (requests.RequestException, ValueError, AttributeError):
         return False
+
+
+def document_url(endpoint, document):
+    chunk_id = str(document.get("chunk_id", ""))
+    key, separator, _ = chunk_id.partition("-v1.0-")
+    if separator and key in {"cards", "deposits", "credits", "transfers", "dbo", "claims", "faq"} and document.get("version") == "1.0":
+        public_base = os.getenv("AGENT_PUBLIC_API_URL", api_base(endpoint)).rstrip("/")
+        return public_base + f"/v1/documents/{key}?version=1.0#" + quote(chunk_id, safe="-")
+    return next((document[key] for key in ("url", "uri", "link", "source_url") if document.get(key)), "")
 
 
 def enrich(endpoint, accepted):
@@ -96,7 +111,7 @@ def submit(endpoint, payload):
         response = requests.post(endpoint, json=payload, timeout=(3, 45))
         response.raise_for_status()
     except requests.Timeout as error:
-        raise ApiError("Время ожидания истекло. Сервер мог принять обращение. Проверьте его статус перед повторной отправкой.", uncertain=True) from error
+        raise ApiError("Время ожидания истекло. Сервер мог принять обращение. Безопасный повтор использует тот же ID запроса.", uncertain=True) from error
     except requests.HTTPError as error:
         code = error.response.status_code
         messages = {404: "Диалог не найден. Проверьте ID диалога и адрес API.",
@@ -117,6 +132,7 @@ def make_payload(text, client_id, channel, attachments, thread_id=""):
     if not text.strip() or not client_id.strip():
         raise ValueError("Введите сообщение и ID клиента.")
     payload = {"text": text.strip(), "client_id": client_id.strip(), "channel": channel,
+               "request_id": str(uuid4()),
                "timestamp": datetime.now(timezone.utc).isoformat(), "attachments_meta": attachments}
     if thread_id.strip():
         try:
@@ -124,3 +140,18 @@ def make_payload(text, client_id, channel, attachments, thread_id=""):
         except ValueError as error:
             raise ValueError("ID диалога должен быть UUID.") from error
     return payload
+
+
+def save_feedback(endpoint, request_id, client_id, rating):
+    try:
+        response = requests.put(
+            api_base(endpoint) + f"/v1/requests/{UUID(str(request_id))}/feedback",
+            json={"client_id": client_id, "rating": rating}, timeout=(2, 8),
+        )
+        response.raise_for_status()
+        data = response.json()
+        if str(data.get("request_id")) != str(request_id) or data.get("rating") != rating:
+            raise ValueError("Оценка относится к другому обращению")
+        return data
+    except (requests.RequestException, ValueError, AttributeError) as error:
+        raise ApiError("Не удалось сохранить оценку. Повторите позже.") from error
