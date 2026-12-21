@@ -178,7 +178,14 @@ def test_attachment_is_checked_and_open_secrets_are_redacted_before_write(
     assert response.status_code == 201
     assert response.json()["decision"] == "escalated"
     assert response.json()["reasons"] == ["sensitive_data", "prompt_injection"]
-    assert set(response.json()) == {"thread_id", "request_id", "decision", "reasons"}
+    assert set(response.json()) == {
+        "thread_id",
+        "request_id",
+        "decision",
+        "reasons",
+        "reply",
+        "sources",
+    }
     with closing(sqlite3.connect(tmp_path / "intake.sqlite3")) as conn:
         (stored_text,) = conn.execute("SELECT text_model FROM messages").fetchone()
     assert "[PASSWORD_1]" in stored_text
