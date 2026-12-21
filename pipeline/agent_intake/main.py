@@ -8,8 +8,9 @@ from uuid import UUID
 from fastapi import Body, FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pipeline.DataModels import Channel
+from pipeline.knowledge_documents import DOCUMENT_TITLES
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.traces import TraceRepository
 
@@ -17,7 +18,7 @@ from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
 from .crm import MockCRM
 from .gateways import CHANNEL_GATEWAYS
 from .history import SQLiteHistory, ThreadNotFound
-from .replies import client_reply
+from .replies import client_reply, reply_sources
 from .schemas import (
     AcceptedMessage,
     ChannelAcceptedMessage,
@@ -123,6 +124,21 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     def healthcheck() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/v1/documents/{document_key}", response_class=FileResponse, include_in_schema=False)
+    def read_knowledge_document(document_key: str, version: str = "1.0") -> FileResponse:
+        if document_key not in DOCUMENT_TITLES or version != "1.0":
+            raise HTTPException(status_code=404, detail="Document version not found")
+        document = Path(__file__).resolve().parents[1] / f"static/{document_key}-v1.0.html"
+        return FileResponse(
+            document,
+            media_type="text/html",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; frame-ancestors 'none'",
+            },
+        )
+
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
         response = InvalidRequestResponse(
@@ -163,6 +179,8 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
             decision=state.decision,
             reasons=state.reasons,
             clarification=state.clarification,
+            reply=client_reply(state),
+            sources=reply_sources(state),
         )
 
     @app.post(
@@ -197,6 +215,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
             clarification=state.clarification,
             channel=state.channel,
             reply=client_reply(state),
+            sources=reply_sources(state),
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
         )
