@@ -4,9 +4,13 @@ import argparse
 import csv
 import json
 import re
+import sys
 from dataclasses import dataclass
 from math import inf, isfinite, nextafter
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.evaluate_gpb58 import CASES
 

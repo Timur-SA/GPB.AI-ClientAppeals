@@ -1,5 +1,9 @@
 import argparse
+import sys
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline.classification.model import save_artifact, train_classifier
 from pipeline.evaluation import load_holdout_split, load_synthetic_train

@@ -1,6 +1,7 @@
-import pandas as pd
 import re
 from pathlib import Path
+
+import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -11,7 +12,7 @@ out = project_dir / "results"
 
 out.mkdir(exist_ok=True)
 
-df = pd.read_csv(p / "Bank_support_dataset.csv")
+df = pd.read_csv(p / "bank_support_dataset.csv")
 train = pd.read_csv(p / "train.csv")
 val = pd.read_csv(p / "val.csv")
 test = pd.read_csv(p / "test.csv")
