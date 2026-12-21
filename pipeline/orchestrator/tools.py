@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from time import perf_counter
@@ -167,7 +167,7 @@ _calls: ContextVar[list[JsonValue] | None] = ContextVar("tool_calls", default=No
 
 
 @contextmanager
-def capture_tool_calls() -> Iterator[list[JsonValue]]:
+def capture_tool_calls() -> Generator[list[JsonValue]]:
     events: list[JsonValue] = []
     token = _calls.set(events)
     try:
@@ -197,7 +197,11 @@ class ToolBox:
             calls = _calls.get()
             if calls is not None:
                 calls.append(
-                    {"name": name, "status": status, "duration_ms": round((perf_counter() - start) * 1000, 3)}
+                    {
+                        "name": name,
+                        "status": status,
+                        "duration_ms": round((perf_counter() - start) * 1000, 3),
+                    }
                 )
 
 

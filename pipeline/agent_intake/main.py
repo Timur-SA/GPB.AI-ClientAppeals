@@ -135,9 +135,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
 
     @app.exception_handler(RequestConflict)
     async def request_conflict(_: Request, __: RequestConflict) -> JSONResponse:
-        return JSONResponse(
-            status_code=409, content={"detail": "Request ID already in use"}
-        )
+        return JSONResponse(status_code=409, content={"detail": "Request ID already in use"})
 
     @app.post(
         "/v1/messages",

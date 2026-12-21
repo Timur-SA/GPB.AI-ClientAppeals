@@ -1,6 +1,6 @@
 import hashlib
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Literal
@@ -88,7 +88,7 @@ class Sessions:
             )
 
     @contextmanager
-    def lock(self, request_id: UUID) -> Iterator[None]:
+    def lock(self, request_id: UUID) -> Generator[None]:
         # Separate databases avoid holding the application DB write lock during CRM and inference.
         shard = hashlib.sha256(request_id.bytes).hexdigest()[:2]
         with closing(sqlite3.connect(self.lock_path / shard, timeout=60)) as connection:
@@ -98,7 +98,9 @@ class Sessions:
             finally:
                 connection.rollback()
 
-    def open(self, request_id: UUID, client_id: str, fingerprint: str) -> tuple[Checkpoint | None, bool]:
+    def open(
+        self, request_id: UUID, client_id: str, fingerprint: str
+    ) -> tuple[Checkpoint | None, bool]:
         key = (str(request_id),)
         with closing(connect_database(self.path)) as connection, connection:
             session = connection.execute(

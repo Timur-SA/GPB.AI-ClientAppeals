@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import NoReturn
 
 from pipeline.agent_intake.crm import MockCRM
 from pipeline.agent_intake.history import SQLiteHistory
@@ -20,7 +21,7 @@ def test_crm_timeout_is_marked_in_reasons_and_state(tmp_path: Path) -> None:
     history = SQLiteHistory(tmp_path / "intake.sqlite3")
     history.initialize()
 
-    def unavailable(_: str) -> None:
+    def unavailable(_: str) -> NoReturn:
         raise TimeoutError("CRM is unavailable")
 
     service = IntakeService(
@@ -36,6 +37,7 @@ def test_crm_timeout_is_marked_in_reasons_and_state(tmp_path: Path) -> None:
     assert state.crm_context.is_enriched is False
     assert state.reasons == ["request_validated", "crm_degraded"]
 
+    assert state.thread_id is not None
     stored = history.get_l2_message(state.client_id, state.thread_id, state.request_id)
     assert stored is not None
     assert stored.reasons == ["request_validated", "crm_degraded"]

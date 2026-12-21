@@ -11,7 +11,6 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pipeline.DataModels import Complexity, Priority
 from pipeline.orchestrator.policy import escalation_cause
-
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .history import ThreadNotFound
@@ -122,7 +121,14 @@ class BatchProcessor:
             timestamp = data["created_at"]
             data = {
                 key: data[key]
-                for key in ("text", "channel", "client_id", "attachments_meta", "thread_id", "request_id")
+                for key in (
+                    "text",
+                    "channel",
+                    "client_id",
+                    "attachments_meta",
+                    "thread_id",
+                    "request_id",
+                )
                 if key in data
             }
             if isinstance(timestamp, str):
@@ -141,7 +147,9 @@ class BatchProcessor:
                 client_id = data.get("client_id")
                 if isinstance(client_id, str):
                     identity = json.dumps([client_id, source_id], separators=(",", ":"))
-                    data["request_id"] = uuid5(NAMESPACE_URL, f"gpb-ai-clientappeals:dataset:{identity}")
+                    data["request_id"] = uuid5(
+                        NAMESPACE_URL, f"gpb-ai-clientappeals:dataset:{identity}"
+                    )
         try:
             message = IncomingMessage.model_validate(data)
         except ValidationError as error:
@@ -157,7 +165,9 @@ class BatchProcessor:
         try:
             state = self.intake.accept(message)
         except (ThreadNotFound, RequestConflict) as error:
-            detail = "Thread not found" if isinstance(error, ThreadNotFound) else "Request ID conflict"
+            detail = (
+                "Thread not found" if isinstance(error, ThreadNotFound) else "Request ID conflict"
+            )
             return BatchItemResult(
                 line=line,
                 status="rejected",

@@ -2,9 +2,8 @@
 
 from collections.abc import Mapping
 
-from pydantic import JsonValue
-
 from pipeline.DataModels import Channel
+from pydantic import JsonValue
 
 from .schemas import IncomingMessage
 

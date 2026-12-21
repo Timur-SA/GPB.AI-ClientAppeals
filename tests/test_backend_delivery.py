@@ -53,18 +53,30 @@ def test_channel_reply_history_feedback_and_deduplication(tmp_path: Path) -> Non
             assert body["channel"] == channel.value
             assert body["reply"]
             assert client.post(endpoint, json=payload).json() == body
-            assert client.post(endpoint, json={**payload, "text": "Где перевод?"}).status_code == 409
-            assert client.get(f"/v1/tickets/{body['request_id']}").json()["ticket_id"] == body["ticket_id"]
+            assert (
+                client.post(endpoint, json={**payload, "text": "Где перевод?"}).status_code == 409
+            )
+            assert (
+                client.get(f"/v1/tickets/{body['request_id']}").json()["ticket_id"]
+                == body["ticket_id"]
+            )
 
         request_id = body["request_id"]
         thread_id = body["thread_id"]
         following = message(channel=channel.value, thread_id=thread_id)
         assert client.post(endpoint, json=following).json()["thread_id"] == thread_id
         feedback = f"/v1/requests/{request_id}/feedback"
-        assert client.put(feedback, json={"client_id": "another-client", "rating": 5}).status_code == 404
+        assert (
+            client.put(feedback, json={"client_id": "another-client", "rating": 5}).status_code
+            == 404
+        )
         for rating in (3, 5, 5):
             response = client.put(feedback, json={"client_id": "test-client", "rating": rating})
-            assert response.json() == {"request_id": request_id, "thread_id": thread_id, "rating": rating}
+            assert response.json() == {
+                "request_id": request_id,
+                "thread_id": thread_id,
+                "rating": rating,
+            }
 
     with closing(sqlite3.connect(db)) as con:
         assert con.execute("SELECT rating FROM message_feedback").fetchall() == [(5,)]
@@ -93,7 +105,9 @@ def test_dataset_batch_and_trace(tmp_path: Path) -> None:
             message(text="Хочу досрочно погасить кредит"),
             message(text="Моя почта demo@example.test. У меня украли карту."),
         ]
-        response = client.post("/v1/batch", json={"format": "jsonl", "content": "\n".join(map(json.dumps, rows))})
+        response = client.post(
+            "/v1/batch", json={"format": "jsonl", "content": "\n".join(map(json.dumps, rows))}
+        )
         items = response.json()["items"]
         assert [row["decision"] for row in items] == ["l2", "escalated"]
         assert items[1]["escalation_reason"]
@@ -133,12 +147,14 @@ def test_existing_ticket_is_bound_to_its_client(tmp_path: Path) -> None:
     payload = message()
     repository = TicketRepository(db)
     repository.initialize()
-    existing, _ = repository.create(TicketCreate(
-        request_id=UUID(payload["request_id"]),
-        client_id="ticket-owner",
-        product="test-product",
-        summary="Первоначальный тикет",
-    ))
+    existing, _ = repository.create(
+        TicketCreate(
+            request_id=UUID(payload["request_id"]),
+            client_id="ticket-owner",
+            product="test-product",
+            summary="Первоначальный тикет",
+        )
+    )
 
     with TestClient(create_app(db)) as client:
         assert client.post("/v1/messages", json=payload).status_code == 409
@@ -251,9 +267,7 @@ def test_checkpoint_persists_grounding_and_clarification(tmp_path: Path) -> None
         grounding="clarify",
         clarification="Уточните, пожалуйста, о каком лимите речь?",
         evidence_excerpt=chunk.text,
-        retrieved_chunks=[
-            SearchResult(chunk=chunk, score=1.0, bm25_score=0.5, dense_score=0.5)
-        ],
+        retrieved_chunks=[SearchResult(chunk=chunk, score=1.0, bm25_score=0.5, dense_score=0.5)],
         decision="clarify",
         reasons=[],
         stage=Stage.CLARIFY,
@@ -295,7 +309,9 @@ def test_history_restore_marks_awaiting_clarification(tmp_path: Path) -> None:
     history.append("test-client", thread_id, second)
     history.update_l2(
         second.request_id,
-        L2Message(text_l2=second.text_model, mask_map={}, decision="auto", reasons=["request_validated"]),
+        L2Message(
+            text_l2=second.text_model, mask_map={}, decision="auto", reasons=["request_validated"]
+        ),
     )
     text, restored_history, stored = history.restore("test-client", thread_id, second.request_id)
     assert text == second.text_model
@@ -309,6 +325,7 @@ def test_fifty_concurrent_sessions_and_retries(tmp_path: Path) -> None:
     payloads = [message(client_id=f"test-{index}") for index in range(50)]
 
     with TestClient(create_app(db)) as client, ThreadPoolExecutor(max_workers=50) as pool:
+
         def send(payload):
             start = perf_counter()
             response = client.post("/v1/messages", json=payload)

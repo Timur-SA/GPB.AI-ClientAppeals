@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Any
 
 from sklearn.metrics import confusion_matrix, f1_score, precision_recall_fscore_support
 
@@ -18,7 +19,7 @@ def action_metrics(
     predicted: Sequence[str],
     *,
     ids: Sequence[str] | None = None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     if len(expected) != len(predicted):
         raise ValueError("expected and predicted lengths differ")
     if ids is not None and len(ids) != len(expected):

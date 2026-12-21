@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from pipeline.DataModels import (
+    ClientSegment,
     CRMClientContext,
     CRMOpenTicket,
     CRMRecentAppeal,
-    ClientSegment,
 )
 
 
@@ -130,7 +130,7 @@ class MockCRM:
                 context = self._fetcher(client_id)
             except CircuitOpenError:
                 break
-            except (TimeoutError, ConnectionError):
+            except TimeoutError, ConnectionError:
                 self.circuit_breaker.record_failure()
                 if attempt + 1 >= self.retry_policy.max_attempts:
                     break

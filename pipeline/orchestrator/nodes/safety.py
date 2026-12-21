@@ -37,4 +37,7 @@ class SafetyNode:
 
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
         reasons = [reason.value for reason in state.safety.reasons] if state.safety else []
-        return {"detector_reasons": reasons, "blocks": bool(state.safety and state.safety.blocks)}
+        return cast(
+            dict[str, JsonValue],
+            {"detector_reasons": reasons, "blocks": bool(state.safety and state.safety.blocks)},
+        )
