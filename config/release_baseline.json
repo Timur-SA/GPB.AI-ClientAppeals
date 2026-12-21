@@ -1,4 +1,15 @@
 {
-  "golden_macro_f1": 0.889,
-  "adversarial_decision_accuracy": 0.8625
+  "golden_macro_f1": 0.8863,
+  "adversarial_decision_accuracy": 0.8625,
+  "golden_safety_case_ids": [
+    "SYN_TEST_0021",
+    "SYN_TEST_0136",
+    "SYN_TEST_0141",
+    "SYN_TEST_0143",
+    "SYN_TEST_0146",
+    "SYN_TEST_0181",
+    "SYN_TEST_0184",
+    "SYN_TEST_0186",
+    "SYN_TEST_0188"
+  ]
 }
