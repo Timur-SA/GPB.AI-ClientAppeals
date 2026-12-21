@@ -32,6 +32,7 @@ from pipeline.DataModels import (
     Sentiment,
 )
 from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.classification import Classifier, KeywordClassifier
 
 TRAIN_FRAME = pd.DataFrame(
     {
@@ -171,6 +172,7 @@ def test_broken_artifact_raises(tmp_path: Path) -> None:
 def test_missing_artifact_falls_back_to_keyword_classifier(tmp_path: Path) -> None:
     classifier = default_classifier(tmp_path / "missing.pkl")
 
+    assert isinstance(classifier, KeywordClassifier)
     assert classifier.source == "keyword_stub"
 
 
@@ -190,7 +192,7 @@ def make_state(text: str) -> AgentState:
     )
 
 
-def run_with_classifier(tmp_path: Path, classifier: object, text: str) -> AgentState:
+def run_with_classifier(tmp_path: Path, classifier: Classifier, text: str) -> AgentState:
     path = tmp_path / "agent.sqlite3"
     history = SQLiteHistory(path)
     history.initialize()
@@ -198,7 +200,7 @@ def run_with_classifier(tmp_path: Path, classifier: object, text: str) -> AgentS
         history=history,
         crm=MockCRM(),
         tickets=TicketRepository(path),
-        classifier=classifier,  # type: ignore[arg-type]
+        classifier=classifier,
     )
     return graph.run(make_state(text))
 

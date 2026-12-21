@@ -1,10 +1,11 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pipeline.agent_intake.main import create_app
 
@@ -101,7 +102,7 @@ def test_ticket_uses_canonical_product_queue(
 def test_terminal_failure_persists_successful_fallback(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, text: str, method: str, failed_node: str
 ) -> None:
-    repository = client.app.state.ticket_repository
+    repository = cast(FastAPI, client.app).state.ticket_repository
     original = getattr(repository, method)
     calls = 0
 
@@ -125,7 +126,7 @@ def test_terminal_failure_persists_successful_fallback(
     ticket = client.get(f"/v1/tickets/{accepted['request_id']}").json()
     assert ticket["queue"] == "human_review"
     assert ticket["escalation_reason"] == "system_fallback"
-    stored = client.app.state.intake_service.history.get_l2_message(
+    stored = cast(FastAPI, client.app).state.intake_service.history.get_l2_message(
         "test-client", UUID(accepted["thread_id"]), accepted["request_id"]
     )
     assert stored is not None

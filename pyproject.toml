@@ -47,6 +47,9 @@ indent-style = "space"
 [tool.ty.environment]
 python-version = "3.14"
 
+[tool.ty.analysis]
+allowed-unresolved-imports = ["torch.**", "transformers.**"]
+
 [tool.ty.src]
 include = ["pipeline", "tests"]
 

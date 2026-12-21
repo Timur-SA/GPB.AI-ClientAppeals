@@ -136,9 +136,7 @@ def get_text_safety_reasons(
         or ATTACHMENT_REFERENCE.fullmatch(folded_texts[0]) is not None
         or ATTACHED_DOCUMENT_REQUEST.search(folded_texts[0]) is not None
     )
-    missing_attachment_text = not attachment_texts or len(attachment_texts) < len(
-        attachments_meta
-    )
+    missing_attachment_text = not attachment_texts or len(attachment_texts) < len(attachments_meta)
     reasons: list[str] = []
 
     if not has_message and not attachments_meta:

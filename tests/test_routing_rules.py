@@ -334,9 +334,7 @@ def test_rule_is_visible_in_trace(tmp_path: Path) -> None:
 def test_valid_low_confidence_multi_intent_routes_to_l2() -> None:
     state = make_state(
         "Мне нужна помощь с обращением",
-        classification_value=classification(
-            "payments_transfers", "multi_intent", confidence=0.1
-        ),
+        classification_value=classification("payments_transfers", "multi_intent", confidence=0.1),
         stage=Stage.CLASSIFICATION,
     )
 
@@ -348,9 +346,7 @@ def test_valid_low_confidence_multi_intent_routes_to_l2() -> None:
 def test_vip_low_confidence_multi_intent_still_escalates() -> None:
     state = make_state(
         "Мне нужна помощь с обращением",
-        classification_value=classification(
-            "payments_transfers", "multi_intent", confidence=0.1
-        ),
+        classification_value=classification("payments_transfers", "multi_intent", confidence=0.1),
         segment=ClientSegment.PREMIUM,
         stage=Stage.CLASSIFICATION,
     )

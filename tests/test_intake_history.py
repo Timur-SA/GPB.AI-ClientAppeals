@@ -68,6 +68,7 @@ def test_followup_model_history_excludes_escalated_turns(tmp_path: Path) -> None
 
     assert escalated.decision == "escalated"
     assert [turn.request_id for turn in last.history] == [first.request_id]
+    assert first.thread_id is not None
     stored = history.get_l2_message(escalated.client_id, first.thread_id, escalated.request_id)
     assert stored is not None
     assert stored.text_l2 == escalated.text_l2
