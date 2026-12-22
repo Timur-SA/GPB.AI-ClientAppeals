@@ -1,11 +1,10 @@
-from pathlib import Path
-
 import pandas as pd
+from pathlib import Path
 
 project_dir = Path(__file__).resolve().parent.parent
 p = project_dir / "data"
 
-df = pd.read_csv(p / "bank_support_dataset.csv")
+df = pd.read_csv(p / "Bank_support_dataset.csv")
 s = pd.read_csv(p / "synthetic_train.csv")
 
 s = s.copy()

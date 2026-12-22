@@ -3,7 +3,6 @@
 import argparse
 import csv
 import os
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -13,10 +12,6 @@ from unittest.mock import patch
 
 import numpy as np
 from fastapi.testclient import TestClient
-
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from pipeline.retrieval import index
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, Chunk, load_chunks
 from pipeline.retrieval.config import INDEX_PATHS

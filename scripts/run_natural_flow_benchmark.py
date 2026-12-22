@@ -15,9 +15,6 @@ from urllib.request import Request, urlopen
 import pandas as pd
 from sklearn.metrics import f1_score
 
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from pipeline.evaluation.datasets import TARGETS, load_original_raw
 from pipeline.evaluation.text import normalize_text
 
@@ -339,7 +336,7 @@ def build_report(
 
     return {
         "dataset": {
-            "path": "data/bank_support_dataset.csv",
+            "path": "data/Bank_support_dataset.csv",
             "filter": "label_source == human and all four classification labels present",
             "labeled_flow_requests": len(frame),
             "unique_normalized_text_groups": len(unique_results),
@@ -392,7 +389,7 @@ def parse_args() -> argparse.Namespace:
         "--data-dir",
         type=Path,
         default=ROOT / "data",
-        help="Directory containing bank_support_dataset.csv.",
+        help="Directory containing Bank_support_dataset.csv.",
     )
     parser.add_argument(
         "--output",

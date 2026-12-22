@@ -1,14 +1,13 @@
+import pandas as pd
 import re
 from pathlib import Path
-
-import pandas as pd
 
 # Путь к проекту
 project_dir = Path(__file__).resolve().parent.parent
 
 # Загружаем исходный датасет
 df = pd.read_csv(
-    project_dir / "data" / "bank_support_dataset.csv"
+    project_dir / "data" / "Bank_support_dataset.csv"
 )
 
 # Оставляем размеченные обращения
@@ -1259,9 +1258,9 @@ print("Synthetic / Val:",
 
 print("Synthetic / Test:",
       len(a & set(test["template_text"])))
-import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+import numpy as np
 
 print("\nПРОВЕРКА ПОХОЖИХ ТЕКСТОВ")
 

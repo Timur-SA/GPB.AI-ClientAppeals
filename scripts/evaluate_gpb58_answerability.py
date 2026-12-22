@@ -3,7 +3,6 @@
 import argparse
 import csv
 import json
-import sys
 from dataclasses import dataclass
 from math import inf, nextafter
 from pathlib import Path
@@ -11,10 +10,6 @@ from statistics import median
 from time import perf_counter
 
 import numpy as np
-
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from pipeline.orchestrator.nodes.retrieval import PRODUCT_GROUPS
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, load_chunks
 from pipeline.retrieval.config import create_encoder
