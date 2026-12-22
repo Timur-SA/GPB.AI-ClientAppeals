@@ -53,6 +53,19 @@ INTENT_GROUPS: dict[str, tuple[str, ...]] = {
 PERSONAL_REVIEW_PATTERN = re.compile(r"\b(?:хочу|планирую|прошу|у меня|в мо[её]м)\b", re.IGNORECASE)
 
 CONJUNCTION_PATTERN = re.compile(r"\b(?:и|также|плюс)\b", re.IGNORECASE)
+QUESTION_START = re.compile(
+    r"\b(?:как(?:о[йем]|ая|ие|ую|ов[аы]?)?|сколько|где|когда|почему|можно ли|хочу узнать)\b",
+    re.IGNORECASE,
+)
+_INDEPENDENT_QUESTION = re.compile(
+    r"\b(?:и|а|также|плюс|еще|ещё)\s+(?=" + QUESTION_START.pattern + r")",
+    re.IGNORECASE,
+)
+_QUESTION_INTRO = re.compile(
+    r"^\s*(?:как (?:узнать|посмотреть|выяснить|проверить|уточнить)|"
+    r"подскажите|расскажите|скажите|хочу узнать)\s*,\s*",
+    re.IGNORECASE,
+)
 ATTACHMENT_PATTERN = re.compile(
     r"\b(?:видео|видеозапис\w*|запись экрана|"
     r"на н[её]м показано|на ней показано)\b",
@@ -72,10 +85,30 @@ class RoutingRule:
     decide: Callable[[AgentState], EscalationReason | None]
 
 
+def _intent_groups(text: str) -> frozenset[str]:
+    return frozenset(
+        name for name, markers in INTENT_GROUPS.items() if any(marker in text for marker in markers)
+    )
+
+
 def has_multiple_intents(text: str) -> bool:
     folded = text.casefold()
-    groups = sum(any(marker in folded for marker in markers) for markers in INTENT_GROUPS.values())
-    return groups >= 2 and CONJUNCTION_PATTERN.search(folded) is not None
+    # A single retrieved passage may answer only the first of two requests,
+    # even when both belong to the same product.
+    parts = [_QUESTION_INTRO.sub("", part) for part in re.split(r"[?;\n.!]+", folded)]
+    questions = [
+        clause for part in parts for clause in _INDEPENDENT_QUESTION.sub(",", part).split(",")
+    ]
+    if sum(bool(QUESTION_START.search(part)) for part in questions) >= 2:
+        return True
+    if sum(bool(re.search(r"\w", part)) for part in folded.split("?")[:-1]) >= 2:
+        return True
+    if len(_intent_groups(folded)) < 2:
+        return False
+    if CONJUNCTION_PATTERN.search(folded):
+        return True
+    topics = {_intent_groups(part) for part in re.split(r"[?;\n]+", folded)}
+    return len(topics - {frozenset()}) > 1
 
 
 def has_unreadable_attachment_context(state: AgentState) -> bool:
@@ -97,7 +130,7 @@ def requires_l2(state: AgentState) -> bool:
         and classification.subcategory == "multi_intent"
     )
     return (
-        has_multiple_intents(state.text_raw)
+        has_multiple_intents("\n".join(_source_texts(state)))
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
         or (
