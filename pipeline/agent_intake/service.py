@@ -6,7 +6,7 @@ from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.schemas import IncomingMessage
 from pipeline.agent_intake.sessions import Checkpoint, Sessions
 from pipeline.agent_intake.tickets import TicketRepository
-from pipeline.DataModels import PENDING_DECISION, AgentState, CRMClientContext
+from pipeline.DataModels import PENDING_DECISION, AgentState, CRMClientContext, Stage
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.engine import Graph
 from pipeline.orchestrator.finalize import assert_consistent, finalize
@@ -60,6 +60,32 @@ class IntakeService:
                 state = self._restore(state, checkpoint)
             if finished:
                 return state
+            # После перезапуска могли измениться режим проверки или модели.
+            # Повторяем проверку до продолжения незавершённых вычислений.
+            if checkpoint is not None and checkpoint.next_stage in {
+                Stage.CLASSIFICATION,
+                Stage.RETRIEVAL,
+                Stage.AUTO,
+                Stage.L2,
+                Stage.CLARIFY,
+            }:
+                state = state.model_copy(
+                    update={
+                        "stage": Stage.SAFETY,
+                        "safety": None,
+                        "classification": None,
+                        "resolved_question": None,
+                        "grounding": None,
+                        "clarification": None,
+                        "evidence_excerpt": None,
+                        "retrieved_chunks": [],
+                        "trace": [
+                            event
+                            for event in state.trace
+                            if event.node in {Stage.INTAKE, Stage.CRM}
+                        ],
+                    }
+                )
             if checkpoint is None or checkpoint.next_stage is not None:
                 state = self.graph.run(
                     state,
