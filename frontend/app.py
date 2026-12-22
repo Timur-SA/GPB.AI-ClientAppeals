@@ -280,27 +280,49 @@ def _document_value(document, *keys, default=''):
     return next((document[key] for key in keys if document.get(key) not in (None, '')), default)
 
 
+def _same_document(first, second):
+    fields = {
+        'chunk_id': ('chunk_id',),
+        'title': ('title', 'document_title', 'document_name', 'name'),
+        'section': ('section', 'section_id', 'chapter'),
+        'version': ('version', 'document_version', 'revision'),
+        'date': ('effective_date', 'date', 'published_at', 'valid_from'),
+        'url': ('url', 'uri', 'link', 'source_url'),
+        'quote': ('quote', 'excerpt', 'snippet', 'text_snippet', 'citation'),
+    }
+    left = {key: str(_document_value(first, *aliases)).strip() for key, aliases in fields.items()}
+    right = {key: str(_document_value(second, *aliases)).strip() for key, aliases in fields.items()}
+    # Missing metadata can be filled in, but conflicting citations, links,
+    # sections or versions must remain separate, even for the same chunk ID.
+    if any(left[key] and right[key] and left[key] != right[key] for key in fields):
+        return False
+    # A shared version/date/section alone cannot identify a document. Sparse
+    # metadata-only records are deduplicated only when all their fields agree.
+    return left == right or any(
+        left[key] and left[key] == right[key] for key in ('chunk_id', 'title', 'url', 'quote')
+    )
+
+
 def documents_for(result):
     candidates = []
     for key in ('documents', 'sources', 'citations', 'source', 'references', 'retrieved_documents'):
         candidates.extend(_document_items(result.get(key)))
-    events = [] if result.get('sources') else result.get('trace', [])
+    events = result.get('trace', [])
     if isinstance(events, list):
         for event in events:
             if isinstance(event, dict):
                 candidates.extend(_document_items(event))
 
     documents = []
-    seen = set()
     for document in candidates:
         if not isinstance(document, dict):
             continue
-        # Two citations can point to the same section yet contain different evidence or links.
-        # Collapse only equivalent JSON objects after normalizing key order.
-        identity = json.dumps(document, sort_keys=True, ensure_ascii=False, default=str)
-        if identity not in seen:
-            seen.add(identity)
-            documents.append(document)
+        match = next((item for item in documents if _same_document(item, document)), None)
+        if match is None:
+            documents.append(dict(document))
+        else:
+            match.update({key: value for key, value in document.items()
+                          if match.get(key) in (None, '') and value not in (None, '')})
     return documents
 
 
