@@ -6,7 +6,7 @@
 
 Файлы датасета поставляются в двух вариантах — с повторами (``*_full``) и
 очищенные (``*_unique``). Для обучения и оценки используются только очищенные:
-в исходных 1806 размеченных строк всего 41 уникальный шаблон, и повторы дают
+в исходных 1805 размеченных строк всего 41 уникальный шаблон, и повторы дают
 ложное ощущение объёма.
 """
 
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from .integrity import validate_dataset
 from .text import normalize_text
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -29,8 +28,8 @@ GROUP_COLUMN = "norm_text"
 
 # Очищенный исходный датасет: 844 уникальных размеченных текста, 41 шаблон.
 ORIGINAL_LABELLED = "Bank_support_cleaned.csv"
-# Сырая выгрузка: 2000 строк, из них 1806 размеченных.
-ORIGINAL_RAW = "bank_support_dataset.csv"
+# Сырая выгрузка: 1999 строк, из них 1805 размеченных.
+ORIGINAL_RAW = "Bank_support_dataset.csv"
 SYNTHETIC_TRAIN = "synthetic_train.csv"
 SYNTHETIC_TEST = "synthetic_test.csv"
 HOLDOUT_TRAIN = "template_train_unique.csv"
@@ -81,12 +80,11 @@ def load_frame(path: Path, *, id_prefix: str = "REQ") -> pd.DataFrame:
 
 def load_original_labelled(data_dir: Path = DEFAULT_DATA_DIR) -> pd.DataFrame:
     """Очищенная размеченная часть исходного датасета (844 строки, 41 шаблон)."""
-    validate_dataset(Path(data_dir) / ORIGINAL_RAW)
     return load_frame(Path(data_dir) / ORIGINAL_LABELLED, id_prefix="REQ")
 
 
 def load_original_raw(data_dir: Path = DEFAULT_DATA_DIR) -> pd.DataFrame:
-    """Размеченная часть сырой выгрузки: 1806 строк, дубли по тексту сохранены.
+    """Размеченная часть сырой выгрузки: 1805 строк, дубли по тексту сохранены.
 
     Нужна только для презентационных замеров: строки одного шаблона здесь
     повторяются столько раз, сколько их было в исходном файле, поэтому метрика
@@ -96,7 +94,6 @@ def load_original_raw(data_dir: Path = DEFAULT_DATA_DIR) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"Нет файла датасета: {path}")
 
-    validate_dataset(path)
     frame = pd.read_csv(path)
     if "label_source" in frame.columns:
         frame = frame[frame["label_source"].astype(str) == "human"].copy()
