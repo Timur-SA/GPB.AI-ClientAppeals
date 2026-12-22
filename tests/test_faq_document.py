@@ -1,3 +1,6 @@
+import io
+import runpy
+import shutil
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -108,3 +111,29 @@ def test_specialist_documents_preserve_sections_metadata_and_tariff_cells(
 def test_unknown_document_is_not_served(tmp_path: Path) -> None:
     with TestClient(create_app(tmp_path / "agent.sqlite3")) as client:
         assert client.get("/v1/documents/unrecognized?version=1.0").status_code == 404
+
+
+@pytest.mark.parametrize("bom", [b"", b"\xef\xbb\xbf"], ids=["utf8", "utf8-bom"])
+def test_document_generator_uses_utf8_with_a_cp1251_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bom: bytes
+) -> None:
+    pytest.importorskip(
+        "markdown_it", reason="Document builder requires requirements-documents.txt"
+    )
+    root = Path(__file__).resolve().parents[1]
+    script = tmp_path / "scripts/build_faq_document.py"
+    script.parent.mkdir()
+    shutil.copyfile(root / "scripts/build_faq_document.py", script)
+    shutil.copytree(root / "frontend/assets", tmp_path / "frontend/assets")
+    source = tmp_path / "data/rag/gpb45_all_chunks.jsonl"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(bom + (root / "data/rag/gpb45_all_chunks.jsonl").read_bytes())
+    # pathlib calls this before opening text files. Emulate the Windows legacy
+    # default even when the host runs Python in UTF-8 mode.
+    monkeypatch.setattr(io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1251")
+    runpy.run_path(str(script), run_name="__main__")
+    for key in DOCUMENT_TITLES:
+        output = tmp_path / f"pipeline/static/{key}-v1.0.html"
+        expected = root / f"pipeline/static/{key}-v1.0.html"
+        assert output.read_bytes() == expected.read_bytes()
+        assert "Газпромбанк" in output.read_bytes().decode("utf-8")
