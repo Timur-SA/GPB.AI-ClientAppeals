@@ -57,9 +57,11 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIn(accepted["clarification"], [element.value for element in at.text])
         self.assertFalse(at.exception)
 
+    @patch.dict("os.environ", {"AGENT_PROFILE": "development", "AGENT_SAFETY_MODE": "rules_only"})
     def test_api_sources_reach_the_workspace_with_their_actual_links(self):
-        # Exercise the production HTTP endpoints and retrieval trace serializer.
-        # Only the search engine is replaced, so no model download is needed.
+        # Exercise the real HTTP endpoints and retrieval trace serializer.
+        # The lightweight frontend suite has no safety model weights. Use the
+        # explicit development profile; mandatory ML is tested separately.
         chunk = next(chunk for chunk in load_chunks(DEFAULT_SOURCE) if chunk.product == "deposits")
         hit = SearchResult(chunk=chunk, score=1, bm25_score=1, dense_score=1)
         for hits in ([hit], []):
