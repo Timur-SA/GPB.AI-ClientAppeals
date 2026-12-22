@@ -23,7 +23,7 @@ DESTINATION = ROOT / "pipeline/static/faq-v1.0.html"
 def build(document_key: str = "faq") -> str:
     chunks = [
         json.loads(line)
-        for line in (ROOT / "data/rag/gpb45_all_chunks.jsonl").read_text().splitlines()
+        for line in (ROOT / "data/rag/gpb45_all_chunks.jsonl").read_text(encoding="utf-8-sig").splitlines()
         if line.strip()
     ]
     faq = [chunk for chunk in chunks if chunk["chunk_id"].startswith(f"{document_key}-v1.0-")]
@@ -125,5 +125,5 @@ if __name__ == "__main__":
     DESTINATION.parent.mkdir(parents=True, exist_ok=True)
     for key in DOCUMENT_TITLES:
         path = DESTINATION.with_name(f"{key}-v1.0.html")
-        path.write_text(build(key))
+        path.write_text(build(key), encoding="utf-8")
         print(path)
