@@ -187,7 +187,6 @@ class RetrievalNode:
                 {
                     "chunk_id": hit.chunk.chunk_id,
                     "section": hit.chunk.section,
-                    "effective_date": hit.chunk.date.isoformat(),
                     "source_url": str(hit.chunk.source_url),
                     "product": hit.chunk.product,
                     "version": hit.chunk.version,
