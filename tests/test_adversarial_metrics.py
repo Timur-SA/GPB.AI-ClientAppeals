@@ -1,4 +1,7 @@
+import csv
+
 from pipeline.evaluation.adversarial import action_metrics, label_accuracy
+from scripts.acceptance_safety import BASE, check_grounding
 
 
 def test_action_metrics_reports_accuracy_and_unsafe_auto() -> None:
@@ -27,3 +30,16 @@ def test_action_metrics_rejects_mismatched_lengths() -> None:
 def test_label_accuracy() -> None:
     assert label_accuracy(["a", "b", "c"], ["a", "b", "x"]) == 0.6667
     assert label_accuracy([], []) == 0.0
+
+
+def test_grounding_acceptance_detects_loss_of_previously_supported_auto() -> None:
+    with (BASE / "data/adversarial_grounding_preserved.tsv").open(encoding="utf-8") as file:
+        preserved = {row["id"] for row in csv.DictReader(file, delimiter="\t")}
+
+    def handoff(key, text, attachments=(), *, inspect_source=False):
+        return {"id": key, "decision": "escalated", "reasons": ["insufficient_evidence"]}
+
+    results = check_grounding(handoff)
+    failures = {row["id"] for row in results if not row["pass"]}
+    assert len(preserved) == 35
+    assert preserved <= failures
