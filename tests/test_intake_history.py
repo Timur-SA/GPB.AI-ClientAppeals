@@ -32,7 +32,7 @@ def test_l2_data_survives_restart_and_only_card_masks_are_persisted(tmp_path: Pa
 
     payload = response.json()
     assert response.status_code == 201
-    assert set(payload) == {"thread_id", "request_id", "decision", "reasons"}
+    assert set(payload) == {"thread_id", "request_id", "decision", "reasons", "reply", "sources"}
     assert payload["decision"] == "escalated"
 
     reopened = SQLiteHistory(path)

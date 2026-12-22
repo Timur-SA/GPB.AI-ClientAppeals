@@ -12,7 +12,7 @@ import streamlit as st
 import api_client
 
 HERE = Path(__file__).parent
-API_URL = os.getenv('AGENT_API_URL', 'http://127.0.0.1:8502/v1/messages')
+API_URL = os.getenv('AGENT_API_URL', 'http://127.0.0.1:8000/v1/messages')
 CHANNEL_LABELS = {'app_chat': 'Чат в приложении', 'web_chat': 'Чат на сайте', 'email': 'Электронная почта',
                   'messenger': 'Мессенджер', 'web_form': 'Форма на сайте'}
 ROUTES = {'auto': ('Автоматически', 'Простое обращение'), 'l2': ('Специалисту', 'Нужна проверка'),
@@ -83,6 +83,8 @@ def request_focus():
 
 def new_dialogue():
     keep_draft()
+    st.session_state.failed_submission = None
+    st.session_state.feedback_error = None
     st.session_state.message_text = ''
     st.session_state.thread_id = ''
     st.session_state.saved_result = None
@@ -204,12 +206,20 @@ def run_submission():
         st.session_state.saved_result = saved
         st.session_state.show_result = True
         st.session_state.ui_error = None
+        st.session_state.failed_submission = None
         check_api.clear()
     except api_client.ApiError as error:
+        st.session_state.failed_submission = pending if error.uncertain else None
         st.session_state.ui_error = {'origin': pending['origin'], 'case': pending.get('case'),
                                      'message': str(error), 'uncertain': error.uncertain}
     finally:
         st.session_state.pending_submission = None
+
+
+def retry_failed_submission():
+    if st.session_state.failed_submission:
+        st.session_state.pending_submission = st.session_state.failed_submission
+        st.session_state.ui_error = None
 
 
 PRIORITIES = {'low': 'Низкий', 'normal': 'Обычный', 'high': 'Высокий', 'urgent': 'Срочный', 'critical': 'Критический'}
@@ -270,6 +280,29 @@ def _document_value(document, *keys, default=''):
     return next((document[key] for key in keys if document.get(key) not in (None, '')), default)
 
 
+def _same_document(first, second):
+    fields = {
+        'chunk_id': ('chunk_id',),
+        'title': ('title', 'document_title', 'document_name', 'name'),
+        'section': ('section', 'section_id', 'chapter'),
+        'version': ('version', 'document_version', 'revision'),
+        'date': ('effective_date', 'date', 'published_at', 'valid_from'),
+        'url': ('url', 'uri', 'link', 'source_url'),
+        'quote': ('quote', 'excerpt', 'snippet', 'text_snippet', 'citation'),
+    }
+    left = {key: str(_document_value(first, *aliases)).strip() for key, aliases in fields.items()}
+    right = {key: str(_document_value(second, *aliases)).strip() for key, aliases in fields.items()}
+    # Missing metadata can be filled in, but conflicting citations, links,
+    # sections or versions must remain separate, even for the same chunk ID.
+    if any(left[key] and right[key] and left[key] != right[key] for key in fields):
+        return False
+    # A shared version/date/section alone cannot identify a document. Sparse
+    # metadata-only records are deduplicated only when all their fields agree.
+    return left == right or any(
+        left[key] and left[key] == right[key] for key in ('chunk_id', 'title', 'url', 'quote')
+    )
+
+
 def documents_for(result):
     candidates = []
     for key in ('documents', 'sources', 'citations', 'source', 'references', 'retrieved_documents'):
@@ -281,16 +314,15 @@ def documents_for(result):
                 candidates.extend(_document_items(event))
 
     documents = []
-    seen = set()
     for document in candidates:
         if not isinstance(document, dict):
             continue
-        # Two citations can point to the same section yet contain different evidence or links.
-        # Collapse only equivalent JSON objects after normalizing key order.
-        identity = json.dumps(document, sort_keys=True, ensure_ascii=False, default=str)
-        if identity not in seen:
-            seen.add(identity)
-            documents.append(document)
+        match = next((item for item in documents if _same_document(item, document)), None)
+        if match is None:
+            documents.append(dict(document))
+        else:
+            match.update({key: value for key, value in document.items()
+                          if match.get(key) in (None, '') and value not in (None, '')})
     return documents
 
 
@@ -308,7 +340,7 @@ def render_documents(result):
         with st.expander(str(label)):
             details = [('ID фрагмента', doc.get('chunk_id')),
                        ('Версия', _document_value(doc, 'version', 'document_version', 'revision')),
-                       ('Дата', _document_value(doc, 'date', 'effective_date', 'published_at', 'valid_from')),
+                       ('Дата вступления в силу', _document_value(doc, 'effective_date', 'date', 'published_at', 'valid_from')),
                        ('Раздел', _document_value(doc, 'section', 'section_id', 'chapter'))]
             citation = _document_value(doc, 'citation')
             if citation and not isinstance(citation, (dict, list)):
@@ -320,7 +352,8 @@ def render_documents(result):
             if quote:
                 st.text(str(quote))
             if isinstance(url, str) and url.startswith(('https://', 'http://')):
-                st.link_button('Открыть документ', url)
+                reader_url = api_client.document_url(API_URL, doc)
+                st.link_button('Открыть документ', reader_url, type='primary')
 
 
 def render_trace(result):
@@ -364,22 +397,34 @@ def render_crm(result):
                 st.warning('Агент получил данные клиента не полностью.')
 
 
-def set_feedback(request_id, value):
+def set_feedback(request_id, value, client_id, is_demo):
+    if not is_demo:
+        try:
+            api_client.save_feedback(API_URL, request_id, client_id, 5 if value == 'helpful' else 1)
+        except api_client.ApiError as error:
+            st.session_state.feedback_error = str(error)
+            return
+    st.session_state.feedback_error = None
     st.session_state.feedback[request_id] = value
 
 
-def render_feedback(result, prefix):
-    if not isinstance(result.get('response'), str) or not result['response'].strip():
+def render_feedback(saved, prefix):
+    result = saved['result']
+    reply = result.get('reply', result.get('response'))
+    if not isinstance(reply, str) or not reply.strip():
         return
     rid = str(result['request_id'])
     value = st.session_state.feedback.get(rid)
     with st.container(key=f'{prefix}_feedback'):
-        st.caption('Оценка ответа в этой сессии')
+        is_demo = saved.get('origin') == 'demo'
+        st.caption('Оценка ответа в этой сессии' if is_demo else 'Оценка ответа сохраняется в системе')
+        if st.session_state.get('feedback_error'):
+            st.error(st.session_state.feedback_error)
         yes, no = st.columns(2)
         yes.button('Полезно' + (' ✓' if value == 'helpful' else ''), key=f'{prefix}_good', icon=':material/thumb_up:',
-                   on_click=set_feedback, args=(rid, 'helpful'), use_container_width=True)
+                   on_click=set_feedback, args=(rid, 'helpful', saved['client_id'], is_demo), use_container_width=True)
         no.button('Нужна правка' + (' ✓' if value == 'needs_work' else ''), key=f'{prefix}_bad', icon=':material/thumb_down:',
-                  on_click=set_feedback, args=(rid, 'needs_work'), use_container_width=True)
+                  on_click=set_feedback, args=(rid, 'needs_work', saved['client_id'], is_demo), use_container_width=True)
 
 
 def render_outcome(saved, *, prefix):
@@ -392,7 +437,7 @@ def render_outcome(saved, *, prefix):
     st.markdown(f'<div class="outcome-title" data-route="{esc(route)}"><span class="outcome-icon"><svg viewBox="0 0 32 32" aria-hidden="true">{icon}</svg></span><h2>{esc(title)}</h2></div>', unsafe_allow_html=True)
     demo_mark = ' · ДЕМО, API не вызывался' if saved.get('origin') == 'demo' else ''
     st.caption(f'{ROUTES.get(route, (result["decision"],))[0]} · {stamp(saved["sent_at"])}{demo_mark}')
-    reply = result.get('response')
+    reply = result.get('reply', result.get('response'))
     ticket = result.get('ticket')
     ticket = ticket if isinstance(ticket, dict) else {}
     classification = result.get('classification')
@@ -478,7 +523,7 @@ def render_outcome(saved, *, prefix):
             facts([('ID обращения', result['request_id']), ('ID диалога', result['thread_id']), ('ID тикета', ticket.get('ticket_id'))])
             if saved.get('elapsed') is not None:
                 st.caption(f'Время ответа: {saved["elapsed"]:.2f} с')
-    render_feedback(result, prefix)
+    render_feedback(saved, prefix)
 
 
 def render_history_list(sending):
@@ -539,7 +584,8 @@ def main():
     st.set_page_config(page_title='Газпромбанк · Обращения', page_icon='✉', layout='wide', initial_sidebar_state='collapsed')
     defaults = {'saved_result': None, 'history': [], 'message_text': '', 'client_id': 'demo-client', 'channel': 'app_chat',
                 'thread_id': '', 'upload_version': 0, 'pending_submission': None, 'ui_error': None,
-                'view': 'compose', 'history_selection': None, 'saved_draft': None, 'carried_attachments': [], 'feedback': {}, 'show_result': False}
+                'view': 'compose', 'history_selection': None, 'saved_draft': None, 'carried_attachments': [], 'feedback': {}, 'show_result': False,
+                'failed_submission': None, 'feedback_error': None}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
@@ -654,6 +700,8 @@ def main():
                                 with primary:
                                     if error:
                                         st.button('Вернуться к обращению', key='edit_message', on_click=return_to_draft, type='primary', use_container_width=True)
+                                        if st.session_state.failed_submission:
+                                            st.button('Повторить безопасно', key='retry_submission', on_click=retry_failed_submission, use_container_width=True)
                                     elif st.session_state.saved_result:
                                         saved = st.session_state.saved_result
                                         if saved.get('origin') == 'demo':
@@ -666,15 +714,22 @@ def main():
                                                       args=(saved,), type='primary', use_container_width=True)
                                 with fresh:
                                     st.button('Новое обращение', key='result_new', on_click=new_dialogue, use_container_width=True)
-                            with st.expander('Демонстрационные сценарии', expanded=False):
-                                st.caption('Заготовленные данные для показа документа, трассы, L2/HITL и продолжения треда. Запрос к API не отправляется.')
-                                demo_key = st.selectbox('Сценарий', list(DEMO_SCENARIOS), key='demo_scenario_picker',
-                                                        format_func=lambda key: DEMO_LABELS.get(key, key))
-                                st.button('Воспроизвести сценарий', key='play_demo_scenario', on_click=play_demo_scenario,
-                                          args=(demo_key,), use_container_width=True)
+                            with st.container(key='demo_scenarios'):
+                                with st.expander('Демонстрационные сценарии', expanded=False):
+                                    st.caption('Заготовленные данные для показа документа, трассы, L2/HITL и продолжения треда. Запрос к API не отправляется.')
+                                    demo_key = st.selectbox('Сценарий', list(DEMO_SCENARIOS), key='demo_scenario_picker',
+                                                            format_func=lambda key: DEMO_LABELS.get(key, key))
+                                    st.button('Воспроизвести сценарий', key='play_demo_scenario', on_click=play_demo_scenario,
+                                              args=(demo_key,), type='primary', use_container_width=True)
             if submitted:
                 try:
                     payload = api_client.make_payload(text, client_id, channel, attachment_meta(), thread_id)
+                    failed = st.session_state.failed_submission
+                    if failed:
+                        previous = failed['payload']
+                        content = lambda p: {k: v for k, v in p.items() if k not in {'request_id', 'timestamp'}}
+                        if content(previous) == content(payload):
+                            payload = previous
                 except ValueError as error:
                     st.session_state.show_result = True
                     st.session_state.ui_error = {'origin': 'compose', 'message': str(error), 'uncertain': False}

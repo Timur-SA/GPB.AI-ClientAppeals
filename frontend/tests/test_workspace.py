@@ -36,7 +36,7 @@ class ApiContractTests(unittest.TestCase):
         thread = str(uuid4())
         attachment = {'filename': 'test.pdf', 'mime_type': 'application/pdf', 'size_bytes': 120, 'has_extracted_text': False}
         p = api_client.make_payload(' Вопрос ', ' demo-client ', 'app_chat', [attachment], thread)
-        self.assertEqual(set(p), {'text', 'client_id', 'channel', 'timestamp', 'attachments_meta', 'thread_id'})
+        self.assertEqual(set(p), {'text', 'client_id', 'channel', 'timestamp', 'attachments_meta', 'thread_id', 'request_id'})
         self.assertEqual(p['thread_id'], thread)
         self.assertEqual(p['text'], 'Вопрос')
         self.assertEqual(p['attachments_meta'], [attachment])
@@ -273,8 +273,9 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn('2026-12-01', markup)
         self.assertIn('4.2', markup)
         self.assertTrue(any(x.value == 'Тестовая цитата' for x in at.text))
-        with patch('api_client.submit') as post:
+        with patch('api_client.submit') as post, patch('api_client.save_feedback') as feedback:
             at.button(key='main_good').click().run()
+        feedback.assert_called_once_with(workspace.API_URL, result['request_id'], 'demo-client', 5)
         post.assert_not_called()
         self.assertEqual(at.session_state.feedback[result['request_id']], 'helpful')
         self.assertFalse(at.exception)
