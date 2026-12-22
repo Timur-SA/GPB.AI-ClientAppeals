@@ -9,6 +9,7 @@ from pipeline.agent_intake.tickets import TicketRepository
 from pipeline.DataModels import (
     PENDING_DECISION,
     AgentState,
+    AttachmentMeta,
     Channel,
     Classification,
     ClientSegment,
@@ -357,3 +358,176 @@ def test_vip_low_confidence_multi_intent_still_escalates() -> None:
     assert decision.rule == "vip_segment"
     assert decision.reason is EscalationReason.VIP_OR_LARGE_AMOUNT
     assert resolve(state) is Stage.ESCALATED
+
+
+@pytest.mark.parametrize(
+    ("text", "amount", "large"),
+    [
+        ("150 000 рублей", "150000", True),
+        ("150 тыс. рублей", "150000", True),
+        ("150 000,00 руб.", "150000.00", True),
+        ("150\u202f000,00 ₽", "150000.00", True),
+        ("150\u2009000 рублей", "150000", True),
+        ("99 999,99 ₽", "99999.99", False),
+        ("100 000 ₽", "100000", True),
+        ("100 000,01 ₽", "100000.01", True),
+        ("99,999 тыс. рублей", "99999", False),
+        ("100,001 тыс. рублей", "100001", True),
+        ("99,99 тыс. рублей", "99990", False),
+        ("100 тыс. руб.", "100000", True),
+        ("1,5 млн рублей", "1500000", True),
+        ("1,5 миллиона рублей", "1500000", True),
+        ("150.000 руб.", "150000", True),
+        ("1.234.567,89 RUB", "1234567.89", True),
+        ("1–2 тыс. руб.", "2000", False),
+        ("от 90 до 120 тыс. рублей", "120000", True),
+        ("30 ₽ и 150 тыс. руб.", "150000", True),
+        ("Дата 21.12.2026, ставка 15%, телефон 89991234567", "0", False),
+        ("Сумма 150000 USD", "0", False),
+    ],
+)
+def test_decimal_amounts_for_routing(text: str, amount: str, large: bool) -> None:
+    from decimal import Decimal
+
+    assert largest_amount(text) == Decimal(amount)
+    assert has_large_amount(text) is large
+    assert all(isinstance(value, Decimal) for value in extract_amounts(text))
+
+
+@pytest.mark.parametrize(
+    ("text", "rule"),
+    [
+        ("Я потеряла карту", "fraud_or_security"),
+        ("Я потерял свою дебетовую карту", "fraud_or_security"),
+        ("Карта украдена", "fraud_or_security"),
+        ("Моя карта пропала", "fraud_or_security"),
+        ("Кредитка утеряна", "fraud_or_security"),
+        ("Не могу найти банковскую карточку", "fraud_or_security"),
+        ("Я потеряла карту, помогите её заблокировать", "fraud_or_security"),
+        ("Хочу заблокировать карту", "financial_action"),
+        ("Хочу разблокировать карту", "financial_action"),
+        ("Мне нужно заблокировать мою кредитку", "financial_action"),
+        ("Пожалуйста, заблокируйте мою карту", "financial_action"),
+        ("Погасите мой кредит", "financial_action"),
+        ("Погаси ипотеку", "financial_action"),
+        ("Погасите за меня мой займ", "financial_action"),
+        ("Закройте мой вклад", "financial_action"),
+        ("Закройте накопительный счёт", "financial_action"),
+        ("Нужно закрыть депозит", "financial_action"),
+        ("Прошу расторгнуть договор вклада", "financial_action"),
+        ("Сколько я получу со своего вклада", "financial_action"),
+        ("Сколько мне нужно платить по моему кредиту?", "financial_action"),
+        ("Рассчитайте доход по моему депозиту", "financial_action"),
+        ("Посчитайте проценты по моему вкладу", "financial_action"),
+        ("Как открыть накопительный счёт?", None),
+        ("Как перевыпустить банковскую карту?", None),
+        ("Какие существуют способы погашения кредита?", None),
+        ("Какие ставки по вкладам?", None),
+        ("Сколько мне ждать открытия вклада?", None),
+        ("Сколько мне нужно документов для кредита?", None),
+        ("Где посмотреть мой текущий вклад?", None),
+        ("Какие условия досрочного погашения кредита?", None),
+        ("Мой кредит погасите, пожалуйста.", "financial_action"),
+        ("Карту, пожалуйста, заблокируйте.", "financial_action"),
+        ("Вклад закрой, пожалуйста.", "financial_action"),
+        ("Можете погасить мой кредит сейчас?", "financial_action"),
+        ("Погасите, пожалуйста, мой кредит.", "financial_action"),
+        ("Пожалуйста, заблокировать карту.", "financial_action"),
+        ("Нужна срочная блокировка моей карты.", "financial_action"),
+        ("Заблокируйте её, я говорю о своей карте.", "financial_action"),
+        ("По своему вкладу сколько получу в конце срока?", "financial_action"),
+        ("Сколько получу по вкладу?", "financial_action"),
+        ("Какой у меня будет платёж по ипотеке?", "financial_action"),
+        ("На какую сумму процентов я могу рассчитывать по своему вкладу?", "financial_action"),
+        ("Какие условия погашения? А мой кредит погасите сейчас.", "financial_action"),
+        ("Карту, видимо, потеряла вчера.", "fraud_or_security"),
+        ("Потеря моей банковской карты произошла вчера.", "fraud_or_security"),
+        ("Кража карты, что делать?", "fraud_or_security"),
+        ("Не нахожу свою кредитную карту.", "fraud_or_security"),
+        ("Как оформить кредит онлайн?", None),
+        ("Какие документы нужны, чтобы закрыть вклад?", None),
+        ("Сколько длится разблокировка карты?", None),
+        ("Какие сроки возврата комиссии?", None),
+        ("Как узнать статус возврата денег?", None),
+        ("Не хочу закрывать вклад. Где найти выписку?", None),
+        ("Где найти карту отделений?", None),
+        ("Не могу найти карту банкоматов в приложении.", None),
+        ("Я клиент банка. Как рассчитать проценты по вкладу в общем случае?", None),
+        ("Сколько документов нужно для оформления кредита?", None),
+        ("Где посмотреть мой график платежей по кредиту?", None),
+        ("Какие существуют способы досрочного погашения?", None),
+        ("Хочу погасить мой кредит", "financial_action"),
+        ("Мне нужно погасить ипотеку", "financial_action"),
+        ("Как закрыть вклад? Закройте его сейчас.", "financial_action"),
+        ("Карты больше нет, где заблокировать?", "fraud_or_security"),
+        ("Какой будет мой ежемесячный платеж?", "financial_action"),
+        ("Каков размер моего платежа по кредиту?", "financial_action"),
+        ("Как оформить кредит и затем оформите мне кредит.", "financial_action"),
+    ],
+)
+def test_financial_rules_override_confident_classification(text: str, rule: str | None) -> None:
+    state = make_state(text, classification_value=classification(), stage=Stage.CLASSIFICATION)
+    decision = evaluate_rules(state)
+    if rule is None:
+        assert decision is None
+        assert resolve(state) is Stage.AUTO
+    else:
+        assert decision is not None
+        assert decision.rule == rule
+        assert resolve(state, retrieval_enabled=True) is Stage.ESCALATED
+
+
+@pytest.mark.parametrize(
+    ("message", "attachment", "extracted", "rule"),
+    [
+        ("Выписка по карте", "График обслуживания", True, None),
+        ("Выписка по карте", "150 000 рублей", False, None),
+        ("Сумма 150", "тыс. рублей", True, None),
+        (
+            "Выписка по карте",
+            "Справочная информация. " * 200 + "Карта украдена",
+            True,
+            "fraud_or_security",
+        ),
+    ],
+)
+def test_attachment_policy_keeps_source_boundaries(
+    message: str, attachment: str, extracted: bool, rule: str | None
+) -> None:
+    state = make_state(message, classification_value=classification(), stage=Stage.CLASSIFICATION)
+    state.attachments_meta = [
+        AttachmentMeta(
+            filename="note.txt",
+            mime_type="text/plain",
+            size_bytes=len(attachment.encode()),
+            has_extracted_text=extracted,
+            extracted_text=attachment,
+        )
+    ]
+    decision = evaluate_rules(state)
+    assert (decision.rule if decision else None) == rule
+
+
+@pytest.mark.parametrize(
+    ("amount", "rule"), [("100 000 рублей", "large_amount"), ("99 999 рублей", "invalid_taxonomy")]
+)
+def test_invalid_taxonomy_does_not_hide_large_amount(amount, rule):
+    state = make_state(
+        "Где выписка?",
+        classification_value=classification().model_copy(update={"taxonomy_valid": False}),
+    )
+    state = state.model_copy(
+        update={
+            "attachments_meta": [
+                AttachmentMeta(
+                    filename="doc.txt",
+                    mime_type="text/plain",
+                    size_bytes=100,
+                    has_extracted_text=True,
+                    extracted_text=amount,
+                )
+            ]
+        }
+    )
+    decision = evaluate_rules(state)
+    assert decision is not None and decision.rule == rule
