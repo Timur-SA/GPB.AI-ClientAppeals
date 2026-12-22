@@ -135,5 +135,6 @@ def test_document_generator_uses_utf8_with_a_cp1251_default(
     for key in DOCUMENT_TITLES:
         output = tmp_path / f"pipeline/static/{key}-v1.0.html"
         expected = root / f"pipeline/static/{key}-v1.0.html"
-        assert output.read_bytes() == expected.read_bytes()
-        assert "Газпромбанк" in output.read_bytes().decode("utf-8")
+        actual = output.read_text(encoding="utf-8")
+        assert actual == expected.read_text(encoding="utf-8")
+        assert "Газпромбанк" in actual
