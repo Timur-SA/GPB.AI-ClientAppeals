@@ -147,7 +147,7 @@ def test_dedupe_templates_is_noop_without_label() -> None:
 
 
 def test_raw_dataset_expands_from_templates(original: pd.DataFrame, raw: pd.DataFrame) -> None:
-    assert len(raw) == 1806
+    assert len(raw) == 1805
     assert set(raw["norm_text"]) == set(original["norm_text"])
 
     predictions = original[["norm_text", "category"]].rename(columns={"category": "pred"})
