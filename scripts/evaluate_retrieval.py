@@ -3,7 +3,6 @@
 import argparse
 import csv
 import platform
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -14,10 +13,6 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
-
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from pipeline.retrieval.bge import BGEEncoder
 from pipeline.retrieval.bm25 import BM25
 from pipeline.retrieval.chunks import DEFAULT_SOURCE

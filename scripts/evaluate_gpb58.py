@@ -3,15 +3,11 @@
 import argparse
 import csv
 import json
-import sys
 from dataclasses import dataclass
 from functools import partial
 from math import isfinite
 from pathlib import Path
 from statistics import median
-
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline.orchestrator.nodes.retrieval import PRODUCT_GROUPS
 from pipeline.retrieval.chunks import DEFAULT_SOURCE

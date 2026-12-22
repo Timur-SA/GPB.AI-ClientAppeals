@@ -1,13 +1,11 @@
-import re
-from pathlib import Path
-
-import matplotlib.pyplot as plt
 import pandas as pd
+from pathlib import Path
 from sklearn.model_selection import train_test_split
-
+import re
+import matplotlib.pyplot as plt
 p = Path(__file__).resolve().parent.parent
 
-df = pd.read_csv(p / "data" / "bank_support_dataset.csv")
+df = pd.read_csv(p / "data" / "Bank_support_dataset.csv")
 df = df[df["label_source"] == "human"].copy()
 
 # Проверяем различия CRM-контекста

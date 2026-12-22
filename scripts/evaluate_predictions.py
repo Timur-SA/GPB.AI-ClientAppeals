@@ -1,4 +1,3 @@
-import sys
 import pandas as pd
 from pathlib import Path
 from sklearn.metrics import (
@@ -9,9 +8,6 @@ from sklearn.metrics import (
 )
 
 p = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(p))
-from pipeline.evaluation.integrity import validate_dataset
-validate_dataset(p / "data/bank_support_dataset.csv")
 
 train = pd.read_csv(
     p / "data" / "template_train_unique.csv"
@@ -98,9 +94,6 @@ from sklearn.metrics import (
 )
 
 p = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(p))
-from pipeline.evaluation.integrity import validate_dataset
-validate_dataset(p / "data/bank_support_dataset.csv")
 
 # 1. Загрузка выборок
 

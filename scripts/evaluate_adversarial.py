@@ -7,10 +7,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
-
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from pipeline.agent_intake.crm import MockCRM
 from pipeline.agent_intake.history import SQLiteHistory
 from pipeline.agent_intake.schemas import IncomingMessage
