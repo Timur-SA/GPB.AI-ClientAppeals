@@ -1,0 +1,2 @@
+# Only needed to regenerate the packaged HTML document readers.
+markdown-it-py==4.4.0
