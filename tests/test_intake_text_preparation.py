@@ -133,3 +133,49 @@ def test_service_keeps_the_two_versions_and_saves_the_tagged_text(tmp_path: Path
     }
     assert followup.history[0].text_model == state.text_model
     assert followup.mask_map == {}
+
+
+@pytest.mark.parametrize(
+    "phone", ["89991234567", "８９９９１２３４５６７", "8(999)1234567", "8 999 123 45 67"]
+)
+def test_compact_and_mixed_phone_formats(phone: str) -> None:
+    prepared = PREPARE_TEXT.invoke({"text": f"Мой телефон {phone}, где выписка?"})
+    assert prepared.text_model == "Мой телефон [PHONE_1], где выписка?"
+    assert prepared.text_l2 == "Мой телефон [телефон скрыт], где выписка?"
+
+
+@pytest.mark.parametrize(
+    ("text", "next_tag", "secret"),
+    [
+        ("Пароль: условная фраза телефон 89991234567", "[PHONE_2]", "89991234567"),
+        ("Пароль: условная фраза +7 999 123-45-67", "[PHONE_2]", "+7 999 123-45-67"),
+        ("Пароль: условная фраза карта 1234567890123456", "[CARD_NUMBER_2]", "1234567890123456"),
+        ("Пароль: условная фраза 4111 1111 1111 1111", "[CARD_NUMBER_2]", "4111 1111 1111 1111"),
+        ("Пароль: условная фраза 1234567890123456", "[CARD_NUMBER_2]", "1234567890123456"),
+        ('Пароль: "условная фраза", телефон: 89991234567', "[PHONE_2]", "89991234567"),
+    ],
+)
+def test_password_and_next_credential_are_masked_separately(
+    text: str, next_tag: str, secret: str
+) -> None:
+    prepared = PREPARE_TEXT.invoke({"text": text})
+    assert prepared.has_sensitive_data
+    assert "[PASSWORD_1]" in prepared.text_model
+    assert next_tag in prepared.text_model
+    for value in ("условная фраза", secret):
+        assert value not in prepared.text_model
+        assert value not in prepared.text_l2
+
+
+def test_compact_phone_does_not_match_part_of_identifier_or_ruble_amount() -> None:
+    text = "Заявка 189991234567, сумма 89991234567 рублей."
+    prepared = PREPARE_TEXT.invoke({"text": text})
+    assert prepared.text_model == text
+
+
+@pytest.mark.parametrize("label", ["телефон ", "Телефон:", "номер телефона: ", "phone number "])
+def test_explicit_phone_label_overrides_currency_suffix(label):
+    prepared = PREPARE_TEXT.invoke({"text": f"{label}89991234567 рублей"})
+    assert prepared.text_model == f"{label}[PHONE_1] рублей"
+    assert prepared.text_l2 == f"{label}[телефон скрыт] рублей"
+    assert prepared.mask_map == {"[PHONE_1]": "89991234567"}
