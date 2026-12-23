@@ -3,6 +3,7 @@ import re
 from math import isfinite
 from typing import cast
 
+from pipeline.answers import build_faq_answer, check_verified_answer
 from pipeline.DataModels import AgentState, Complexity
 from pipeline.l2.briefing import regulation_filters
 from pipeline.l2.entities import redact_residual_numbers
@@ -19,6 +20,10 @@ PRODUCT_GROUPS = {
     "cards": frozenset({"cards", "credit_cards", "debit_cards"}),
     "deposits": frozenset({"deposits", "savings_accounts"}),
 }
+# The account_info classifier has no separate knowledge document; the reviewed
+# FAQ answer about statements is the allowed source for these requests (#16).
+ACCOUNT_INFO_CHUNKS = frozenset({"faq-v1.0-5-3"})
+ACCOUNT_INFO_PRODUCTS = frozenset({"dbo_tech"})
 
 
 def _filters(
@@ -30,6 +35,8 @@ def _filters(
         if chunks:
             return products, chunks
     category = state.classification.category
+    if category == "account_info":
+        return ACCOUNT_INFO_PRODUCTS, ACCOUNT_INFO_CHUNKS
     if not explicit_products:
         return PRODUCT_GROUPS.get(category, frozenset({category})), None
     # Explicit product names disambiguate generic classifier categories. Keep
@@ -59,7 +66,16 @@ def _filters(
 class RetrievalNode:
     name = "retrieval"
     requires = frozenset({"classification", "text_model"})
-    writes = frozenset({"retrieved_chunks", "grounding", "clarification", "evidence_excerpt"})
+    writes = frozenset(
+        {
+            "retrieved_chunks",
+            "grounding",
+            "clarification",
+            "evidence_excerpt",
+            "answer",
+            "reply_verified",
+        }
+    )
     allowed_tools = frozenset({"search_knowledge_base"})
     is_stub = False
 
@@ -162,14 +178,45 @@ class RetrievalNode:
             )
             hits[0] = candidate
             if score >= self.answerability.threshold and constraints_satisfied:
+                answer = build_faq_answer(candidate.chunk)
+                if answer is not None:
+                    assert state.classification is not None
+                    verdict = check_verified_answer(answer, candidate.chunk, state.classification)
+                    if not verdict.allowed:
+                        return state.model_copy(
+                            update={
+                                "grounding": "unsupported",
+                                "retrieved_chunks": hits,
+                                "answer": None,
+                                "reply_verified": False,
+                            }
+                        )
+                    return state.model_copy(
+                        update={
+                            "grounding": "supported",
+                            "retrieved_chunks": [candidate],
+                            "evidence_excerpt": candidate.chunk.text,
+                            "answer": answer,
+                            "reply_verified": True,
+                        }
+                    )
                 return state.model_copy(
                     update={
                         "grounding": "supported",
                         "retrieved_chunks": [candidate],
                         "evidence_excerpt": candidate.chunk.text,
+                        "answer": None,
+                        "reply_verified": False,
                     }
                 )
-        return state.model_copy(update={"grounding": "unsupported", "retrieved_chunks": hits})
+        return state.model_copy(
+            update={
+                "grounding": "unsupported",
+                "retrieved_chunks": hits,
+                "answer": None,
+                "reply_verified": False,
+            }
+        )
 
     def describe(self, state: AgentState) -> dict[str, JsonValue]:
         products, chunks = _filters(
@@ -180,6 +227,11 @@ class RetrievalNode:
             "chunk_ids": [*sorted(chunks)] if chunks is not None else None,
             "version": self.version,
             "grounding": state.grounding,
+            "answer_generated": state.answer is not None,
+            "reply_verified": state.reply_verified,
+            "prompt_tokens": state.answer.prompt_tokens if state.answer is not None else 0,
+            "completion_tokens": state.answer.completion_tokens if state.answer is not None else 0,
+            "cost_rub": state.answer.cost_rub if state.answer is not None else 0.0,
             "answerability_threshold": self.answerability.threshold
             if self.answerability is not None
             else None,
@@ -190,6 +242,7 @@ class RetrievalNode:
                     "source_url": str(hit.chunk.source_url),
                     "product": hit.chunk.product,
                     "version": hit.chunk.version,
+                    "date": hit.chunk.date.isoformat(),
                     "score": hit.score,
                     "bm25_score": hit.bm25_score,
                     "dense_score": hit.dense_score,

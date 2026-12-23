@@ -113,6 +113,8 @@ class Graph:
                 "decision": updated.decision,
                 "reasons": [*updated.reasons],
                 "tool_calls": calls,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
                 "cost_rub": 0.0,
             }
             describe = getattr(node, "describe", None)
@@ -163,7 +165,13 @@ class Graph:
             started_at=started_at,
             duration_ms=round(duration_ms, 3),
             is_stub=self._is_stub(self.nodes[state.stage], state),
-            details={"error": type(error).__name__, "tool_calls": calls, "cost_rub": 0.0},
+            details={
+                "error": type(error).__name__,
+                "tool_calls": calls,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cost_rub": 0.0,
+            },
         )
         return state.model_copy(
             update={

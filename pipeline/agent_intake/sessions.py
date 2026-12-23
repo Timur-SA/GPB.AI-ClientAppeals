@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from pipeline.answers import VerifiedAnswer
 from pipeline.DataModels import (
     AgentState,
     Classification,
@@ -41,6 +42,9 @@ class Checkpoint(BaseModel):
     grounding: Literal["supported", "clarify", "unsupported"] | None = None
     clarification: str | None = None
     evidence_excerpt: str | None = None
+    answer: VerifiedAnswer | None = None
+    reply_verified: bool = False
+    reply_sent: bool = False
     retrieved_chunks: list[SearchResult] = Field(default_factory=list)
 
     @classmethod
@@ -64,6 +68,9 @@ class Checkpoint(BaseModel):
             grounding=state.grounding,
             clarification=state.clarification,
             evidence_excerpt=state.evidence_excerpt,
+            answer=state.answer,
+            reply_verified=state.reply_verified,
+            reply_sent=state.reply_sent,
             retrieved_chunks=state.retrieved_chunks,
         )
 

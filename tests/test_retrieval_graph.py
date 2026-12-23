@@ -133,22 +133,26 @@ def test_full_chunks_stay_in_state(tmp_path: Path, encoder: RecordingEncoder) ->
         assert first["chunk_id"] == state.retrieved_chunks[0].chunk.chunk_id
 
 
-@pytest.mark.parametrize(("text", "version"), [("Где взять выписку?", "1.0"), ("Вклад", "9.0")])
+@pytest.mark.parametrize(
+    ("text", "version", "chunk_ids"),
+    [("Где взять выписку?", "1.0", ["faq-v1.0-5-3"]), ("Вклад", "9.0", [])],
+)
 def test_missing_documents_do_not_widen_filter(
     tmp_path: Path,
     encoder: RecordingEncoder,
     monkeypatch: pytest.MonkeyPatch,
     text: str,
     version: str,
+    chunk_ids: list[str],
 ) -> None:
     monkeypatch.setenv("AGENT_RETRIEVAL_VERSION", version)
     app = create_app(tmp_path / "api.db")
     with TestClient(app):
         state = app.state.intake_service.accept(IncomingMessage.model_validate(message(text)))
         assert state.decision == "auto"
-        assert state.trace[-2].details["sources"] == []
+        assert [source["chunk_id"] for source in state.trace[-2].details["sources"]] == chunk_ids
         assert state.trace[-2].details["version"] == version
-        assert encoder.queries == []
+        assert encoder.queries == (["Где взять выписку?"] if chunk_ids else [])
 
 
 def test_search_failure_uses_safe_fallback(
