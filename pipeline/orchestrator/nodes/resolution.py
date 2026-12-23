@@ -1,7 +1,6 @@
 from typing import cast
 from uuid import UUID
 
-from pipeline.agent_intake.replies import client_reply
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
 from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
 from pipeline.l2.briefing import L2Briefing, build_l2_briefing
@@ -108,19 +107,22 @@ class L2Node(_TicketNode):
             text_l2=state.text_l2,
         )
         ticket = self._create_ticket(state, briefing)
-        self.tools.invoke(
-            "route_ticket",
-            {
-                "request_id": UUID(state.request_id),
-                "product": _ticket_product(state, briefing),
-            },
+        routed = cast(
+            TicketRecord,
+            self.tools.invoke(
+                "route_ticket",
+                {
+                    "request_id": UUID(state.request_id),
+                    "product": _ticket_product(state, briefing),
+                },
+            ),
         )
         return finalize(
             state.model_copy(
                 update={
                     "decision": ResolutionType.L2.value,
                     "ticket_id": ticket.ticket_id,
-                    "ticket_queue": ticket.queue,
+                    "ticket_queue": routed.queue,
                 }
             )
         )
@@ -144,6 +146,13 @@ class EscalatedNode(_TicketNode):
     allowed_tools = frozenset({"create_ticket", "escalate_to_human"})
 
     def __call__(self, state: AgentState) -> AgentState:
+        briefing = build_l2_briefing(
+            "",
+            state.mask_map,
+            (hit.chunk for hit in state.retrieved_chunks),
+            text_l2=state.text_l2 or "",
+            manual_review=True,
+        )
         ticket = self._create_ticket(state)
         escalated = cast(
             TicketRecord,
@@ -156,16 +165,15 @@ class EscalatedNode(_TicketNode):
                         state.classification.priority if state.classification else Priority.HIGH
                     ),
                     "entities": {
+                        **briefing.entities.model_dump(mode="json"),
                         "channel": state.channel.value,
                         "category": state.classification.category if state.classification else None,
                         "subcategory": state.classification.subcategory
                         if state.classification
                         else None,
                     },
-                    "summary": _ticket_summary(state),
-                    "draft": client_reply(
-                        state.model_copy(update={"decision": ResolutionType.ESCALATED.value})
-                    ),
+                    "summary": briefing.summary,
+                    "draft": briefing.draft,
                 },
             ),
         )

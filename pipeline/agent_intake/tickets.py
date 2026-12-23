@@ -190,7 +190,16 @@ class TicketRepository:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute(
-                "UPDATE tickets SET product = ?, queue = ? WHERE request_id = ?",
+                """
+                UPDATE tickets
+                SET product = ?,
+                    queue = CASE
+                        WHEN queue = 'human_review' OR escalation_reason IS NOT NULL
+                        THEN 'human_review'
+                        ELSE ?
+                    END
+                WHERE request_id = ?
+                """,
                 (product, product_queue(product), str(request_id)),
             )
             if cursor.rowcount == 0:

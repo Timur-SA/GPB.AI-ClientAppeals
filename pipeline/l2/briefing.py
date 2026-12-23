@@ -221,6 +221,8 @@ def _facts(entities: L2Entities) -> str:
         )
     if entities.card_masks:
         lines.append("Карты — " + ", ".join(entities.card_masks) + ".")
+    if entities.operation_ids:
+        lines.append("Номер операции — " + ", ".join(entities.operation_ids) + ".")
     return "\n".join(lines)
 
 
@@ -251,6 +253,7 @@ def build_l2_briefing(
     candidates: Iterable[RegulationCandidate] = (),
     *,
     text_l2: str | None = None,
+    manual_review: bool = False,
 ) -> L2Briefing:
     """Собирает поля тикета до маршрутизации, без сетевых вызовов."""
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
@@ -273,6 +276,13 @@ def build_l2_briefing(
     if reference:
         title = re.sub(r"([\\\[\]*_\`<>])", r"\\\1", reference.section.replace("\n", " "))
         note = f"Регламент — [{title}](<{reference.source_url}>)."
+    if manual_review:
+        if not reference:
+            draft = (
+                scenario.draft if scenario else "Ваше обращение передано специалисту для проверки."
+            )
+        if facts:
+            draft = f"{draft}\n\nДанные для проверки.\n{facts}"
     return L2Briefing(
         entities=entities,
         summary=f"{summary}\n{note}",
