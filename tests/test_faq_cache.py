@@ -16,6 +16,17 @@ def faq_chunk():
     return next(chunk for chunk in load_chunks(DEFAULT_SOURCE) if chunk.chunk_id == "faq-v1.0-2-1")
 
 
+def sample_classification() -> Classification:
+    return Classification(
+        category="payments_transfers",
+        subcategory="sbp_limit",
+        complexity=Complexity.SIMPLE,
+        priority=Priority.NORMAL,
+        sentiment=Sentiment.NEUTRAL,
+        confidence=0.95,
+    )
+
+
 def test_cache_checks_category_product_version_and_similarity() -> None:
     chunk = faq_chunk()
     answer = build_faq_answer(chunk)
@@ -26,6 +37,7 @@ def test_cache_checks_category_product_version_and_similarity() -> None:
         category="payments_transfers",
         chunk=chunk,
         answer=answer,
+        classification=sample_classification(),
         vector=[1.0, 0.0],
         encoder_identity="encoder",
     )
@@ -158,6 +170,7 @@ def test_cache_rejects_question_with_uncovered_quantitative_condition() -> None:
         category="payments_transfers",
         chunk=chunk,
         answer=answer,
+        classification=sample_classification(),
         vector=[1.0, 0.0],
         encoder_identity="encoder",
     )
@@ -182,6 +195,7 @@ def test_cache_does_not_return_tampered_answer() -> None:
         category="payments_transfers",
         chunk=chunk,
         answer=tampered,
+        classification=sample_classification(),
         vector=[1.0, 0.0],
         encoder_identity="encoder",
     )
