@@ -8,6 +8,7 @@ from math import sqrt
 from threading import Lock
 
 from pipeline.answers import VerifiedAnswer, check_verified_answer
+from pipeline.DataModels import Classification
 from pipeline.retrieval.chunks import Chunk
 from pipeline.retrieval.constraints import covers_quantitative_constraints
 
@@ -27,6 +28,7 @@ class FAQCacheEntry:
     question: str
     vector: tuple[float, ...] | None = None
     encoder_identity: str | None = None
+    classification: Classification | None = None
 
 
 class FAQCache:
@@ -85,7 +87,7 @@ class FAQCache:
             return False
         if not covers_quantitative_constraints(query, chunk):
             return False
-        return check_verified_answer(entry.answer, chunk).allowed
+        return check_verified_answer(entry.answer, chunk, entry.classification).allowed
 
     def lookup_exact(
         self,
@@ -168,6 +170,7 @@ class FAQCache:
         category: str,
         chunk: Chunk,
         answer: VerifiedAnswer,
+        classification: Classification,
         vector: list[float] | tuple[float, ...] | None = None,
         encoder_identity: str | None = None,
     ) -> None:
@@ -179,6 +182,7 @@ class FAQCache:
             question=normalized,
             vector=tuple(float(value) for value in vector) if vector is not None else None,
             encoder_identity=encoder_identity,
+            classification=classification,
         )
         key = (category, normalized, chunk.version)
         with self._lock:
