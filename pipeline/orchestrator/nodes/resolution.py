@@ -95,7 +95,7 @@ class AutoNode(_TicketNode):
         if not auto_answer_ready(state) or state.answer is None:
             raise RuntimeError("auto requires a verified FAQ answer with an admitted source")
         chunk = state.retrieved_chunks[0].chunk
-        verdict = check_verified_answer(state.answer, chunk)
+        verdict = check_verified_answer(state.answer, chunk, state.classification)
         if not verdict.allowed:
             raise RuntimeError(f"output guardrail rejected the reply: {verdict.reason}")
         ticket = self._create_ticket(state)
