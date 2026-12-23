@@ -15,8 +15,8 @@ import api_client
 import app as workspace
 
 ENDPOINT = 'http://127.0.0.1:8502/v1/messages'
-FIXTURES = json.loads((FRONTEND / 'tests/fixtures/api_responses.json').read_text())['cases']
-UI_SCENARIOS = json.loads((FRONTEND / 'tests/fixtures/ui_scenarios.json').read_text())['cases']
+FIXTURES = json.loads((FRONTEND / 'tests/fixtures/api_responses.json').read_text(encoding='utf-8'))['cases']
+UI_SCENARIOS = json.loads((FRONTEND / 'tests/fixtures/ui_scenarios.json').read_text(encoding='utf-8'))['cases']
 
 
 def recorded(route='l2'):
