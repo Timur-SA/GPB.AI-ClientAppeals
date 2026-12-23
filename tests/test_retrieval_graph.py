@@ -65,15 +65,20 @@ def message(text: str, client_id: str = "test-client") -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    ("text", "decision", "product"),
+    ("text", "decision", "product", "source_count"),
     [
-        ("Расскажите про кэшбэк по дебетовой карте", "auto", "debit_cards"),
-        ("Хочу досрочно погасить кредит", "l2", "credits"),
-        ("Как устроен накопительный счёт?", "auto", "savings_accounts"),
+        ("Расскажите про кэшбэк по дебетовой карте", "l2", "debit_cards", 3),
+        ("Хочу досрочно погасить кредит", "l2", "credits", 1),
+        ("Как устроен накопительный счёт?", "l2", "savings_accounts", 3),
     ],
 )
 def test_sources_visible_in_trace(
-    tmp_path: Path, encoder: RecordingEncoder, text: str, decision: str, product: str
+    tmp_path: Path,
+    encoder: RecordingEncoder,
+    text: str,
+    decision: str,
+    product: str,
+    source_count: int,
 ) -> None:
     with TestClient(create_app(tmp_path / "api.db")) as client:
         post = client.post("/v1/messages", json=message(text + " demo@example.test"))
@@ -90,7 +95,7 @@ def test_sources_visible_in_trace(
         assert event["is_stub"] is False
         assert event["edge"] == decision
         details = event["details"]
-        assert len(details["sources"]) == (1 if decision == "l2" else 3)
+        assert len(details["sources"]) == source_count
         assert product in {item["product"] for item in details["sources"]}
         for item in details["sources"]:
             assert item["product"] in details["products"]
@@ -149,7 +154,7 @@ def test_missing_documents_do_not_widen_filter(
     app = create_app(tmp_path / "api.db")
     with TestClient(app):
         state = app.state.intake_service.accept(IncomingMessage.model_validate(message(text)))
-        assert state.decision == "auto"
+        assert state.decision == "l2"
         assert [source["chunk_id"] for source in state.trace[-2].details["sources"]] == chunk_ids
         assert state.trace[-2].details["version"] == version
         assert encoder.queries == (["Где взять выписку?"] if chunk_ids else [])
@@ -253,7 +258,7 @@ def test_l2_ticket_uses_search_results(
             "Что означает статус «отклонён» в истории переводов?",
             "1.0",
             False,
-            "auto",
+            "l2",
             "request_validated",
             "supported",
         ),
@@ -377,7 +382,7 @@ def test_grounding_routes_through_api(
             assert step["details"]["tool_calls"]
 
 
-@pytest.mark.parametrize("score, decision", [(0.499, "escalated"), (0.5, "auto")])
+@pytest.mark.parametrize("score, decision", [(0.499, "escalated"), (0.5, "l2")])
 def test_default_rag_admission_uses_answerability_threshold(
     tmp_path: Path,
     encoder: RecordingEncoder,

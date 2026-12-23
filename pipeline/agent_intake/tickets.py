@@ -58,6 +58,13 @@ class TicketRecord(BaseModel):
     summary: str
     draft: str
     escalation_reason: str | None = None
+    status: str = "open"
+
+
+class ResolveTicketArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
 
 
 class CreateTicketResult(TicketRecord):
@@ -137,10 +144,18 @@ class TicketRepository:
                     entities_json TEXT NOT NULL,
                     summary TEXT NOT NULL,
                     draft TEXT NOT NULL,
-                    escalation_reason TEXT
+                    escalation_reason TEXT,
+                    status TEXT NOT NULL DEFAULT 'open'
                 )
                 """
             )
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(tickets)").fetchall()
+            }
+            if "status" not in columns:
+                connection.execute(
+                    "ALTER TABLE tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'open'"
+                )
 
     def create(self, arguments: TicketCreate) -> tuple[TicketRecord, bool]:
         with closing(connect_database(self.path)) as connection, connection:
@@ -165,8 +180,8 @@ class TicketRepository:
                     """
                     INSERT INTO tickets (
                         ticket_id, request_id, client_id, product, queue, priority,
-                        entities_json, summary, draft, escalation_reason
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                        entities_json, summary, draft, escalation_reason, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     """,
                     (
                         str(record.ticket_id),
@@ -178,6 +193,7 @@ class TicketRepository:
                         json.dumps(record.entities, ensure_ascii=False, sort_keys=True),
                         record.summary,
                         record.draft,
+                        record.status,
                     ),
                 )
                 return record, True
@@ -224,6 +240,20 @@ class TicketRepository:
             ).fetchone()
             return self._to_record(row)
 
+    def resolve(self, request_id: UUID, status: str = "auto-resolved") -> TicketRecord:
+        with closing(connect_database(self.path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "UPDATE tickets SET status = ? WHERE request_id = ?",
+                (status, str(request_id)),
+            )
+            if cursor.rowcount == 0:
+                raise TicketNotFound
+            row = connection.execute(
+                "SELECT * FROM tickets WHERE request_id = ?", (str(request_id),)
+            ).fetchone()
+            return self._to_record(row)
+
     def get(self, request_id: UUID) -> TicketRecord:
         with closing(connect_database(self.path)) as connection:
             row = connection.execute(
@@ -246,7 +276,8 @@ class TicketRepository:
             summary,
             draft,
             escalation_reason,
-        ) = row
+        ) = row[:10]
+        status = str(row[10]) if len(row) > 10 else "open"
         return TicketRecord(
             ticket_id=UUID(str(ticket_id)),
             request_id=UUID(str(request_id)),
@@ -258,6 +289,7 @@ class TicketRepository:
             summary=str(summary),
             draft=str(draft),
             escalation_reason=str(escalation_reason) if escalation_reason is not None else None,
+            status=status,
         )
 
 
@@ -279,6 +311,11 @@ class TicketTools:
             TicketRecord,
             self._escalate,
         )
+        self.resolve_ticket = Tool[ResolveTicketArguments, TicketRecord](
+            ResolveTicketArguments,
+            TicketRecord,
+            self._resolve,
+        )
 
     def _create(self, arguments: CreateTicketArguments) -> Mapping[str, object]:
         record, created = self.repository.create(arguments)
@@ -297,4 +334,8 @@ class TicketTools:
             draft=arguments.draft,
         )
         record = self.repository.escalate(arguments.request_id, request)
+        return record.model_dump(mode="python")
+
+    def _resolve(self, arguments: ResolveTicketArguments) -> Mapping[str, object]:
+        record = self.repository.resolve(arguments.request_id)
         return record.model_dump(mode="python")
