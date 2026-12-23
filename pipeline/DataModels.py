@@ -208,6 +208,7 @@ class AgentState(BaseModel):
     retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
     ticket_id: UUID | None = None
     ticket_queue: str | None = None
+    ticket_status: str | None = None
     decision: str
     reasons: list[str]
     stage: Stage = Stage.INTAKE
