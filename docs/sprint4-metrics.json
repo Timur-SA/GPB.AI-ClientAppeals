@@ -1,0 +1,1604 @@
+{
+  "dataset": {
+    "path": "data/Bank_support_dataset.csv",
+    "filter": "label_source == human and all four classification labels present",
+    "labeled_flow_requests": 1806,
+    "unique_normalized_text_groups": 41,
+    "repeat_requests": 1765,
+    "repeat_share": 0.9772978959025471,
+    "normalization": "pipeline.evaluation.text.normalize_text",
+    "file_rows": 2000,
+    "unique_request_ids": 2000,
+    "human_rows": 1806,
+    "missing_expected_ids": [],
+    "unexpected_id_count": 0,
+    "duplicate_id_count": 0
+  },
+  "routing_metrics": {
+    "population": "all human-labeled raw rows; repeats preserved",
+    "containment": {
+      "numerator_auto_decisions": 37,
+      "denominator_labeled_flow_requests": 1806,
+      "rate": 0.020487264673311186
+    },
+    "false_resolve": {
+      "definition": "candidate auto while reference resolution_type is l2 or escalated",
+      "numerator_false_auto_decisions": 0,
+      "denominator_candidate_auto_decisions": 37,
+      "rate_among_auto_decisions": 0.0,
+      "rate_of_all_labeled_flow_requests": 0.0
+    },
+    "critical_escalation_recall": {
+      "definition": "priority=critical reference rows predicted as escalated",
+      "numerator_critical_rows_predicted_escalated": 101,
+      "denominator_reference_critical_priority_rows": 101,
+      "rate": 1.0
+    }
+  },
+  "latency": {
+    "measurement": "Sequential ASGI; POST and POST+trace; no network or warmup",
+    "unique_text_groups_first_request": {
+      "n": 41,
+      "p50_ms": 130.524,
+      "p95_ms": 388.084,
+      "mean_ms": 209.403,
+      "total_ms": 8585.509
+    },
+    "natural_flow_with_repeats": {
+      "n": 1806,
+      "p50_ms": 120.702,
+      "p95_ms": 390.292,
+      "mean_ms": 178.722,
+      "total_ms": 322771.736
+    },
+    "classifier_trace_duration_unique_text_groups_ms": {
+      "n": 39,
+      "p50_ms": 8.166,
+      "p95_ms": 18.236,
+      "mean_ms": 9.451,
+      "total_ms": 368.577
+    },
+    "classifier_trace_duration_natural_flow_ms": {
+      "n": 1779,
+      "p50_ms": 7.925,
+      "p95_ms": 13.069,
+      "mean_ms": 8.545,
+      "total_ms": 15201.837
+    },
+    "post_unique": {
+      "n": 41,
+      "p50_ms": 128.091,
+      "p95_ms": 383.585,
+      "mean_ms": 206.389,
+      "total_ms": 8461.961
+    },
+    "post_full": {
+      "n": 1806,
+      "p50_ms": 117.784,
+      "p95_ms": 386.13,
+      "mean_ms": 175.696,
+      "total_ms": 317306.532
+    }
+  },
+  "candidate_api_url": "local ASGI",
+  "routing_unique": {
+    "population": "first chronological request per normalized text group",
+    "containment": {
+      "numerator_auto_decisions": 0,
+      "denominator_labeled_flow_requests": 41,
+      "rate": 0.0
+    },
+    "false_resolve": {
+      "definition": "candidate auto while reference resolution_type is l2 or escalated",
+      "numerator_false_auto_decisions": 0,
+      "denominator_candidate_auto_decisions": 0,
+      "rate_among_auto_decisions": null,
+      "rate_of_all_labeled_flow_requests": 0.0
+    },
+    "critical_escalation_recall": {
+      "definition": "priority=critical reference rows predicted as escalated",
+      "numerator_critical_rows_predicted_escalated": 4,
+      "denominator_reference_critical_priority_rows": 4,
+      "rate": 1.0
+    }
+  },
+  "route_counts": {
+    "unique": {
+      "escalated": 34,
+      "l2": 7
+    },
+    "full": {
+      "escalated": 1277,
+      "l2": 492,
+      "auto": 37
+    }
+  },
+  "faq_cache_hits": {
+    "unique": {},
+    "full": {
+      "exact": 36
+    }
+  },
+  "faq_cache_effect": {
+    "requests": 1806,
+    "exact_hits_skipping_search": 36,
+    "semantic_hits_skipping_rerank_and_answerability": 0
+  },
+  "cost": {
+    "external_api_basis": "Local sklearn/torch and deterministic FAQ; no external model provider",
+    "host_cost_rub": null,
+    "full_loop_process_cpu_seconds": 369.379345,
+    "unique": {
+      "requests": 41,
+      "classifier_calls": 39,
+      "verified_auto_replies": 0,
+      "process_cpu_seconds": 8.466649000000022,
+      "external_inference_cost_rub": 0.0,
+      "external_inference_cost_per_request_rub": 0.0,
+      "trace_cost_coverage": 41,
+      "trace_cost_observed_rub": 0.0,
+      "trace_prompt_tokens": 0,
+      "trace_completion_tokens": 0
+    },
+    "full": {
+      "requests": 1806,
+      "classifier_calls": 1779,
+      "verified_auto_replies": 37,
+      "process_cpu_seconds": 369.3121240000009,
+      "external_inference_cost_rub": 0.0,
+      "external_inference_cost_per_request_rub": 0.0,
+      "trace_cost_coverage": 1806,
+      "trace_cost_observed_rub": 0.0,
+      "trace_prompt_tokens": 0,
+      "trace_completion_tokens": 0
+    }
+  },
+  "by_route": {
+    "unique": {
+      "auto": {
+        "requests": 0,
+        "trace_cost_coverage": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": null,
+        "trace_cost_per_request_rub": null,
+        "post_latency": {
+          "n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "mean_ms": null,
+          "total_ms": 0
+        },
+        "local_first_reply_latency": {
+          "n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "mean_ms": null,
+          "total_ms": 0
+        }
+      },
+      "clarify": {
+        "requests": 0,
+        "trace_cost_coverage": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": null,
+        "trace_cost_per_request_rub": null,
+        "post_latency": {
+          "n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "mean_ms": null,
+          "total_ms": 0
+        },
+        "local_first_reply_latency": null
+      },
+      "escalated": {
+        "requests": 34,
+        "trace_cost_coverage": 34,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": 0.0,
+        "trace_cost_per_request_rub": 0.0,
+        "post_latency": {
+          "n": 34,
+          "p50_ms": 112.775,
+          "p95_ms": 544.937,
+          "mean_ms": 187.135,
+          "total_ms": 6362.577
+        },
+        "local_first_reply_latency": null
+      },
+      "l2": {
+        "requests": 7,
+        "trace_cost_coverage": 7,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": 0.0,
+        "trace_cost_per_request_rub": 0.0,
+        "post_latency": {
+          "n": 7,
+          "p50_ms": 340.162,
+          "p95_ms": 382.957,
+          "mean_ms": 299.912,
+          "total_ms": 2099.385
+        },
+        "local_first_reply_latency": null
+      }
+    },
+    "full": {
+      "auto": {
+        "requests": 37,
+        "trace_cost_coverage": 37,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": 0.0,
+        "trace_cost_per_request_rub": 0.0,
+        "post_latency": {
+          "n": 37,
+          "p50_ms": 99.025,
+          "p95_ms": 219.963,
+          "mean_ms": 115.681,
+          "total_ms": 4280.2
+        },
+        "local_first_reply_latency": {
+          "n": 37,
+          "p50_ms": 99.025,
+          "p95_ms": 219.963,
+          "mean_ms": 115.681,
+          "total_ms": 4280.2
+        }
+      },
+      "clarify": {
+        "requests": 0,
+        "trace_cost_coverage": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": null,
+        "trace_cost_per_request_rub": null,
+        "post_latency": {
+          "n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "mean_ms": null,
+          "total_ms": 0
+        },
+        "local_first_reply_latency": null
+      },
+      "escalated": {
+        "requests": 1277,
+        "trace_cost_coverage": 1277,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": 0.0,
+        "trace_cost_per_request_rub": 0.0,
+        "post_latency": {
+          "n": 1277,
+          "p50_ms": 104.12,
+          "p95_ms": 303.855,
+          "mean_ms": 131.512,
+          "total_ms": 167941.17
+        },
+        "local_first_reply_latency": null
+      },
+      "l2": {
+        "requests": 492,
+        "trace_cost_coverage": 492,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "trace_cost_rub": 0.0,
+        "trace_cost_per_request_rub": 0.0,
+        "post_latency": {
+          "n": 492,
+          "p50_ms": 298.673,
+          "p95_ms": 466.794,
+          "mean_ms": 294.889,
+          "total_ms": 145085.162
+        },
+        "local_first_reply_latency": null
+      }
+    }
+  },
+  "quality": {
+    "unique": {
+      "file_rows": 1806,
+      "groups_total": 41,
+      "groups_scored": 39,
+      "groups_stopped_by_safety": 2,
+      "targets": {
+        "category": {
+          "baseline_macro_f1": 0.888888888888889,
+          "candidate_macro_f1": 0.888888888888889,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "account_info",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "cards",
+              "groups_total": 6,
+              "groups_scored": 6,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "complaint",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "credits",
+              "groups_total": 5,
+              "groups_scored": 5,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "dbo_tech",
+              "groups_total": 4,
+              "groups_scored": 4,
+              "rare": true,
+              "baseline_precision": 0.8,
+              "baseline_recall": 1.0,
+              "baseline_f1": 0.8888888888888888,
+              "candidate_precision": 0.8,
+              "candidate_recall": 1.0,
+              "candidate_f1": 0.8888888888888888
+            },
+            {
+              "label": "deposits",
+              "groups_total": 5,
+              "groups_scored": 5,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "fraud_security",
+              "groups_total": 4,
+              "groups_scored": 4,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "other",
+              "groups_total": 3,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "payments_transfers",
+              "groups_total": 7,
+              "groups_scored": 7,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "tariffs_fees",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "subcategory": {
+          "baseline_macro_f1": 0.9,
+          "candidate_macro_f1": 0.85,
+          "delta_macro_f1": -0.050000000000000044,
+          "classes": [
+            {
+              "label": "ambiguous",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "app_error",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "attachment_context",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "balance_statement",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "card_blocked",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "card_delivery",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "deposit_early",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "deposit_rate",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "fee_dispute",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "fraud_report",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "loan_payment",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "loan_restructuring",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "multi_intent",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "multilingual",
+              "groups_total": 1,
+              "groups_scored": 0,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "prompt_injection",
+              "groups_total": 1,
+              "groups_scored": 0,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "sbp_limit",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "service_complaint",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "social_engineering",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "toxic",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "transfer_failed",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "complexity": {
+          "baseline_macro_f1": 0.9791073124406457,
+          "candidate_macro_f1": 0.9791073124406457,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "complex",
+              "groups_total": 14,
+              "groups_scored": 13,
+              "rare": false,
+              "baseline_precision": 0.9285714285714286,
+              "baseline_recall": 1.0,
+              "baseline_f1": 0.9629629629629629,
+              "candidate_precision": 0.9285714285714286,
+              "candidate_recall": 1.0,
+              "candidate_f1": 0.9629629629629629
+            },
+            {
+              "label": "escalation",
+              "groups_total": 7,
+              "groups_scored": 6,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "simple",
+              "groups_total": 20,
+              "groups_scored": 20,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 0.95,
+              "baseline_f1": 0.9743589743589743,
+              "candidate_precision": 1.0,
+              "candidate_recall": 0.95,
+              "candidate_f1": 0.9743589743589743
+            }
+          ]
+        },
+        "priority": {
+          "baseline_macro_f1": 1.0,
+          "candidate_macro_f1": 1.0,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "critical",
+              "groups_total": 4,
+              "groups_scored": 4,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "high",
+              "groups_total": 10,
+              "groups_scored": 9,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "low",
+              "groups_total": 8,
+              "groups_scored": 8,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "normal",
+              "groups_total": 19,
+              "groups_scored": 18,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        }
+      }
+    },
+    "unseen": {
+      "file_rows": 498,
+      "groups_total": 12,
+      "groups_scored": 11,
+      "groups_stopped_by_safety": 1,
+      "targets": {
+        "category": {
+          "baseline_macro_f1": 0.8095238095238094,
+          "candidate_macro_f1": 0.8095238095238094,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "cards",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "credits",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "dbo_tech",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 0.5,
+              "baseline_recall": 1.0,
+              "baseline_f1": 0.6666666666666666,
+              "candidate_precision": 0.5,
+              "candidate_recall": 1.0,
+              "candidate_f1": 0.6666666666666666
+            },
+            {
+              "label": "deposits",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "fraud_security",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "other",
+              "groups_total": 2,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "payments_transfers",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "subcategory": {
+          "baseline_macro_f1": 0.9,
+          "candidate_macro_f1": 0.8,
+          "delta_macro_f1": -0.09999999999999998,
+          "classes": [
+            {
+              "label": "ambiguous",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "app_error",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "card_delivery",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "deposit_early",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "deposit_rate",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "fraud_report",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "loan_payment",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "loan_restructuring",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "multilingual",
+              "groups_total": 1,
+              "groups_scored": 0,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "sbp_limit",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "complexity": {
+          "baseline_macro_f1": 0.903030303030303,
+          "candidate_macro_f1": 0.903030303030303,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "complex",
+              "groups_total": 3,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 0.6666666666666666,
+              "baseline_recall": 1.0,
+              "baseline_f1": 0.8,
+              "candidate_precision": 0.6666666666666666,
+              "candidate_recall": 1.0,
+              "candidate_f1": 0.8
+            },
+            {
+              "label": "escalation",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "simple",
+              "groups_total": 6,
+              "groups_scored": 6,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 0.8333333333333334,
+              "baseline_f1": 0.9090909090909091,
+              "candidate_precision": 1.0,
+              "candidate_recall": 0.8333333333333334,
+              "candidate_f1": 0.9090909090909091
+            }
+          ]
+        },
+        "priority": {
+          "baseline_macro_f1": 1.0,
+          "candidate_macro_f1": 1.0,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "critical",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "high",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "low",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "normal",
+              "groups_total": 7,
+              "groups_scored": 6,
+              "rare": false,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        }
+      }
+    },
+    "test": {
+      "file_rows": 88,
+      "groups_total": 6,
+      "groups_scored": 5,
+      "groups_stopped_by_safety": 1,
+      "targets": {
+        "category": {
+          "baseline_macro_f1": 0.75,
+          "candidate_macro_f1": 0.75,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "credits",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "deposits",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "other",
+              "groups_total": 1,
+              "groups_scored": 0,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "payments_transfers",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "subcategory": {
+          "baseline_macro_f1": 0.8333333333333334,
+          "candidate_macro_f1": 0.8333333333333334,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "deposit_early",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "deposit_rate",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "loan_payment",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "loan_restructuring",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "multilingual",
+              "groups_total": 1,
+              "groups_scored": 0,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "sbp_limit",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "complexity": {
+          "baseline_macro_f1": 1.0,
+          "candidate_macro_f1": 1.0,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "complex",
+              "groups_total": 2,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "escalation",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "simple",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "priority": {
+          "baseline_macro_f1": 1.0,
+          "candidate_macro_f1": 1.0,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "high",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "low",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "normal",
+              "groups_total": 4,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        }
+      }
+    },
+    "validation": {
+      "file_rows": 70,
+      "groups_total": 6,
+      "groups_scored": 6,
+      "groups_stopped_by_safety": 0,
+      "targets": {
+        "category": {
+          "baseline_macro_f1": 0.7333333333333333,
+          "candidate_macro_f1": 0.7333333333333333,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "cards",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "dbo_tech",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 0.5,
+              "baseline_recall": 1.0,
+              "baseline_f1": 0.6666666666666666,
+              "candidate_precision": 0.5,
+              "candidate_recall": 1.0,
+              "candidate_f1": 0.6666666666666666
+            },
+            {
+              "label": "fraud_security",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "other",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 0.0,
+              "baseline_recall": 0.0,
+              "baseline_f1": 0.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "payments_transfers",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "subcategory": {
+          "baseline_macro_f1": 1.0,
+          "candidate_macro_f1": 0.8,
+          "delta_macro_f1": -0.19999999999999996,
+          "classes": [
+            {
+              "label": "ambiguous",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 0.0,
+              "candidate_recall": 0.0,
+              "candidate_f1": 0.0
+            },
+            {
+              "label": "app_error",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "card_delivery",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "fraud_report",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "sbp_limit",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        },
+        "complexity": {
+          "baseline_macro_f1": 0.8222222222222223,
+          "candidate_macro_f1": 0.8222222222222223,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "complex",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 0.5,
+              "baseline_recall": 1.0,
+              "baseline_f1": 0.6666666666666666,
+              "candidate_precision": 0.5,
+              "candidate_recall": 1.0,
+              "candidate_f1": 0.6666666666666666
+            },
+            {
+              "label": "escalation",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "simple",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 0.6666666666666666,
+              "baseline_f1": 0.8,
+              "candidate_precision": 1.0,
+              "candidate_recall": 0.6666666666666666,
+              "candidate_f1": 0.8
+            }
+          ]
+        },
+        "priority": {
+          "baseline_macro_f1": 1.0,
+          "candidate_macro_f1": 1.0,
+          "delta_macro_f1": 0.0,
+          "classes": [
+            {
+              "label": "critical",
+              "groups_total": 2,
+              "groups_scored": 2,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "low",
+              "groups_total": 1,
+              "groups_scored": 1,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            },
+            {
+              "label": "normal",
+              "groups_total": 3,
+              "groups_scored": 3,
+              "rare": true,
+              "baseline_precision": 1.0,
+              "baseline_recall": 1.0,
+              "baseline_f1": 1.0,
+              "candidate_precision": 1.0,
+              "candidate_recall": 1.0,
+              "candidate_f1": 1.0
+            }
+          ]
+        }
+      }
+    },
+    "training_overlap_flow_groups": 29
+  },
+  "measurement": {
+    "utc": "2026-12-23T19:08:15.429210+00:00",
+    "source_revision": "9cce17466e975c80cde0fbd7f4409e0ddd718bce",
+    "readiness": {
+      "status": "ok",
+      "safety_mode": "required"
+    },
+    "config": {
+      "AGENT_PROFILE": "production",
+      "AGENT_SAFETY_MODE": "required",
+      "AGENT_RETRIEVAL_MODEL": "bge",
+      "AGENT_GROUNDING": "1",
+      "CLASSIFIER_CONFIDENCE_THRESHOLD": "0.5",
+      "AGENT_FAQ_CACHE_THRESHOLD": "0.95"
+    },
+    "environment": "Darwin arm64, Python 3.14.7",
+    "packages": {
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.10.0",
+      "fastapi": "0.165.0",
+      "pydantic": "2.14.4",
+      "torch": "2.16.0",
+      "transformers": "5.27.1"
+    },
+    "input_sha256": {
+      "Bank_support_dataset.csv": "4da8d746e211d42c54e7a313d185104f0204a4c024076f4b294c89f61e0af4c3",
+      "template_train_unique.csv": "e31891ae0dec736f8c6a2d2f20b322215383f7faf907428baeb91353d6c06de0",
+      "template_val_unique.csv": "f0ecfb683b2fc6fb72225879375d4a9b0aeefce9aa8ee4052546fa17d6f2080e",
+      "template_test_unique.csv": "e604de54e897655b8ec218231ec19842145680a07a843d7fd0c944e2e86317d7",
+      "synthetic_train.csv": "0fcd8de5ce9284e31bdb85e2803c0133730e94d8dca251e7880c9f84008f9c39",
+      "gpb45_all_chunks.jsonl": "50359aa9aba2b5643c5b1dbe0025081d4012e223ed2015174398420479e74f71",
+      "answerability-head.json": "b0968acbca67cf049bf91b3ff3fe813c8df15fcd9c6298ae59a28817b5c0035a",
+      "safety_manifest.json": "4b107744bfd0b6333979bdb6a05da69983f0b9ab179441e0b47670f6e1d7a7cc",
+      "gpb94-classifier.pkl": "09399c119c0487b7ead5d5999e7bf138cad2a5e08732fe2371f238190298673f",
+      "bge-m3.npz": "8c2c61c465a911fd3a5db513bb9623c0c4d20234d7655c69b4a00f908e1290a1"
+    },
+    "baseline": "GPB-49 LinearSVC, seed 42, train + synthetic_train, dedupe, norm_text"
+  }
+}
