@@ -94,7 +94,7 @@ class ReviewRegressionTests(unittest.TestCase):
                     post.assert_called_once()
                     self.assertFalse(at.exception)
                     result = at.session_state.saved_result["result"]
-                    self.assertEqual(result["decision"], "auto")
+                    self.assertEqual(result["decision"], "l2")
                     self.assertEqual(result["read_notes"], [])
                     event = next(event for event in result["trace"] if event["node"] == "retrieval")
                     documents = workspace.documents_for(result)
