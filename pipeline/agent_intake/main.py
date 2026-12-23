@@ -74,12 +74,13 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         artifact = os.environ.get("CLASSIFIER_ARTIFACT")
         if (
             not artifact
-            or os.environ.get("AGENT_RETRIEVAL_MODEL") != "bge"
+            or os.environ.get("AGENT_RETRIEVAL_MODEL") not in {"bge", "user2"}
             or os.environ.get("AGENT_GROUNDING", "1") != "1"
             or os.environ.get("AGENT_SAFETY_MODE", "required") != "required"
         ):
             raise ValueError(
-                "Для рабочего профиля необходимы классификатор, BGE, проверка опоры и ML-безопасность"
+                "Для рабочего профиля необходимы классификатор, BGE или USER2, "
+                "проверка опоры и ML-безопасность"
             )
         classifier = SklearnClassifier(Path(artifact))
     retrieval = None
@@ -94,7 +95,9 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         # Старые запуски с одним AGENT_RETRIEVAL_INDEX используют индекс E5-small.
         name = model_name or "small"
         if name not in INDEX_PATHS:
-            raise ValueError(f"Неизвестная модель поиска {name!r}. Доступны small и bge.")
+            raise ValueError(
+                f"Неизвестная модель поиска {name!r}. Доступны {', '.join(INDEX_PATHS)}."
+            )
         path = Path(index_path) if index_path else INDEX_PATHS[name]
         if not path.is_file():
             raise ValueError(f"Индекс {path} не найден. Соберите его для модели {name}.")
