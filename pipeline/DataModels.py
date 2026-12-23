@@ -205,6 +205,8 @@ class AgentState(BaseModel):
     answer: VerifiedAnswer | None = Field(default=None, repr=False)
     reply_verified: bool = False
     reply_sent: bool = False
+    cache_hit: bool = False
+    cache_layer: str | None = None
     retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
     ticket_id: UUID | None = None
     ticket_queue: str | None = None
