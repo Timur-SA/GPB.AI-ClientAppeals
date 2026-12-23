@@ -265,14 +265,14 @@ def test_multi_intent_and_attachment_context_force_l2(
     assert resolve(state) is Stage.L2
 
 
-def test_single_intent_simple_request_stays_auto() -> None:
+def test_single_intent_simple_request_without_verified_source_goes_to_l2() -> None:
     state = make_state(
         "Где посмотреть перевод?",
         classification_value=classification("payments_transfers", "transfer_failed"),
     ).model_copy(update={"stage": Stage.CLASSIFICATION})
 
     assert requires_l2(state) is False
-    assert resolve(state) is Stage.AUTO
+    assert resolve(state) is Stage.L2
 
 
 def test_restructuring_request_is_financial_escalation() -> None:

@@ -1,6 +1,7 @@
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from pipeline.agent_intake.delivery import ReplySender, send_reply_tool
 from pipeline.agent_intake.history import SQLiteHistory
 from pipeline.agent_intake.ml_safety import configured_runtime
 from pipeline.agent_intake.tickets import TicketRepository, TicketTools
@@ -61,6 +62,8 @@ def build_graph(
     if (reranker is None) != (answerability is None):
         raise ValueError("Реранкер и проверка опоры должны быть настроены вместе")
     ticket_tools = TicketTools(tickets)
+    reply_sender = ReplySender(tickets.path)
+    reply_sender.initialize()
     tools: dict[str, Tool[Any, Any]] = {
         "prepare_text": PREPARE_TEXT,
         "detect_safety_issues": safety_tool(configured_runtime()),
@@ -69,6 +72,8 @@ def build_graph(
         "create_ticket": ticket_tools.create_ticket,
         "route_ticket": ticket_tools.route_ticket,
         "escalate_to_human": ticket_tools.escalate_to_human,
+        "send_reply": send_reply_tool(reply_sender),
+        "resolve_ticket": ticket_tools.resolve_ticket,
     }
     if retrieval is not None:
         tools["search_knowledge_base"] = search_tool(
