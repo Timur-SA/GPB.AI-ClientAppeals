@@ -263,6 +263,7 @@ class RetrievalNode:
                         category=state.classification.category,
                         chunk=candidate.chunk,
                         answer=answer,
+                        classification=state.classification,
                         vector=result.query_vector,
                         encoder_identity=result.encoder_identity,
                     )
