@@ -11,6 +11,7 @@ from pipeline.DataModels import (
     IncomingRequest,
 )
 from pipeline.orchestrator.tools import ToolBox
+from pipeline.orchestrator.trace_input import anonymized_trace_text
 from pydantic import JsonValue, ValidationError
 
 
@@ -99,4 +100,9 @@ class IntakeNode:
             "history_turns": len(state.history),
             "text_length": len(state.text_model),
             "processing_degraded": state.intake_degraded,
+            "input_snapshot": {
+                "format": "banking_text_v1",
+                "text": anonymized_trace_text(state.text_model),
+                "available": not state.intake_degraded,
+            },
         }

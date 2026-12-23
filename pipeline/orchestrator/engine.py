@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from time import perf_counter
 from typing import Protocol
 
@@ -16,6 +17,7 @@ from pipeline.DataModels import (
     TraceEvent,
     TraceStatus,
 )
+from pipeline.orchestrator.costs import capture_external_costs, external_cost_details
 from pipeline.orchestrator.tools import capture_tool_calls
 from pydantic import JsonValue
 
@@ -82,18 +84,18 @@ class Graph:
             started_at = self.clock()
             started = perf_counter()
 
-            try:
-                with capture_tool_calls() as calls:
+            with capture_tool_calls() as calls, capture_external_costs() as costs:
+                try:
                     updated = node(current)
-            except RequestConflict, ThreadNotFound:
-                raise
-            except Exception as error:
-                current = self._recover(
-                    current, started_at, (perf_counter() - started) * 1000, error, calls
-                )
-                if save_checkpoint is not None:
-                    save_checkpoint(current, current.stage)
-                continue
+                except RequestConflict, ThreadNotFound:
+                    raise
+                except Exception as error:
+                    current = self._recover(
+                        current, started_at, (perf_counter() - started) * 1000, error, calls, costs
+                    )
+                    if save_checkpoint is not None:
+                        save_checkpoint(current, current.stage)
+                    continue
 
             duration_ms = (perf_counter() - started) * 1000
             if not isinstance(updated, AgentState):
@@ -113,7 +115,7 @@ class Graph:
                 "decision": updated.decision,
                 "reasons": [*updated.reasons],
                 "tool_calls": calls,
-                "cost_rub": 0.0,
+                **external_cost_details(costs),
             }
             describe = getattr(node, "describe", None)
             if describe is not None:
@@ -153,6 +155,7 @@ class Graph:
         duration_ms: float,
         error: Exception,
         calls: list[JsonValue],
+        costs: list[Decimal | None],
     ) -> AgentState:
         if state.stage in {Stage.INTAKE, Stage.ESCALATED}:
             raise GraphExecutionError("intake or escalation node failed") from error
@@ -163,7 +166,11 @@ class Graph:
             started_at=started_at,
             duration_ms=round(duration_ms, 3),
             is_stub=self._is_stub(self.nodes[state.stage], state),
-            details={"error": type(error).__name__, "tool_calls": calls, "cost_rub": 0.0},
+            details={
+                "error": type(error).__name__,
+                "tool_calls": calls,
+                **external_cost_details(costs),
+            },
         )
         return state.model_copy(
             update={
