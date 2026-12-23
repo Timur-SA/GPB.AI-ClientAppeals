@@ -30,7 +30,7 @@ def test_false_resolve_uses_all_auto_as_denominator():
 
 
 def test_candidate_rejects_mismatched_trace():
-    row = {"request_id": "row", "norm_text": "example", "text": "Example"}
+    row: dict[str, object] = {"request_id": "row", "norm_text": "example", "text": "Example"}
     accepted = {"request_id": "request", "thread_id": "thread", "decision": "clarify"}
 
     def post(url, payload, token):
