@@ -228,8 +228,6 @@ def check_reply(
     source before finalizing AUTO.
     """
     try:
-        return _check(
-            answer, source, context, citation, toxicity, model_toxicity=model_toxicity
-        )
+        return _check(answer, source, context, citation, toxicity, model_toxicity=model_toxicity)
     except Exception:
         return GuardrailVerdict(GuardrailReason.SYSTEM_FALLBACK)
