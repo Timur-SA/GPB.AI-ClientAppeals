@@ -10,9 +10,9 @@ from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pipeline.DataModels import Complexity, Priority
-from pipeline.orchestrator.policy import escalation_cause
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .batch_profiles import BatchProfiles
 from .history import ThreadNotFound
 from .replies import client_reply
 from .schemas import IncomingMessage
@@ -20,13 +20,14 @@ from .service import IntakeService
 from .sessions import RequestConflict
 
 MAX_BATCH_RECORDS = 500
+MAX_BATCH_CHARACTERS = 1_000_000
 
 
 class BatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format: Literal["csv", "jsonl"]
-    content: str = Field(max_length=1_000_000, repr=False)
+    content: str = Field(max_length=MAX_BATCH_CHARACTERS, repr=False)
 
 
 class BatchItemResult(BaseModel):
@@ -55,8 +56,9 @@ class BatchResponse(BaseModel):
 
 
 class BatchProcessor:
-    def __init__(self, intake: IntakeService) -> None:
+    def __init__(self, intake: IntakeService, profiles: BatchProfiles | None = None) -> None:
         self.intake = intake
+        self.profiles = profiles
 
     def process(self, request: BatchRequest) -> BatchResponse:
         rows = (
@@ -163,7 +165,19 @@ class BatchProcessor:
                 error=f"Invalid fields: {', '.join(fields)}" if fields else "Invalid record",
             )
         try:
-            state = self.intake.accept(message)
+            profile = (
+                self.profiles.get(source_id, message.client_id)
+                if self.profiles is not None and isinstance(source_id, str)
+                else None
+            )
+            if self.profiles is not None and profile is None:
+                return BatchItemResult(
+                    line=line,
+                    status="rejected",
+                    request_id=source_id if isinstance(source_id, str) else None,
+                    error="Trusted profile not found for request and client",
+                )
+            state = self.intake.accept(message, batch_profile=profile)
         except (ThreadNotFound, RequestConflict) as error:
             detail = (
                 "Thread not found" if isinstance(error, ThreadNotFound) else "Request ID conflict"
@@ -175,7 +189,7 @@ class BatchProcessor:
                 error=detail,
             )
         classification = state.classification
-        cause = escalation_cause(state) if state.decision == "escalated" else None
+        cause = state.reasons[0] if state.decision == "escalated" else None
         return BatchItemResult(
             line=line,
             status="accepted",
@@ -186,7 +200,7 @@ class BatchProcessor:
             complexity=classification.complexity if classification else Complexity.ESCALATION,
             priority=classification.priority if classification else Priority.HIGH,
             reply=client_reply(state),
-            escalation_reason=cause.value if cause else None,
+            escalation_reason=cause,
             thread_id=state.thread_id,
             decision=state.decision,
             reasons=state.reasons,

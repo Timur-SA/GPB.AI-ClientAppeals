@@ -23,13 +23,21 @@ class InconsistentState(RuntimeError):
     pass
 
 
+def primary_escalation_reason(state: AgentState) -> EscalationReason:
+    if any(event.status is TraceStatus.ERROR for event in state.trace):
+        return EscalationReason.SYSTEM_FALLBACK
+    if state.safety is not None and state.safety.reasons:
+        return state.safety.reasons[0]
+    return escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
+
+
 def final_reasons(state: AgentState) -> list[str]:
     if state.decision == ResolutionType.ESCALATED.value:
-        if state.safety is not None and state.safety.reasons:
-            reasons = [reason.value for reason in state.safety.reasons]
-        else:
-            cause = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
-            reasons = [cause.value]
+        reasons = [primary_escalation_reason(state).value]
+        if state.safety is not None:
+            reasons.extend(
+                reason.value for reason in state.safety.reasons if reason.value not in reasons
+            )
     elif state.decision == ResolutionType.CLARIFY.value:
         reasons = ["clarification_required"]
     else:
@@ -109,7 +117,7 @@ def assert_consistent(
         if cause is None:
             if not recovered:
                 problems.append("escalated state has no escalation cause")
-        elif cause.value not in state.reasons:
+        elif not recovered and cause.value not in state.reasons:
             problems.append(f"escalation cause {cause.value} is missing in reasons")
         if state.safety is not None:
             detector_reasons = {reason.value for reason in state.safety.reasons}

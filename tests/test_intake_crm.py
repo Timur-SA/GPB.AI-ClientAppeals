@@ -31,16 +31,16 @@ def test_crm_timeout_is_marked_in_reasons_and_state(tmp_path: Path) -> None:
 
     state = service.accept(incoming_message())
 
-    assert state.decision == "auto"
+    assert state.decision == "escalated"
     assert state.crm_degraded is True
     assert state.crm_context is not None
     assert state.crm_context.is_enriched is False
-    assert state.reasons == ["request_validated", "crm_degraded"]
+    assert state.reasons == ["system_fallback", "crm_degraded"]
 
     assert state.thread_id is not None
     stored = history.get_l2_message(state.client_id, state.thread_id, state.request_id)
     assert stored is not None
-    assert stored.reasons == ["request_validated", "crm_degraded"]
+    assert stored.reasons == ["system_fallback", "crm_degraded"]
 
 
 def test_enriched_crm_context_does_not_add_degradation_reason(tmp_path: Path) -> None:

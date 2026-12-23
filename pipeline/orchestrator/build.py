@@ -2,6 +2,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pipeline.agent_intake.history import SQLiteHistory
+from pipeline.agent_intake.ml_safety import configured_runtime
 from pipeline.agent_intake.tickets import TicketRepository, TicketTools
 from pipeline.agent_intake.tools import PREPARE_TEXT, Tool
 from pipeline.classification.factory import default_classifier
@@ -21,10 +22,10 @@ from pipeline.orchestrator.nodes import (
 from pipeline.orchestrator.nodes.resolution import ClarifyNode
 from pipeline.orchestrator.policy import resolve
 from pipeline.orchestrator.tools import (
-    DETECT_SAFETY_ISSUES,
     ToolRegistry,
     classify_tool,
     enrich_client_tool,
+    safety_tool,
     search_tool,
 )
 from pipeline.retrieval.answerability import Answerability
@@ -54,6 +55,8 @@ def build_graph(
     retrieval_version: str = "1.0",
     reranker: Reranker | None = None,
     answerability: Answerability | None = None,
+    auto_enabled: bool = True,
+    safety_mode: str | None = None,
 ) -> Graph:
     if (reranker is not None or answerability is not None) and retrieval is None:
         raise ValueError("Для проверки источников нужен индекс поиска")
@@ -62,7 +65,7 @@ def build_graph(
     ticket_tools = TicketTools(tickets)
     tools: dict[str, Tool[Any, Any]] = {
         "prepare_text": PREPARE_TEXT,
-        "detect_safety_issues": DETECT_SAFETY_ISSUES,
+        "detect_safety_issues": safety_tool(configured_runtime(safety_mode)),
         "enrich_client_context": enrich_client_tool(crm),
         "classify_request": classify_tool(classifier or default_classifier()),
         "create_ticket": ticket_tools.create_ticket,
@@ -109,5 +112,7 @@ def build_graph(
     return Graph(
         nodes=nodes,
         edges=edges,
-        resolve=partial(resolve, retrieval_enabled=retrieval is not None),
+        resolve=partial(
+            resolve, retrieval_enabled=retrieval is not None, auto_enabled=auto_enabled
+        ),
     )

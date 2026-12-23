@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from queue import Empty, Queue
 
 from pipeline.DataModels import (
     ClientSegment,
@@ -25,6 +26,16 @@ class RetryPolicy:
     max_attempts: int = 3
     initial_backoff_seconds: float = 0.05
     max_backoff_seconds: float = 0.2
+    call_timeout_seconds: float = 0.5
+    total_timeout_seconds: float = 1.5
+
+    def __post_init__(self) -> None:
+        if self.max_attempts < 1:
+            raise ValueError("CRM requires at least one attempt")
+        if not 0 < self.call_timeout_seconds <= self.total_timeout_seconds:
+            raise ValueError("Invalid CRM time budget")
+        if not 0 <= self.initial_backoff_seconds <= self.max_backoff_seconds:
+            raise ValueError("Invalid CRM backoff")
 
 
 class CircuitBreaker:
@@ -81,6 +92,7 @@ class MockCRM:
         self.retry_policy = retry_policy or RetryPolicy()
         self.circuit_breaker = circuit_breaker or CircuitBreaker()
         self._sleep = sleep
+        self._workers = threading.BoundedSemaphore(8)
 
     @staticmethod
     def _mock_fetch(client_id: str) -> CRMClientContext:
@@ -122,17 +134,53 @@ class MockCRM:
             ],
         )
 
+    def _fetch_with_timeout(self, client_id: str, timeout: float) -> CRMClientContext:
+        if not self._workers.acquire(blocking=False):
+            raise TimeoutError("CRM workers are saturated")
+        result: Queue[CRMClientContext | Exception] = Queue(maxsize=1)
+
+        def fetch() -> None:
+            try:
+                context = self._fetcher(client_id)
+                result.put(context)
+            except Exception as error:
+                result.put(error)
+            finally:
+                self._workers.release()
+
+        try:
+            threading.Thread(target=fetch, name="crm-fetch", daemon=True).start()
+        except RuntimeError as error:
+            self._workers.release()
+            raise ConnectionError("CRM worker is unavailable") from error
+        try:
+            context = result.get(timeout=timeout)
+        except Empty as error:
+            raise TimeoutError("CRM call timed out") from error
+        if isinstance(context, Exception):
+            raise context
+        if context.client_id != client_id or not context.is_enriched:
+            raise ConnectionError("CRM returned no usable profile")
+        return context
+
     def get_context(self, client_id: str) -> tuple[CRMClientContext, bool]:
         delay = self.retry_policy.initial_backoff_seconds
+        deadline = time.monotonic() + self.retry_policy.total_timeout_seconds
         for attempt in range(self.retry_policy.max_attempts):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
                 self.circuit_breaker.before_call()
-                context = self._fetcher(client_id)
+                context = self._fetch_with_timeout(
+                    client_id, min(remaining, self.retry_policy.call_timeout_seconds)
+                )
             except CircuitOpenError:
                 break
             except TimeoutError, ConnectionError:
                 self.circuit_breaker.record_failure()
-                if attempt + 1 >= self.retry_policy.max_attempts:
+                remaining = deadline - time.monotonic()
+                if attempt + 1 >= self.retry_policy.max_attempts or remaining <= delay:
                     break
                 self._sleep(delay)
                 delay = min(delay * 2, self.retry_policy.max_backoff_seconds)
@@ -140,4 +188,9 @@ class MockCRM:
                 self.circuit_breaker.record_success()
                 return context, False
 
-        return CRMClientContext(client_id=client_id, is_enriched=False), True
+        return (
+            CRMClientContext(
+                client_id=client_id, client_segment=ClientSegment.UNKNOWN, is_enriched=False
+            ),
+            True,
+        )

@@ -20,6 +20,7 @@ class Channel(StrEnum):
 
 
 class ClientSegment(StrEnum):
+    UNKNOWN = "unknown"
     MASS = "mass"
     MASS_AFFLUENT = "mass_affluent"
     PREMIUM = "premium"
@@ -194,6 +195,7 @@ class AgentState(BaseModel):
     has_sensitive_data: bool = False
     intake_degraded: bool = False
     crm_context: CRMClientContext | None = None
+    batch_profile: CRMClientContext | None = Field(default=None, repr=False, exclude=True)
     crm_degraded: bool = False
     safety: SafetyVerdict | None = None
     classification: Classification | None = None

@@ -2,6 +2,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from pipeline.agent_intake.safety import attachment_texts_for
 from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.taxonomy import CATEGORIES
 from pipeline.DataModels import (
@@ -14,7 +15,7 @@ from pipeline.DataModels import (
 )
 from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
-from pipeline.orchestrator.routing_rules import requires_financial_review
+from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -25,7 +26,6 @@ CATEGORY_REASONS = {
     "credits": EscalationReason.FINANCIAL_ACTION,
     "payments_transfers": EscalationReason.FINANCIAL_ACTION,
 }
-FRAUD_MARKERS = ("мошен", "украл", "взлом", "потерял карт", "социальная инженерия")
 LEGAL_PATTERN = re.compile(
     r"\b(?:жалоб\w*|претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
     r"иск(?:а|у|ом|е|и|ов|ам|ами|ах)?|юрист\w*|угроз\w*|угрож\w*|"
@@ -38,24 +38,6 @@ ADVICE_PATTERN = re.compile(
     r"финансов\w* консультац\w*)",
     re.IGNORECASE,
 )
-FINANCIAL_ACTION_MARKERS = (
-    "верните",
-    "возврат",
-    "спишите",
-    "заблокируйте",
-    "разблокируйте",
-    "измените лимит",
-    "изменить лимит",
-    "увеличьте лимит",
-    "закройте вклад",
-    "закрыть вклад",
-    "переведите",
-    "оформите кредит",
-    "оформить кредит",
-    "измените персональные данные",
-)
-
-
 INTENT_GROUPS: dict[str, tuple[str, ...]] = {
     "cards": ("карт",),
     "payments": ("сбп", "перевод", "платеж", "платёж"),
@@ -88,10 +70,6 @@ class RoutingDecision:
 class RoutingRule:
     name: str
     decide: Callable[[AgentState], EscalationReason | None]
-
-
-def _contains(text: str, markers: tuple[str, ...]) -> bool:
-    return any(marker in text for marker in markers)
 
 
 def has_multiple_intents(text: str) -> bool:
@@ -139,11 +117,22 @@ def _safety_gate(state: AgentState) -> EscalationReason | None:
     return None
 
 
+def _risk_texts(state: AgentState) -> list[str]:
+    sources = _source_texts(state)
+    if len(sources) > 1:
+        return [*sources, " ".join(text.strip() for text in sources)]
+    return sources
+
+
+def _source_texts(state: AgentState) -> list[str]:
+    return [state.text_raw, *attachment_texts_for(state.attachments_meta)]
+
+
 def _fraud(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and classification.category == "fraud_security":
         return EscalationReason.FRAUD_OR_SECURITY
-    if _contains(state.text_raw.casefold(), FRAUD_MARKERS):
+    if any(requires_security_review(text) for text in _risk_texts(state)):
         return EscalationReason.FRAUD_OR_SECURITY
     return None
 
@@ -152,21 +141,19 @@ def _complaint_or_legal(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and classification.category == "complaint":
         return EscalationReason.COMPLAINT_OR_LEGAL
-    if LEGAL_PATTERN.search(state.text_raw):
+    if any(LEGAL_PATTERN.search(text) for text in _risk_texts(state)):
         return EscalationReason.COMPLAINT_OR_LEGAL
     return None
 
 
 def _financial_action(state: AgentState) -> EscalationReason | None:
-    if requires_financial_review(state.text_model) or _contains(
-        state.text_raw.casefold(), FINANCIAL_ACTION_MARKERS
-    ):
+    if any(requires_financial_review(text) for text in _risk_texts(state)):
         return EscalationReason.FINANCIAL_ACTION
     return None
 
 
 def _personal_advice(state: AgentState) -> EscalationReason | None:
-    if ADVICE_PATTERN.search(state.text_raw):
+    if any(ADVICE_PATTERN.search(text) for text in _risk_texts(state)):
         return EscalationReason.OUT_OF_DOMAIN
     return None
 
@@ -195,8 +182,12 @@ def _vip_segment(state: AgentState) -> EscalationReason | None:
     return None
 
 
+def _crm_unavailable(state: AgentState) -> EscalationReason | None:
+    return EscalationReason.SYSTEM_FALLBACK if state.crm_degraded else None
+
+
 def _large_amount(state: AgentState) -> EscalationReason | None:
-    if has_large_amount(state.text_raw):
+    if any(has_large_amount(text) for text in _source_texts(state)):
         return EscalationReason.VIP_OR_LARGE_AMOUNT
     return None
 
@@ -238,6 +229,7 @@ RULES: tuple[RoutingRule, ...] = (
     RoutingRule("fraud_or_security", _fraud),
     RoutingRule("complaint_or_legal", _complaint_or_legal),
     RoutingRule("financial_action", _financial_action),
+    RoutingRule("crm_unavailable", _crm_unavailable),
     RoutingRule("personal_advice", _personal_advice),
     RoutingRule("missing_classification", _missing_classification),
     RoutingRule("invalid_taxonomy", _invalid_taxonomy),
@@ -255,6 +247,8 @@ def evaluate_rules(state: AgentState) -> RoutingDecision | None:
     for rule in RULES:
         reason = rule.decide(state)
         if reason is not None:
+            if rule.name == "invalid_taxonomy" and (amount := _large_amount(state)) is not None:
+                return RoutingDecision(rule="large_amount", reason=amount)
             return RoutingDecision(rule=rule.name, reason=reason)
     return None
 
@@ -269,7 +263,9 @@ def escalation_rule(state: AgentState) -> str | None:
     return decision.rule if decision is not None else None
 
 
-def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
+def resolve(
+    state: AgentState, *, retrieval_enabled: bool = False, auto_enabled: bool = True
+) -> Stage:
     if state.stage is Stage.INTAKE:
         return Stage.CRM
     if state.stage is Stage.CRM:
@@ -295,4 +291,6 @@ def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    return Stage.AUTO if classification.complexity is Complexity.SIMPLE else Stage.L2
+    return (
+        Stage.AUTO if auto_enabled and classification.complexity is Complexity.SIMPLE else Stage.L2
+    )
