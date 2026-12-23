@@ -15,11 +15,14 @@ UUID и timestamp сохраняются в pending_submission до POST. Без
 ## Запуск
 
 ```sh
-uv sync --extra frontend
-AGENT_API_URL=http://127.0.0.1:8502/v1/messages uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+uv sync --locked --extra frontend
+uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-Откройте http://127.0.0.1:8501/. `AGENT_API_URL` по умолчанию указывает на `http://127.0.0.1:8502/v1/messages`. API запускается отдельно; нужна версия с чтением трассы и тикетов.
+Запустите API по инструкции в [README проекта](../README.md) и откройте
+http://127.0.0.1:8501/. UI по умолчанию использует
+`http://127.0.0.1:8000/v1/messages`. Если поменяли адрес API, задайте
+`AGENT_API_URL` перед запуском UI.
 
 ## Ввод и история
 
