@@ -6,7 +6,7 @@ from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.schemas import IncomingMessage
 from pipeline.agent_intake.sessions import Checkpoint, Sessions
 from pipeline.agent_intake.tickets import TicketRepository
-from pipeline.DataModels import PENDING_DECISION, AgentState, CRMClientContext
+from pipeline.DataModels import PENDING_DECISION, AgentState, CRMClientContext, Stage
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.engine import Graph
 from pipeline.orchestrator.finalize import assert_consistent, finalize
@@ -33,7 +33,11 @@ class IntakeService:
         self.traces = traces
         self.sessions = sessions
 
-    def accept(self, message: IncomingMessage) -> AgentState:
+    def accept(
+        self, message: IncomingMessage, *, batch_profile: CRMClientContext | None = None
+    ) -> AgentState:
+        if batch_profile is not None and batch_profile.client_id != message.client_id:
+            raise ValueError("Batch profile belongs to a different client")
         request_id = message.request_id or uuid4()
         state = AgentState(
             request_id=str(request_id),
@@ -46,6 +50,7 @@ class IntakeService:
             text_raw=message.text,
             text_model="",
             mask_map={},
+            batch_profile=batch_profile,
             decision=PENDING_DECISION,
             reasons=[],
         )
@@ -53,13 +58,42 @@ class IntakeService:
             return self._persist(finalize(self.graph.run(state)))
 
         canonical = message.model_copy(update={"request_id": request_id})
-        fingerprint = sha256(canonical.model_dump_json().encode("utf-8")).hexdigest()
+        fingerprint_data = canonical.model_dump_json()
+        if batch_profile is not None:
+            fingerprint_data += "\n" + batch_profile.model_dump_json()
+        fingerprint = sha256(fingerprint_data.encode("utf-8")).hexdigest()
         with self.sessions.lock(request_id):
             checkpoint, finished = self.sessions.open(request_id, message.client_id, fingerprint)
             if checkpoint is not None:
                 state = self._restore(state, checkpoint)
             if finished:
                 return state
+            # После перезапуска могли измениться режим проверки или модели.
+            # Повторяем проверку до продолжения незавершённых вычислений.
+            if checkpoint is not None and checkpoint.next_stage in {
+                Stage.CLASSIFICATION,
+                Stage.RETRIEVAL,
+                Stage.AUTO,
+                Stage.L2,
+                Stage.CLARIFY,
+            }:
+                state = state.model_copy(
+                    update={
+                        "stage": Stage.SAFETY,
+                        "safety": None,
+                        "classification": None,
+                        "resolved_question": None,
+                        "grounding": None,
+                        "clarification": None,
+                        "evidence_excerpt": None,
+                        "retrieved_chunks": [],
+                        "trace": [
+                            event
+                            for event in state.trace
+                            if event.node in {Stage.INTAKE, Stage.CRM}
+                        ],
+                    }
+                )
             if checkpoint is None or checkpoint.next_stage is not None:
                 state = self.graph.run(
                     state,
@@ -76,7 +110,7 @@ class IntakeService:
         )
         context = None
         if checkpoint.client_segment is not None:
-            context = CRMClientContext(
+            context = original.batch_profile or CRMClientContext(
                 client_id=original.client_id,
                 client_segment=checkpoint.client_segment,
                 is_enriched=not checkpoint.crm_degraded,

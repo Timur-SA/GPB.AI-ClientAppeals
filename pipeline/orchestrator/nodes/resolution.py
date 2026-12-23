@@ -3,10 +3,10 @@ from uuid import UUID
 
 from pipeline.agent_intake.replies import client_reply
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
-from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
+from pipeline.DataModels import AgentState, Priority, ResolutionType
 from pipeline.l2.briefing import L2Briefing, build_l2_briefing
-from pipeline.orchestrator.finalize import finalize
-from pipeline.orchestrator.policy import escalation_cause, escalation_rule
+from pipeline.orchestrator.finalize import finalize, primary_escalation_reason
+from pipeline.orchestrator.policy import escalation_rule
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
 
@@ -23,11 +23,6 @@ def _ticket_product(state: AgentState, briefing: L2Briefing | None = None) -> st
     else:
         category = state.classification.category if state.classification else "other"
     return CATEGORY_PRODUCTS.get(category, category)
-
-
-def _escalation_reason(state: AgentState) -> str:
-    cause = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
-    return cause.value
 
 
 def _ticket_summary(state: AgentState) -> str:
@@ -151,11 +146,12 @@ class EscalatedNode(_TicketNode):
                 "escalate_to_human",
                 {
                     "request_id": UUID(state.request_id),
-                    "reason": _escalation_reason(state),
+                    "reason": primary_escalation_reason(state).value,
                     "priority": (
                         state.classification.priority if state.classification else Priority.HIGH
                     ),
                     "entities": {
+                        "crm_degraded": state.crm_degraded,
                         "channel": state.channel.value,
                         "category": state.classification.category if state.classification else None,
                         "subcategory": state.classification.subcategory
