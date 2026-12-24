@@ -1,4 +1,4 @@
-"""Calibrated document admission using BGE-M3 and the MiniLM relevance logit."""
+"""Calibrated document admission using the query encoder and MiniLM relevance logit."""
 
 import json
 from math import exp, fsum, isfinite
@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .dense import Encoder
 
 DEFAULT_HEAD = Path(__file__).resolve().parents[2] / "data/rag/gpb58/answerability-head.json"
+USER2_HEAD = DEFAULT_HEAD.with_name("answerability-head-user2.json")
 
 
 class Answerability(Protocol):
@@ -79,6 +80,14 @@ class BGEAnswerability:
 
 def create_answerability(search_encoder: Encoder) -> BGEAnswerability:
     from .bge import BGEEncoder
+    from .dense import User2Encoder
 
+    if search_encoder.identity == User2Encoder.identity:
+        if not USER2_HEAD.is_file():
+            raise ValueError(
+                "Не найден артефакт проверки опоры для USER2. "
+                f"Соберите {USER2_HEAD.name} по data/rag/gpb58/README.md."
+            )
+        return BGEAnswerability(search_encoder, USER2_HEAD)
     encoder = search_encoder if search_encoder.identity == BGEEncoder.identity else BGEEncoder()
     return BGEAnswerability(encoder)
