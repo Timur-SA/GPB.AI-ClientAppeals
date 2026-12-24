@@ -31,7 +31,33 @@ AUTO_REPLIES = {
 }
 
 
+def _multi_intent_reply(state: AgentState) -> str:
+    answers: list[str] = []
+    for intent in state.intents:
+        if intent.decision == ResolutionType.AUTO and intent.answer is not None:
+            answers.append(intent.answer.text)
+        elif intent.decision == ResolutionType.CLARIFY:
+            answers.append(intent.clarification or "Уточните, пожалуйста, подробности обращения.")
+    escalated = any(intent.decision == ResolutionType.ESCALATED for intent in state.intents)
+    pending = any(intent.decision == ResolutionType.L2 for intent in state.intents)
+    if escalated:
+        note = "Вопросы, требующие проверки специалистом, переданы специалисту."
+    elif pending:
+        note = "Вопросы, требующие дополнительной проверки, переданы специалисту."
+    else:
+        note = ""
+    if answers:
+        return "\n\n".join([*answers, note] if note else answers)
+    if note:
+        return note
+    if state.clarification:
+        return state.clarification
+    return "Обращение принято и передано специалисту для проверки."
+
+
 def client_reply(state: AgentState) -> str:
+    if state.intents:
+        return _multi_intent_reply(state)
     if state.decision == ResolutionType.AUTO and state.classification is not None:
         if state.answer is not None:
             return state.answer.text

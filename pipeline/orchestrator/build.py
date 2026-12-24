@@ -17,11 +17,13 @@ from pipeline.orchestrator.nodes import (
     EscalatedNode,
     IntakeNode,
     L2Node,
+    MultiIntentNode,
     RetrievalNode,
     SafetyNode,
 )
 from pipeline.orchestrator.nodes.resolution import ClarifyNode
 from pipeline.orchestrator.policy import resolve
+from pipeline.orchestrator.splitting import Splitter, default_splitter
 from pipeline.orchestrator.tools import (
     ToolRegistry,
     classify_tool,
@@ -58,11 +60,13 @@ def build_graph(
     answerability: Answerability | None = None,
     auto_enabled: bool = True,
     safety_mode: str | None = None,
+    splitter: Splitter | None = None,
 ) -> Graph:
     if (reranker is not None or answerability is not None) and retrieval is None:
         raise ValueError("Для проверки источников нужен индекс поиска")
     if (reranker is None) != (answerability is None):
         raise ValueError("Реранкер и проверка опоры должны быть настроены вместе")
+    selected_splitter = splitter or default_splitter()
     ticket_tools = TicketTools(tickets)
     reply_sender = ReplySender(tickets.path)
     reply_sender.initialize()
@@ -102,22 +106,38 @@ def build_graph(
     }
     edges = EDGES.copy()
     if retrieval is not None:
-        nodes[Stage.RETRIEVAL] = RetrievalNode(
+        retrieval_node = RetrievalNode(
             registry.toolbox(RetrievalNode.name, RetrievalNode.allowed_tools),
             retrieval_version,
             reranker,
             answerability,
         )
+        nodes[Stage.RETRIEVAL] = retrieval_node
+        nodes[Stage.MULTI_INTENT] = MultiIntentNode(
+            registry.toolbox(MultiIntentNode.name, MultiIntentNode.allowed_tools),
+            retrieval_node,
+            selected_splitter,
+            auto_enabled=auto_enabled,
+        )
         edges[Stage.RETRIEVAL] = edges[Stage.CLASSIFICATION]
-        edges[Stage.CLASSIFICATION] = frozenset({Stage.RETRIEVAL, Stage.ESCALATED})
+        edges[Stage.CLASSIFICATION] = frozenset(
+            {Stage.RETRIEVAL, Stage.MULTI_INTENT, Stage.ESCALATED}
+        )
+        edges[Stage.MULTI_INTENT] = frozenset({Stage.AUTO, Stage.L2, Stage.ESCALATED})
     if reranker is not None:
         nodes[Stage.CLARIFY] = ClarifyNode()
         edges[Stage.CLARIFY] = frozenset()
         edges[Stage.RETRIEVAL] |= {Stage.CLARIFY}
+        if Stage.MULTI_INTENT in edges:
+            edges[Stage.MULTI_INTENT] |= {Stage.CLARIFY}
     return Graph(
         nodes=nodes,
         edges=edges,
         resolve=partial(
-            resolve, retrieval_enabled=retrieval is not None, auto_enabled=auto_enabled
+            resolve,
+            retrieval_enabled=retrieval is not None,
+            auto_enabled=auto_enabled,
+            clarify_enabled=reranker is not None,
+            splitter=selected_splitter,
         ),
     )

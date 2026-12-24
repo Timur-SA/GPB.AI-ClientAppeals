@@ -25,8 +25,18 @@ class InconsistentState(RuntimeError):
 
 def final_reasons(state: AgentState) -> list[str]:
     if state.decision == ResolutionType.ESCALATED.value:
-        reason = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
-        reasons = [reason.value]
+        cause = escalation_cause(state)
+        reasons: list[str] = [cause.value] if cause is not None else []
+        if state.intents:
+            for intent in state.intents:
+                if (
+                    intent.decision == ResolutionType.ESCALATED.value
+                    and intent.reasons
+                    and intent.reasons[0] not in reasons
+                ):
+                    reasons.append(intent.reasons[0])
+        if not reasons:
+            reasons = [EscalationReason.SYSTEM_FALLBACK.value]
         if state.safety is not None:
             reasons.extend(
                 reason.value for reason in state.safety.reasons if reason.value not in reasons
@@ -97,27 +107,55 @@ def assert_consistent(
         if cause is not None:
             problems.append(f"accepted state has escalation cause {cause.value}")
         if classification is not None and state.decision == ResolutionType.AUTO.value:
-            if classification.complexity is not Complexity.SIMPLE:
-                problems.append("auto decision is not simple")
-            if state.grounding != "supported" or state.answer is None:
-                problems.append("auto decision has no verified answer")
-            if not state.reply_verified:
-                problems.append("auto decision reply is not verified")
-            if not state.reply_sent:
-                problems.append("auto decision reply was not sent")
-            if len(state.retrieved_chunks) != 1 or not (
-                state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
-            ):
-                problems.append("auto decision requires exactly one allowed FAQ source")
-            if state.ticket_status != "auto-resolved":
-                problems.append("auto decision ticket is not auto-resolved")
+            if state.intents:
+                for intent in state.intents:
+                    if intent.decision != ResolutionType.AUTO.value:
+                        problems.append("multi-intent auto contains a non-auto intent")
+                    if intent.answer is None or intent.grounding != "supported":
+                        problems.append("multi-intent auto has no verified answer")
+                    if intent.classification is None:
+                        problems.append("multi-intent auto intent has no classification")
+                if any(
+                    len(intent.retrieved_chunks) != 1
+                    or not intent.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
+                    for intent in state.intents
+                ):
+                    problems.append("multi-intent auto requires allowed FAQ sources")
+                if not state.reply_verified:
+                    problems.append("auto decision reply is not verified")
+                if not state.reply_sent:
+                    problems.append("auto decision reply was not sent")
+                if not state.retrieved_chunks or any(
+                    not hit.chunk.chunk_id.startswith("faq-") for hit in state.retrieved_chunks
+                ):
+                    problems.append("multi-intent auto requires allowed FAQ sources")
+                if state.ticket_status != "auto-resolved":
+                    problems.append("auto decision ticket is not auto-resolved")
+            else:
+                if classification.complexity is not Complexity.SIMPLE:
+                    problems.append("auto decision is not simple")
+                if state.grounding != "supported" or state.answer is None:
+                    problems.append("auto decision has no verified answer")
+                if not state.reply_verified:
+                    problems.append("auto decision reply is not verified")
+                if not state.reply_sent:
+                    problems.append("auto decision reply was not sent")
+                if len(state.retrieved_chunks) != 1 or not (
+                    state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
+                ):
+                    problems.append("auto decision requires exactly one allowed FAQ source")
+                if state.ticket_status != "auto-resolved":
+                    problems.append("auto decision ticket is not auto-resolved")
     elif state.decision == ResolutionType.ESCALATED.value:
         cause = escalation_cause(state)
         recovered = EscalationReason.SYSTEM_FALLBACK.value in state.reasons and any(
             event.status is TraceStatus.ERROR for event in state.trace
         )
+        escalated_intent = any(
+            intent.decision == ResolutionType.ESCALATED.value for intent in state.intents
+        )
         if cause is None:
-            if not recovered:
+            if not recovered and not escalated_intent:
                 problems.append("escalated state has no escalation cause")
         elif not recovered and cause.value not in state.reasons:
             problems.append(f"escalation cause {cause.value} is missing in reasons")

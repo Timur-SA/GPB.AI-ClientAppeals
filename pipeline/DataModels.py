@@ -71,6 +71,7 @@ class Stage(StrEnum):
     CRM = "crm"
     SAFETY = "safety"
     CLASSIFICATION = "classification"
+    MULTI_INTENT = "multi_intent"
     RETRIEVAL = "retrieval"
     CLARIFY = "clarify"
     AUTO = "auto"
@@ -166,6 +167,21 @@ class Classification(BaseModel):
     source: str = "unknown"
 
 
+class IntentResult(BaseModel):
+    """Результат обработки одного вопроса из мультиинтентного обращения."""
+
+    index: int
+    text_l2: str = Field(default="", repr=False)
+    classification: Classification | None = None
+    decision: str
+    reasons: list[str] = Field(default_factory=list)
+    grounding: Literal["supported", "clarify", "unsupported"] | None = None
+    answer: VerifiedAnswer | None = Field(default=None, repr=False)
+    clarification: str | None = None
+    evidence_excerpt: str | None = Field(default=None, repr=False)
+    retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
+
+
 class TraceStatus(StrEnum):
     OK = "ok"
     ERROR = "error"
@@ -210,6 +226,7 @@ class AgentState(BaseModel):
     cache_hit: bool = False
     cache_layer: str | None = None
     retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
+    intents: list[IntentResult] = Field(default_factory=list, repr=False)
     ticket_id: UUID | None = None
     ticket_queue: str | None = None
     ticket_status: str | None = None
