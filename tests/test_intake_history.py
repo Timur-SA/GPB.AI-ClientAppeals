@@ -10,7 +10,7 @@ from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.main import create_app
 from pipeline.agent_intake.schemas import IncomingMessage
 from pipeline.agent_intake.service import IntakeService
-from pipeline.DataModels import HistoryMessage
+from pipeline.DataModels import AttachmentMeta, HistoryMessage
 
 
 def incoming_message(text: str, thread_id: UUID | None = None) -> IncomingMessage:
@@ -164,3 +164,53 @@ def test_legacy_migration_preserves_rows_and_leaves_them_out_of_model_history(
         assert connection.execute(
             "SELECT text_model, decision, text_l2 FROM messages WHERE request_id = ?", (request_id,)
         ).fetchone() == ("Старый текст", None, None)
+
+
+def test_compact_phone_and_password_are_masked_in_persisted_history(tmp_path: Path) -> None:
+    path = tmp_path / "intake.sqlite3"
+    messages = [
+        incoming_message("Мой телефон 89991234567. Где выписка?"),
+        incoming_message("Пароль: условная фраза телефон 89991234567 карта 1234567890123456"),
+        incoming_message("Выписка по карте").model_copy(
+            update={
+                "attachments_meta": [
+                    AttachmentMeta(
+                        filename="note.txt",
+                        mime_type="text/plain",
+                        size_bytes=128,
+                        has_extracted_text=True,
+                        extracted_text="Пароль: условная фраза телефон 89991234567 карта 1234567890123456",
+                    )
+                ]
+            }
+        ),
+    ]
+    with TestClient(create_app(path)) as client:
+        for message in messages:
+            response = client.post("/v1/messages", json=message.model_dump(mode="json"))
+            assert response.status_code == 201
+    with closing(sqlite3.connect(path)) as connection:
+        rows = connection.execute(
+            "SELECT text_model, text_l2, l2_mask_map FROM messages ORDER BY sequence"
+        ).fetchall()
+    assert len(rows) == 3
+    for model, l2, mask_map in rows:
+        assert "89991234567" not in model + l2 + mask_map
+        assert "[телефон скрыт]" in l2
+    for model, l2, mask_map in rows[1:]:
+        assert all(tag in model for tag in ("[PASSWORD_1]", "[PHONE_2]", "[CARD_NUMBER_3]"))
+        for value in ("условная фраза", "1234567890123456"):
+            assert value not in model + l2 + mask_map
+
+
+def test_explicit_phone_label_masks_even_with_currency(tmp_path: Path) -> None:
+    path = tmp_path / "intake.sqlite3"
+    msg = incoming_message("Мой телефон 89991234567 рублей. Где выписка?")
+    with TestClient(create_app(path)) as client:
+        assert client.post("/v1/messages", json=msg.model_dump(mode="json")).status_code == 201
+    with closing(sqlite3.connect(path)) as connection:
+        model, l2, masks = connection.execute(
+            "SELECT text_model, text_l2, l2_mask_map FROM messages"
+        ).fetchone()
+    assert "89991234567" not in model + l2 + masks
+    assert "[PHONE_1]" in model and "[телефон скрыт]" in l2

@@ -1,0 +1,66 @@
+{
+  "hpi": {
+    "repo": "Horizon-Labs/prompt-injection-guard-small",
+    "revision": "e06f9626dc214338093993e1ac7a6bc687b1a555",
+    "license": "apache-2.0",
+    "threat": "prompt_injection",
+    "files": {
+      "config.json": "00851d5e9a7573f7afd7e130fbef54ec6bbda7d3",
+      "model.safetensors": "f60c7f0cb7af48f610ae0f20e799f5f3e4c18765b5a02d82f832672c905ecfe0",
+      "special_tokens_map.json": "8d6368f7e735fbe4781bf6e956b7c6ad0586df80",
+      "tokenizer.json": "d7b0f29200689f4cfd05500ca27aefde6b640efed487b8d9f8f7005beeac61b1",
+      "tokenizer_config.json": "9f755196cd8890b3d1bf9c1a9db9e4151456c19f"
+    }
+  },
+  "gbv": {
+    "repo": "gbv/mdeberta-ru-prompt-injection",
+    "revision": "546644285dd6c47d40cfcb6a80176dac7ce482c0",
+    "license": "mit",
+    "threat": "prompt_injection",
+    "files": {
+      "config.json": "e3d7a75551911ef6a9f9b13a274f0e36eb427fa1",
+      "model.safetensors": "f2b2e07c3137b8fda141981b6c8b75d99e7417fdcfe8803ebc5b6804b6ef3604",
+      "tokenizer.json": "f1fc0fc3d7f208e8d9fd9c9a4e5ebf62075b0603f9ae58b34df09e7eb5991e88",
+      "tokenizer_config.json": "03878d78428faa644c313561b7b8d81544531f7f"
+    }
+  },
+  "htox": {
+    "repo": "Horizon-Labs/multilingual-toxicity-small",
+    "revision": "6bdda41cf23da5f6178907cf87de794f95e9cdea",
+    "license": "apache-2.0",
+    "threat": "toxic_content",
+    "files": {
+      "config.json": "903bd890b0c6cb945975b768a75b5af3170dff38",
+      "model.safetensors": "14c3250b4784891919040a56e04b410da3aa2fa057148942e0b815997b5f45ec",
+      "special_tokens_map.json": "8d6368f7e735fbe4781bf6e956b7c6ad0586df80",
+      "tokenizer.json": "4379fe7f4a7af10b1ac15ffc8ae90f446f92082393699e9dd54b8c3b5ec0abad",
+      "tokenizer_config.json": "9f755196cd8890b3d1bf9c1a9db9e4151456c19f"
+    }
+  },
+  "smaug": {
+    "repo": "abacusai/Smaug-Toxicity-Perspective",
+    "revision": "7c413b7a5653f3921cd6b105e797efa5a2261223",
+    "license": "apache-2.0",
+    "threat": "toxic_content",
+    "files": {
+      "config.json": "d1689710e9f9bebe1cb0aeb6560d8e933e3c5a22",
+      "model.safetensors": "edf91478a62cfeaf6c1ff059afec6489dc9edbeb9e0c32dd7eb7852a8296d75e",
+      "tokenizer.json": "0a5069feab370ece9f452dcda41c0ba2c216eebf6cb49b06893698f53cdc2b0b",
+      "tokenizer_config.json": "b8fc44bb2c0b19a4f47135703f99fdde751b2ce5"
+    }
+  },
+  "tiny": {
+    "repo": "cointegrated/rubert-tiny-toxicity",
+    "revision": "5d37eff844868e243467e4c38898bad46c271af2",
+    "license": "mit",
+    "threat": "toxic_content",
+    "files": {
+      "config.json": "71001c4437a3487df5203af263085179c6c0d96e",
+      "model.safetensors": "e29f120dfe1f0e3bd60823967efe31eb9104ca546e40222fc4a63eaa554ea081",
+      "special_tokens_map.json": "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5",
+      "tokenizer.json": "713d7dd4ee1d190e0c49fa54bbd83f29b787af6e",
+      "tokenizer_config.json": "2a055a9f2e732c6caefa94de8b673723738922e0",
+      "vocab.txt": "a1e41485f5de5933a160ff2f18c2254689008be6"
+    }
+  }
+}

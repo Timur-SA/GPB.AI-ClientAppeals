@@ -18,6 +18,7 @@ from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
 from .crm import MockCRM
 from .gateways import CHANNEL_GATEWAYS
 from .history import SQLiteHistory, ThreadNotFound
+from .ml_safety import configured_runtime
 from .replies import client_reply, reply_sources
 from .schemas import (
     AcceptedMessage,
@@ -63,6 +64,24 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     tickets = TicketRepository(database_path)
     traces = TraceRepository(database_path)
     crm = crm_client or MockCRM()
+    profile = os.environ.get("AGENT_PROFILE", "development")
+    if profile not in {"development", "production"}:
+        raise ValueError("Некорректный AGENT_PROFILE")
+    classifier = None
+    if profile == "production":
+        from pipeline.classification.model import SklearnClassifier
+
+        artifact = os.environ.get("CLASSIFIER_ARTIFACT")
+        if (
+            not artifact
+            or os.environ.get("AGENT_RETRIEVAL_MODEL") != "bge"
+            or os.environ.get("AGENT_GROUNDING", "1") != "1"
+            or os.environ.get("AGENT_SAFETY_MODE", "required") != "required"
+        ):
+            raise ValueError(
+                "Для рабочего профиля необходимы классификатор, BGE, проверка опоры и ML-безопасность"
+            )
+        classifier = SklearnClassifier(Path(artifact))
     retrieval = None
     index_path = os.environ.get("AGENT_RETRIEVAL_INDEX")
     model_name = os.environ.get("AGENT_RETRIEVAL_MODEL")
@@ -97,11 +116,13 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
         history=history,
         crm=crm,
         tickets=tickets,
+        classifier=classifier,
         retrieval=retrieval,
         reranker=reranker,
         answerability=answerability,
         retrieval_version=os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0"),
     )
+    runtime = configured_runtime()
     sessions = Sessions(database_path)
     service = IntakeService(history, crm, graph=graph, traces=traces, sessions=sessions)
     ticket_tools = TicketTools(tickets)
@@ -109,6 +130,8 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        if runtime is not None:
+            runtime.initialize()
         history.initialize()
         tickets.initialize()
         traces.initialize()
@@ -123,6 +146,17 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     @app.get("/healthz", include_in_schema=False)
     def healthcheck() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readiness() -> JSONResponse:
+        ready = runtime is None or runtime.ready
+        return JSONResponse(
+            status_code=200 if ready else 503,
+            content={
+                "status": "ok" if ready else "unavailable",
+                "safety_mode": "rules_only" if runtime is None else "required",
+            },
+        )
 
     @app.get("/v1/documents/{document_key}", response_class=FileResponse, include_in_schema=False)
     def read_knowledge_document(document_key: str, version: str = "1.0") -> FileResponse:
