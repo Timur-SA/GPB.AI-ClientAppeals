@@ -37,6 +37,19 @@ _LOSS = (
     r"похитил\w*|похищен\w*|не\s+(?:могу\s+найти|нахожу)|потеря|утеря|кража|больше\s+нет)"
 )
 _CARD_LOSS = re.compile(rf"\b(?:{_LOSS}{_GAP}{_CARD}|{_CARD}{_GAP}{_LOSS})\b")
+_UNAUTHORIZED = re.compile(
+    rf"\b(?:(?:кто-то|кто то|посторонн\w*|неизвестн\w*){_GAP}"
+    rf"(?:снял\w*|списал\w*|перевел\w*|вывел\w*){_GAP}(?:деньги|средства|сумм\w*|рубл\w*)|"
+    rf"(?:деньги|средства){_GAP}(?:исчезли|пропали)|(?:исчезли|пропали){_GAP}(?:деньги|средства)|"
+    r"(?:перевод|платеж|списание|операция) не мо[йея]|без моего (?:ведома|согласия)|"
+    r"(?:деньг\w*|средств\w*|операци\w*|платеж\w*|перевод\w*|списани\w*|покупк\w*)"
+    r"[^.!?;\n]{0,75}\bбез (?:моего )?разрешения|"
+    r"(?:операци\w*|перевод\w*|платеж\w*|списани\w*|покупк\w*)"
+    r"[^.!?;\n]{0,40}\bне (?:совершал\w*|подтверждал\w*|разрешал\w*)|"
+    r"не (?:совершал\w*|подтверждал\w*|разрешал\w*)"
+    r"[^.!?;\n]{0,30}\b(?:операци\w*|перевод\w*|платеж\w*|списани\w*|покупк\w*)|"
+    r"чуж(?:ая|ой|ое|ую) (?:операци\w*|перевод\w*|платеж\w*|списани\w*|покупк\w*))\b"
+)
 _MAP = re.compile(r"\bкарт(?:а|у|е|ы|ой)\s+(?:банкоматов|отделений|офисов|проезда)\b")
 _OBJECT = (
     rf"(?:{_CARD}|кредит\w*|ипотек\w*|заем\w*|займ\w*|вклад\w*|депозит\w*|"
@@ -82,6 +95,27 @@ _FINANCIAL_PRODUCT = re.compile(
 _ASIDE = re.compile(r"(?:,\s*(?:пожалуйста|видимо|кажется)\s*,|^пожалуйста\s*,)\s*")
 _PRONOUN_ACTION = re.compile(rf"\b{_IMPERATIVE}\s+(?:его|ее|их)\b")
 _PRODUCT_MENTION = re.compile(rf"\b{_OBJECT}\b")
+_CHANGE = r"(?:увеличь|повысь|подними|снизь|уменьши|измени|установи|отмени|убери|сними)(?:те)?"
+_CHANGE_INFINITIVE = (
+    r"(?:увеличить|повысить|поднять|снизить|уменьшить|изменить|установить|отменить|убрать|снять)"
+)
+_LIMIT = re.compile(r"\bлимит\w*\b")
+_LIMIT_CHANGE = re.compile(
+    rf"\b(?:{_CHANGE}{_GAP}лимит\w*|лимит\w*{_GAP}{_CHANGE}|"
+    rf"(?:помогите|прошу|можете|хочу){_GAP}"
+    rf"{_CHANGE_INFINITIVE}{_GAP}лимит\w*)\b"
+)
+# Elliptical commands refer to the previously mentioned limit. Restrict
+# the complement to pronouns or amount modifiers so unrelated nouns
+# (e.g. "установите приложение на его телефон") do not look like actions.
+_LIMIT_REFERENCE_CHANGE = re.compile(
+    rf"^(?:пожалуйста\s+)?(?:{_CHANGE}|(?:помогите|прошу|можете|хочу)\s+{_CHANGE_INFINITIVE})"
+    r"(?:\s+(?:его|их|мне|нам|новый|новые|сейчас|срочно|прямо|вдвое|"
+    r"до максимума|до \d+|на \d+|рублей|руб|тысяч\w*))*(?:\s*₽)?$"
+    r"|^хочу,?\s+чтобы\s+вы\s+(?:подняли|повысили|увеличили|снизили|изменили|установили|отменили)"
+    r"\s+(?:его|их|лимит\w*)$"
+    r"|^сделай(?:те)?\s+(?:его|их)\s+(?:больше|меньше|выше|ниже)(?:\s+(?:прямо|сейчас|срочно))*$"
+)
 _SENTENCE_END = re.compile(r"[.!?;\n]+")
 
 
@@ -91,17 +125,24 @@ def _normalize(text: str) -> str:
 
 def requires_security_review(text: str) -> bool:
     folded = _normalize(text)
-    if any(marker in folded for marker in FRAUD_MARKERS):
+    if any(marker in folded for marker in FRAUD_MARKERS) or _UNAUTHORIZED.search(folded):
         return True
     return bool(_CARD_LOSS.search(_MAP.sub(" ", _ASIDE.sub(" ", folded))))
 
 
 def requires_financial_review(text: str) -> bool:
     folded = _normalize(text)
+    if _LIMIT_CHANGE.search(_ASIDE.sub(" ", folded)):
+        return True
     if _PRONOUN_ACTION.search(folded) and _PRODUCT_MENTION.search(folded):
         return True
+    limit_context = False
     for sentence in _SENTENCE_END.split(folded):
         request = _ASIDE.sub(" ", sentence.strip())
+        if limit_context and _LIMIT_REFERENCE_CHANGE.fullmatch(request.rstrip(", ")):
+            return True
+        if request:
+            limit_context = _LIMIT.search(request) is not None
         if _ACTION.search(request):
             return True
         if (

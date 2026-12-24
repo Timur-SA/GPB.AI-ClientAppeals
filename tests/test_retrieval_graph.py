@@ -433,17 +433,36 @@ def high_grounding(encoder: RecordingEncoder, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("AGENT_GROUNDING", "1")
 
 
-def test_missing_duration_overrides_high_model_score(
-    tmp_path: Path, high_grounding: None, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Какой срок перевода по СБП?",
+        "Какой недельный лимит на переводы по СБП?",
+        "Какой лимит на переводы по СБП в долларах?",
+        "Какой лимит на переводы по СБП за два месяца?",
+        "Какой лимит на переводы по СБП мне установили?",
+        "Какой лимит переводов через СБП за декаду?",
+        "Каков лимит перевода по СБП в дирхамах?",
+        "Какой лимит переводов по СБП для нерезидентов?",
+    ],
+)
+def test_missing_evidence_overrides_high_model_score(
+    tmp_path: Path, high_grounding: None, monkeypatch: pytest.MonkeyPatch, question: str
 ) -> None:
+    from pipeline.orchestrator import classification
     from pipeline.retrieval.chunks import SearchResult, load_chunks
     from pipeline.retrieval.index import HybridSearch
 
+    # Keep the query in the transfer product. The keyword stub otherwise
+    # routes any mention of a limit to cards before the evidence check.
+    monkeypatch.setattr(
+        classification, "CATEGORY_RULES", (("payments_transfers", "sbp_limit", ("сбп",)),)
+    )
     chunk = next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "faq-v1.0-2-1")
     hit = SearchResult(chunk=chunk, score=1, bm25_score=1, dense_score=1)
     monkeypatch.setattr(HybridSearch, "search_with_vector", lambda *a, **kw: ([hit], None))
     with TestClient(create_app(tmp_path / "api.db")) as client:
-        response = client.post("/v1/messages", json=message("Какой срок перевода по СБП?"))
+        response = client.post("/v1/messages", json=message(question))
         assert response.status_code == 201
         payload = response.json()
         assert payload["decision"] == "escalated"

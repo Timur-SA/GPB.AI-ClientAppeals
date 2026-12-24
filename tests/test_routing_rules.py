@@ -531,3 +531,99 @@ def test_invalid_taxonomy_does_not_hide_large_amount(amount, rule):
     )
     decision = evaluate_rules(state)
     assert decision is not None and decision.rule == rule
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Какой лимит на переводы? Когда доставят карту?", Stage.L2),
+        ("Какой лимит на переводы? А по карте?", Stage.L2),
+        ("Какой лимит на переводы, сколько стоит обслуживание карты?", Stage.L2),
+        ("Какой лимит на переводы? Сколько операций разрешено?", Stage.L2),
+        ("Какой лимит на переводы? Хочу узнать баланс.", Stage.L2),
+        ("Какой лимит на переводы. А какая ставка по вкладу?", Stage.L2),
+        ("Какой лимит на переводы? Спасибо!", Stage.AUTO),
+        ("Какой лимит на переводы???", Stage.AUTO),
+        ("Как устроен накопительный счёт? demo@example.test", Stage.AUTO),
+        ("Подскажите, какой лимит на переводы по СБП?", Stage.AUTO),
+        ("Если кредитка погашена частично, с какой даты начислят проценты?", Stage.AUTO),
+        ("Как узнать, какой лимит установлен по СБП?", Stage.AUTO),
+        ("Какой лимит по СБП и сколько длится перевод?", Stage.L2),
+    ],
+)
+def test_independent_questions_require_human_review(question: str, expected: Stage) -> None:
+    state = make_state(question, classification_value=classification(), stage=Stage.CLASSIFICATION)
+    assert resolve(state) is expected
+
+
+def test_second_question_in_attachment_requires_l2() -> None:
+    state = make_state(
+        "Какой лимит на переводы по СБП?",
+        classification_value=classification("payments_transfers", "sbp_limit"),
+        stage=Stage.CLASSIFICATION,
+    )
+    state.attachments_meta = [
+        AttachmentMeta(
+            filename="note.txt",
+            mime_type="text/plain",
+            size_bytes=100,
+            has_extracted_text=True,
+            extracted_text="Какая ставка по вкладу?",
+        )
+    ]
+    assert resolve(state) is Stage.L2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Какой лимит по карте? Увеличьте его вдвое.",
+        "Повысьте, пожалуйста, лимит переводов",
+        "Помогите повысить дневной лимит по карте",
+        "Лимиты по карте. Снизьте их.",
+        "Какой лимит переводов? Прошу повысить.",
+        "Лимит повысьте, пожалуйста.",
+        "Какой лимит на переводы? Повысьте до максимума.",
+        "Какой лимит на переводы? Установите мне новый.",
+        "Какой лимит на переводы? Хочу, чтобы вы подняли его.",
+        "Какой лимит на переводы? Сделайте его больше прямо сейчас.",
+    ],
+)
+def test_limit_change_overrides_simple_classification(text: str) -> None:
+    state = make_state(text, classification_value=classification(), stage=Stage.CLASSIFICATION)
+    decision = evaluate_rules(state)
+    assert decision is not None and decision.rule == "financial_action"
+    assert resolve(state) is Stage.ESCALATED
+
+
+@pytest.mark.parametrize(
+    "incident",
+    [
+        "Перевод не мой",
+        "Кто-то снял деньги",
+        "С карты без моего ведома ушли деньги",
+        "У меня исчезли деньги",
+        "Вижу операцию, которую не совершал",
+        "Я не подтверждала списание со счёта",
+        "Деньги ушли неизвестному получателю без разрешения",
+        "По карте прошла чужая покупка",
+        "Дважды списали деньги без моего разрешения",
+    ],
+)
+def test_unauthorized_transaction_overrides_faq(incident: str) -> None:
+    state = make_state(
+        f"Какой лимит переводов? {incident}.",
+        classification_value=classification("payments_transfers", "sbp_limit"),
+        stage=Stage.CLASSIFICATION,
+    )
+    decision = evaluate_rules(state)
+    assert decision is not None and decision.rule == "fraud_or_security"
+    assert resolve(state) is Stage.ESCALATED
+
+
+def test_limit_reference_does_not_treat_unrelated_installation_as_financial_action() -> None:
+    from pipeline.orchestrator.routing_rules import requires_financial_review
+
+    assert not requires_financial_review(
+        "У меня лимит не меняется. Установите приложение на его телефон."
+    )
