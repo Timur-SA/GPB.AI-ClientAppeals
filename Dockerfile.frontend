@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements-frontend.txt \
     && chown -R appuser:appuser /app
 
 COPY --chown=appuser:appuser frontend ./frontend
+COPY --chown=appuser:appuser docs/sprint4-metrics.json ./docs/sprint4-metrics.json
 
 USER appuser
 EXPOSE 8501
