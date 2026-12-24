@@ -59,3 +59,24 @@ def test_unescalated_ticket_can_move_to_product_queue(tmp_path: Path) -> None:
         routed = client.post(f"/v1/tickets/{request_id}/route", json={"product": "payments"})
         assert routed.status_code == 200
         assert routed.json()["queue"] == "payments"
+
+
+def test_fraud_is_first_in_mixed_handoff_draft(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path / "agent.sqlite3")) as client:
+        response = client.post(
+            "/v1/channels/web_chat/messages",
+            json={
+                "client_id": "test-client",
+                "text": "У меня украли карту. Хочу досрочно погасить кредит",
+                "attachments_meta": [],
+                "timestamp": "2026-12-24T12:00:00Z",
+            },
+        )
+        assert response.status_code == 201
+        message = response.json()
+        ticket = client.get(f"/v1/tickets/{message['request_id']}").json()
+        assert message["decision"] == "escalated"
+        assert ticket["escalation_reason"] == "fraud_or_security"
+        assert "мошенничество" in ticket["draft"].splitlines()[0]
+        assert "досрочно погасить кредит" in ticket["summary"]
+        assert "условия кредита" not in ticket["draft"]
