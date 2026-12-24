@@ -1,0 +1,397 @@
+{
+  "dataset": {
+    "val": {
+      "path": "data/template_val_unique.csv",
+      "rows": 70,
+      "templates": 6,
+      "grouping": "normalize_text(text)",
+      "no_template_overlap_with_train_or_test": true
+    },
+    "excluded": [
+      "Bank_support_dataset.csv: raw rows with repeated templates",
+      "template_val_full.csv: repeats of one template",
+      "grouped_val_unique.csv: exact-text grouping still overlaps normalized templates with train/test"
+    ]
+  },
+  "artifact": "C:\\Users\\tr123\\Documents\\Work\\GPB.AI-ClientAppeals\\artifacts\\classifier.pkl",
+  "candidate_thresholds": [
+    0.2,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    0.98
+  ],
+  "val_results": {
+    "0.20": {
+      "threshold": 0.2,
+      "rows": 70,
+      "decisions": {
+        "escalated": 63,
+        "l2": 7
+      },
+      "escalation_share": 0.9,
+      "l2_route_share": 0.1,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 24.77109999745153,
+        "p95": 27.221259992802516,
+        "mean": 24.8471657130202
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 0.8653846153846154,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 0.46153846153846156,
+          "priority": 1.0
+        },
+        "classified_rows": 7
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "request_validated": 7,
+        "fraud_or_security": 54,
+        "low_confidence": 1
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.40": {
+      "threshold": 0.4,
+      "rows": 70,
+      "decisions": {
+        "escalated": 64,
+        "l2": 6
+      },
+      "escalation_share": 0.9142857142857143,
+      "l2_route_share": 0.08571428571428572,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 23.880400010966696,
+        "p95": 27.9134849915863,
+        "mean": 24.20065142671644
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 1.0,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 1.0,
+          "priority": 1.0
+        },
+        "classified_rows": 6
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 2,
+        "fraud_or_security": 54,
+        "request_validated": 6
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.50": {
+      "threshold": 0.5,
+      "rows": 70,
+      "decisions": {
+        "escalated": 64,
+        "l2": 6
+      },
+      "escalation_share": 0.9142857142857143,
+      "l2_route_share": 0.08571428571428572,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 24.573449991294183,
+        "p95": 26.997114981350023,
+        "mean": 24.464978572463483
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 1.0,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 1.0,
+          "priority": 1.0
+        },
+        "classified_rows": 6
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 2,
+        "fraud_or_security": 54,
+        "request_validated": 6
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.60": {
+      "threshold": 0.6,
+      "rows": 70,
+      "decisions": {
+        "escalated": 64,
+        "l2": 6
+      },
+      "escalation_share": 0.9142857142857143,
+      "l2_route_share": 0.08571428571428572,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 24.31359999172855,
+        "p95": 26.886624984035734,
+        "mean": 24.3958357160279
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 1.0,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 1.0,
+          "priority": 1.0
+        },
+        "classified_rows": 6
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 2,
+        "fraud_or_security": 54,
+        "request_validated": 6
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.70": {
+      "threshold": 0.7,
+      "rows": 70,
+      "decisions": {
+        "escalated": 64,
+        "l2": 6
+      },
+      "escalation_share": 0.9142857142857143,
+      "l2_route_share": 0.08571428571428572,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 24.8367500025779,
+        "p95": 28.687009992427193,
+        "mean": 25.05354571247673
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 1.0,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 1.0,
+          "priority": 1.0
+        },
+        "classified_rows": 6
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 2,
+        "fraud_or_security": 54,
+        "request_validated": 6
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.80": {
+      "threshold": 0.8,
+      "rows": 70,
+      "decisions": {
+        "escalated": 64,
+        "l2": 6
+      },
+      "escalation_share": 0.9142857142857143,
+      "l2_route_share": 0.08571428571428572,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 23.975100004463457,
+        "p95": 27.589339985570405,
+        "mean": 24.209719999011472
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 1.0,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 1.0,
+          "priority": 1.0
+        },
+        "classified_rows": 6
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 2,
+        "fraud_or_security": 54,
+        "request_validated": 6
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.90": {
+      "threshold": 0.9,
+      "rows": 70,
+      "decisions": {
+        "escalated": 64,
+        "l2": 6
+      },
+      "escalation_share": 0.9142857142857143,
+      "l2_route_share": 0.08571428571428572,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 24.24105000682175,
+        "p95": 27.12193499901332,
+        "mean": 24.319621428730898
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 1.0,
+        "by_target": {
+          "category": 1.0,
+          "subcategory": 1.0,
+          "complexity": 1.0,
+          "priority": 1.0
+        },
+        "classified_rows": 6
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 2,
+        "fraud_or_security": 54,
+        "request_validated": 6
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    },
+    "0.98": {
+      "threshold": 0.98,
+      "rows": 70,
+      "decisions": {
+        "escalated": 70
+      },
+      "escalation_share": 1.0,
+      "l2_route_share": 0.0,
+      "heavy_llm_call_share": 0.0,
+      "heavy_llm_calls": 0,
+      "cost_rub": 0.0,
+      "latency_ms": {
+        "p50": 24.786399997537956,
+        "p95": 28.38010501000099,
+        "mean": 24.732030000970035
+      },
+      "macro_f1": {
+        "mean": 0.8193486590038314,
+        "by_target": {
+          "category": 0.7333333333333333,
+          "subcategory": 0.6666666666666666,
+          "complexity": 0.8773946360153256,
+          "priority": 1.0
+        },
+        "classified_rows": 70
+      },
+      "macro_f1_non_escalated": {
+        "mean": 0.0,
+        "by_target": {
+          "category": 0.0,
+          "subcategory": 0.0,
+          "complexity": 0.0,
+          "priority": 0.0
+        },
+        "classified_rows": 0
+      },
+      "escalation_reasons": {
+        "vip_or_large_amount": 8,
+        "low_confidence": 8,
+        "fraud_or_security": 54
+      },
+      "classified_rows": 70,
+      "measurement": "local graph via IntakeService; no retrieval and no external LLM"
+    }
+  },
+  "selected_threshold": 0.5,
+  "selection_note": "Порог 0.5 лежит в устойчивом плато val-кривой 0.4–0.9: решения и macro-F1 на grouped val совпадают; сохранён как рабочий дефолт до однократной проверки на test."
+}

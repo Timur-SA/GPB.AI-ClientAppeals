@@ -13,14 +13,14 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import pandas as pd
-from sklearn.metrics import f1_score
-
 from pipeline.evaluation.datasets import TARGETS, load_original_raw
 from pipeline.evaluation.text import normalize_text
+from sklearn.metrics import f1_score
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = ROOT / "results" / "natural_flow_benchmark.json"
 DECISIONS = frozenset({"auto", "l2", "escalated"})
+CANDIDATE_DECISIONS = DECISIONS | {"clarify"}
 HUMAN_RESOLUTION_TYPES = frozenset({"l2", "escalated"})
 CRM_CLIENT_BY_SEGMENT = {
     "premium": "demo-premium",
@@ -67,7 +67,9 @@ def _timestamp(value: object) -> str:
     return parsed.isoformat()
 
 
-def call_candidate(url: str, row: dict[str, object], token: str | None) -> dict[str, object]:
+def call_candidate(
+    url: str, row: dict[str, object], token: str | None, *, post=post_json, get=get_json
+) -> dict[str, object]:
     """Submit one natural-flow row and collect its decision and trace timings."""
     if url.endswith("/v1/messages"):
         url = url[: -len("/v1/messages")]
@@ -79,12 +81,15 @@ def call_candidate(url: str, row: dict[str, object], token: str | None) -> dict[
         "timestamp": _timestamp(row.get("created_at")),
     }
     started = perf_counter()
-    accepted = post_json(url.rstrip("/") + "/v1/messages", payload, token)
-    trace = get_json(
+    accepted = post(url.rstrip("/") + "/v1/messages", payload, token)
+    post_latency_ms = (perf_counter() - started) * 1000
+    trace = get(
         url.rstrip("/") + f"/v1/requests/{accepted['request_id']}/trace",
         token,
     )
     latency_ms = (perf_counter() - started) * 1000
+    if any(trace.get(key) != accepted.get(key) for key in ("request_id", "thread_id", "decision")):
+        raise ValueError(f"Trace does not match the response for {row['request_id']}")
 
     events = trace.get("trace", [])
     classification_event = next(
@@ -95,12 +100,17 @@ def call_candidate(url: str, row: dict[str, object], token: str | None) -> dict[
         details = {}
     safety_event = next((event for event in events if event.get("node") == "safety"), None)
     safety_details = safety_event.get("details", {}) if safety_event else {}
-    safety_blocked = bool(
-        isinstance(safety_details, dict) and safety_details.get("blocks", False)
-    )
+    safety_blocked = bool(isinstance(safety_details, dict) and safety_details.get("blocks", False))
     decision = str(trace.get("decision", accepted.get("decision", ""))).lower()
-    if decision not in DECISIONS:
+    if decision not in CANDIDATE_DECISIONS:
         raise ValueError(f"Unexpected final decision for {row['request_id']}: {decision!r}")
+    resolution = next(
+        (event.get("details", {}) for event in reversed(events) if event.get("node") == decision),
+        {},
+    )
+    retrieval = next(
+        (event.get("details", {}) for event in events if event.get("node") == "retrieval"), {}
+    )
 
     return {
         "request_id": str(row["request_id"]),
@@ -114,6 +124,9 @@ def call_candidate(url: str, row: dict[str, object], token: str | None) -> dict[
         "classifier_is_stub": bool(classification_event and classification_event.get("is_stub")),
         "safety_blocked": safety_blocked,
         "latency_ms": latency_ms,
+        "post_latency_ms": post_latency_ms,
+        "resolution": resolution,
+        "cache_layer": retrieval.get("cache_layer") if retrieval.get("cache_hit") else None,
         "classification_duration_ms": (
             float(classification_event.get("duration_ms", 0)) if classification_event else 0.0
         ),
@@ -194,7 +207,9 @@ def classification_metrics(frame: pd.DataFrame, results: list[dict[str, object]]
         y_pred = [str(first_prediction[group][target]) for group in groups]
         labels = sorted(set(y_true) | set(y_pred))
         scores[target] = {
-            "macro_f1": float(f1_score(y_true, y_pred, labels=labels, average="macro", zero_division=0))
+            "macro_f1": float(
+                f1_score(y_true, y_pred, labels=labels, average="macro", zero_division=0)
+            )
             if groups
             else 0.0,
             "groups_scored": len(groups),
@@ -216,7 +231,9 @@ def classification_metrics(frame: pd.DataFrame, results: list[dict[str, object]]
         "groups_not_classified_by_candidate": int(len(expected) - len(first_prediction)),
         "candidate_prediction_disagreement_groups": conflicting_predictions,
         "targets": scores,
-        "classifier_stub_request_count": sum(bool(result["classifier_is_stub"]) for result in results),
+        "classifier_stub_request_count": sum(
+            bool(result["classifier_is_stub"]) for result in results
+        ),
     }
 
 
@@ -234,9 +251,7 @@ def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> di
         for row, result in zip(frame.to_dict("records"), results, strict=True)
         if str(row["priority"]).lower() == "critical"
     ]
-    recalled_critical = [
-        result for _, result in critical_rows if result["decision"] == "escalated"
-    ]
+    recalled_critical = [result for _, result in critical_rows if result["decision"] == "escalated"]
     return {
         "population": "all human-labeled raw rows; repeats preserved",
         "containment": {
@@ -250,7 +265,7 @@ def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> di
             "denominator_candidate_auto_decisions": len(auto_results),
             "rate_among_auto_decisions": len(false_resolves) / len(auto_results)
             if auto_results
-            else 0.0,
+            else None,
             "rate_of_all_labeled_flow_requests": len(false_resolves) / total if total else 0.0,
         },
         "critical_escalation_recall": {
@@ -354,7 +369,9 @@ def build_report(
             "natural_flow_with_repeats": latency_summary(
                 [float(result["latency_ms"]) for result in results]
             ),
-            "classifier_trace_duration_unique_text_groups_ms": latency_summary(unique_classifier_ms),
+            "classifier_trace_duration_unique_text_groups_ms": latency_summary(
+                unique_classifier_ms
+            ),
             "classifier_trace_duration_natural_flow_ms": latency_summary(all_classifier_ms),
         },
         "cost": {

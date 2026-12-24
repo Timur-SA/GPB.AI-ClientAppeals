@@ -1,16 +1,6 @@
 from pipeline.agent_intake.schemas import ReplySource
 from pipeline.DataModels import AgentState, ResolutionType
-
-DOCUMENT_NAMES = {
-    "faq": "Часто задаваемые вопросы (FAQ)",
-    "cards": "Тарифы по картам",
-    "deposits": "Вклады и накопительные счета",
-    "credits": "Кредиты",
-    "loans": "Кредиты",
-    "transfers": "Переводы и платежи",
-    "dbo": "Дистанционное банковское обслуживание",
-    "claims": "Регламент обращений и претензий",
-}
+from pipeline.knowledge_documents import DOCUMENT_NAMES
 
 
 def reply_sources(state: AgentState) -> list[ReplySource]:
@@ -43,6 +33,8 @@ AUTO_REPLIES = {
 
 def client_reply(state: AgentState) -> str:
     if state.decision == ResolutionType.AUTO and state.classification is not None:
+        if state.answer is not None:
+            return state.answer.text
         if state.grounding == "supported" and state.evidence_excerpt:
             # Return the admitted excerpt verbatim, preserving numbers, conditions and tables.
             return state.evidence_excerpt

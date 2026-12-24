@@ -4,6 +4,13 @@
 
 ## Быстрый старт
 
+Для запуска облегчённого API добавьте в локальный `.env` в корне репозитория:
+
+```dotenv
+AGENT_PROFILE=development
+AGENT_SAFETY_MODE=rules_only
+```
+
 Из корня репозитория:
 
 ```sh
@@ -43,10 +50,18 @@ uv sync --locked --extra frontend     # дополнительно Streamlit-и�
 
 ```sh
 # API
+export AGENT_PROFILE=development AGENT_SAFETY_MODE=rules_only
 uv run uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
 
 # UI (в отдельном терминале)
 uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+В PowerShell задайте переменные перед запуском API:
+
+```powershell
+$env:AGENT_PROFILE = "development"
+$env:AGENT_SAFETY_MODE = "rules_only"
 ```
 
 Для локального запуска UI по умолчанию использует

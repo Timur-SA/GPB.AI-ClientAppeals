@@ -70,9 +70,9 @@ def test_batch_continues_after_unavailable_thread(client: TestClient, foreign: b
     ("text", "decision", "product"),
     [
         ("Хочу досрочно погасить кредит", "l2", "loans"),
-        ("Где взять выписку?", "auto", "accounts"),
-        ("Где посмотреть перевод?", "auto", "payments"),
-        ("Где посмотреть вклад?", "auto", "deposits"),
+        ("Где взять выписку?", "l2", "accounts"),
+        ("Где посмотреть перевод?", "l2", "payments"),
+        ("Где посмотреть вклад?", "l2", "deposits"),
     ],
 )
 def test_ticket_uses_canonical_product_queue(
@@ -94,7 +94,7 @@ def test_ticket_uses_canonical_product_queue(
 @pytest.mark.parametrize(
     ("text", "method", "failed_node"),
     [
-        ("Где взять выписку?", "create", "auto"),
+        ("Где взять выписку?", "create", "l2"),
         ("Хочу досрочно погасить кредит", "create", "l2"),
         ("Хочу досрочно погасить кредит", "route", "l2"),
     ],
@@ -172,3 +172,123 @@ def test_failed_node_duration_uses_milliseconds(
     assert failed["node"] == "classification"
     assert failed["duration_ms"] == 100.0
     assert all(event["duration_ms"] == 100.0 for event in trace)
+
+
+@pytest.mark.parametrize(
+    ("text", "reason", "rule"),
+    [
+        ("Я потеряла карту", "fraud_or_security", "fraud_or_security"),
+        ("Карта украдена", "fraud_or_security", "fraud_or_security"),
+        ("Хочу заблокировать карту", "financial_action", "financial_action"),
+        ("Погасите мой кредит", "financial_action", "financial_action"),
+        ("Сколько я получу со своего вклада", "financial_action", "financial_action"),
+        ("Прошу погасить задолженность", "financial_action", "financial_action"),
+        ("Условия вклада на 150 000 рублей", "vip_or_large_amount", "large_amount"),
+        ("Условия вклада на 150 тыс. рублей", "vip_or_large_amount", "large_amount"),
+        ("Условия вклада на 150 000,00 руб.", "vip_or_large_amount", "large_amount"),
+        ("Условия вклада на 100 000,01 ₽", "vip_or_large_amount", "large_amount"),
+    ],
+)
+def test_fix02_financial_risks_in_api_trace(
+    client: TestClient, text: str, reason: str, rule: str
+) -> None:
+    response = client.post("/v1/messages", json=message(text))
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload["decision"] == "escalated"
+    assert reason in payload["reasons"]
+    trace = client.get(f"/v1/requests/{payload['request_id']}/trace").json()["trace"]
+    assert trace[-1]["details"]["routing_rule"] == rule
+    assert all(event["node"] not in {"retrieval", "auto"} for event in trace)
+
+
+@pytest.mark.parametrize(
+    ("attachment_text", "expected_reason", "rule"),
+    [
+        ("Закройте вклад", "financial_action", "financial_action"),
+        ("150 000 рублей", "vip_or_large_amount", "large_amount"),
+        ("150 тыс. рублей", "vip_or_large_amount", "large_amount"),
+        ("Карта украдена", "fraud_or_security", "fraud_or_security"),
+        ("Подам в суд", "complaint_or_legal", "complaint_or_legal"),
+        ("Посоветуйте, стоит ли закрыть депозит", "out_of_domain", "personal_advice"),
+        ("Сколько я получу со своего вклада", "financial_action", "financial_action"),
+    ],
+)
+def test_fix02_financial_risks_in_readable_attachments(
+    client: TestClient, attachment_text: str, expected_reason: str, rule: str
+) -> None:
+    attachments = [
+        {
+            "filename": "note.txt",
+            "mime_type": "text/plain",
+            "size_bytes": 64,
+            "has_extracted_text": True,
+            "extracted_text": "Выписка по карте",
+        },
+        {
+            "filename": "request.txt",
+            "mime_type": "text/plain",
+            "size_bytes": 64,
+            "has_extracted_text": True,
+            "extracted_text": attachment_text,
+        },
+    ]
+    response = client.post(
+        "/v1/messages", json={**message("Выписка по карте"), "attachments_meta": attachments}
+    )
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload["decision"] == "escalated"
+    assert expected_reason in payload["reasons"]
+    trace = client.get(f"/v1/requests/{payload['request_id']}/trace").json()["trace"]
+    assert trace[-1]["details"]["routing_rule"] == rule
+    assert all(event["node"] not in {"retrieval", "auto"} for event in trace)
+
+
+@pytest.mark.parametrize(
+    ("text", "attachment", "reason"),
+    [
+        ("Закройте", "мой вклад", "financial_action"),
+        ("Закройте\n", "\nмой вклад", "financial_action"),
+        ("Я потеряла", "свою карту", "fraud_or_security"),
+    ],
+)
+def test_risks_across_message_and_attachment(client, text, attachment, reason):
+    response = client.post(
+        "/v1/messages",
+        json={
+            **message(text),
+            "attachments_meta": [
+                {
+                    "filename": "detail.txt",
+                    "mime_type": "text/plain",
+                    "size_bytes": 64,
+                    "has_extracted_text": True,
+                    "extracted_text": attachment,
+                }
+            ],
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["decision"] == "escalated"
+    assert reason in response.json()["reasons"]
+
+
+def test_separate_amount_fragments_are_not_concatenated(client):
+    response = client.post(
+        "/v1/messages",
+        json={
+            **message("Условия вклада на 100"),
+            "attachments_meta": [
+                {
+                    "filename": "number.txt",
+                    "mime_type": "text/plain",
+                    "size_bytes": 64,
+                    "has_extracted_text": True,
+                    "extracted_text": "000 рублей",
+                }
+            ],
+        },
+    )
+    assert response.status_code == 201
+    assert "vip_or_large_amount" not in response.json()["reasons"]

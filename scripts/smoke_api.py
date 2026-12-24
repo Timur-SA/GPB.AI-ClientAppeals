@@ -45,7 +45,12 @@ def verify(base_url: str, ui_url: str | None) -> None:
         "Message endpoint rejected the sample",
     )
     status, trace = request_json(f"{base_url}/v1/requests/{sample['request_id']}/trace")
-    require(status == 200 and bool(trace.get("trace")), "Trace endpoint returned no events")
+    require(
+        status == 200
+        and bool(trace.get("trace"))
+        and trace.get("decision") == message.get("decision"),
+        "Trace is missing or does not match the message decision",
+    )
 
     stream = io.StringIO(newline="")
     csv_row = {**sample, "request_id": f"SMOKE-{uuid4()}", "created_at": sample["timestamp"]}
@@ -57,16 +62,19 @@ def verify(base_url: str, ui_url: str | None) -> None:
     writer.writeheader()
     writer.writerow(csv_row)
     jsonl_row = {**sample, "request_id": str(uuid4())}
-    for batch_format, content in (
-        ("csv", stream.getvalue()),
-        ("jsonl", json.dumps(jsonl_row, ensure_ascii=False)),
+    for batch_format, content, request_id in (
+        ("csv", stream.getvalue(), csv_row["request_id"]),
+        ("jsonl", json.dumps(jsonl_row, ensure_ascii=False), jsonl_row["request_id"]),
     ):
         status, batch = request_json(
             f"{base_url}/v1/batch", {"format": batch_format, "content": content}
         )
         items = batch.get("items", [])
         require(
-            status == 200 and len(items) == 1 and items[0].get("status") == "accepted",
+            status == 200
+            and len(items) == 1
+            and items[0].get("status") == "accepted"
+            and items[0].get("request_id") == request_id,
             f"{batch_format.upper()} batch did not accept one record",
         )
 
