@@ -90,7 +90,6 @@ def request_focus():
 def new_dialogue():
     keep_draft()
     st.session_state.failed_submission = None
-    st.session_state.failed_live_demo = None
     st.session_state.feedback_error = None
     st.session_state.message_text = ''
     st.session_state.thread_id = ''
@@ -203,9 +202,9 @@ def use_example(case):
 def start_live_demo(case):
     if st.session_state.pending_submission:
         return
-    failed = st.session_state.failed_live_demo
-    if failed and failed.get('case') == case:
-        retry_failed_submission('live_demo')
+    failed = st.session_state.failed_live_demos.get(case)
+    if failed:
+        retry_failed_submission(failed)
     else:
         payload = api_client.make_payload(LIVE_CASES[case][1], 'demo-standard', 'app_chat', [])
         st.session_state.pending_submission = {'origin': 'live_demo', 'case': case, 'payload': payload}
@@ -214,13 +213,14 @@ def start_live_demo(case):
     st.session_state.show_result = True
 
 
-def failed_submission_key(origin):
-    return 'failed_live_demo' if origin == 'live_demo' else 'failed_submission'
+def failed_submission_for(error):
+    if error['origin'] == 'live_demo':
+        return st.session_state.failed_live_demos.get(error['case'])
+    return st.session_state.failed_submission
 
 
 def run_submission():
     pending = st.session_state.pending_submission
-    failed_key = failed_submission_key(pending['origin'])
     start = time.monotonic()
     try:
         result = api_client.submit(API_URL, pending['payload'])
@@ -234,21 +234,26 @@ def run_submission():
         st.session_state.saved_result = saved
         st.session_state.show_result = True
         st.session_state.ui_error = None
-        st.session_state[failed_key] = None
+        if pending['origin'] == 'live_demo':
+            st.session_state.failed_live_demos.pop(pending['case'], None)
+        else:
+            st.session_state.failed_submission = None
         check_api.clear()
     except api_client.ApiError as error:
-        st.session_state[failed_key] = pending if error.uncertain else None
+        if pending['origin'] == 'live_demo':
+            if error.uncertain:
+                st.session_state.failed_live_demos[pending['case']] = pending
+        else:
+            st.session_state.failed_submission = pending if error.uncertain else None
         st.session_state.ui_error = {'origin': pending['origin'], 'case': pending.get('case'),
                                      'message': str(error), 'uncertain': error.uncertain}
     finally:
         st.session_state.pending_submission = None
 
 
-def retry_failed_submission(origin):
-    failed = st.session_state[failed_submission_key(origin)]
-    if failed:
-        st.session_state.pending_submission = failed
-        st.session_state.ui_error = None
+def retry_failed_submission(failed):
+    st.session_state.pending_submission = failed
+    st.session_state.ui_error = None
 
 
 PRIORITIES = {'low': 'Низкий', 'normal': 'Обычный', 'high': 'Высокий', 'urgent': 'Срочный', 'critical': 'Критический'}
@@ -647,10 +652,13 @@ def main():
     defaults = {'saved_result': None, 'history': [], 'message_text': '', 'client_id': 'demo-client', 'channel': 'app_chat',
                 'thread_id': '', 'upload_version': 0, 'pending_submission': None, 'ui_error': None,
                 'view': 'compose', 'history_selection': None, 'saved_draft': None, 'carried_attachments': [], 'feedback': {}, 'show_result': False,
-                'failed_submission': None, 'failed_live_demo': None, 'feedback_error': None}
+                'failed_submission': None, 'failed_live_demos': {}, 'feedback_error': None}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+    previous = st.session_state.pop('failed_live_demo', None)
+    if previous:
+        st.session_state.failed_live_demos.setdefault(previous['case'], previous)
     st.session_state.pop('dark_theme', None)
     sending = st.session_state.pending_submission is not None
     viewing = st.session_state.view == 'history'
@@ -804,9 +812,9 @@ def main():
                                 with primary:
                                     if error and st.session_state.show_result:
                                         st.button('Вернуться к обращению', key='edit_message', on_click=return_to_draft, type='primary', use_container_width=True)
-                                        if st.session_state[failed_submission_key(error['origin'])]:
+                                        if failed := failed_submission_for(error):
                                             st.button('Повторить безопасно', key='retry_submission', on_click=retry_failed_submission,
-                                                      args=(error['origin'],), use_container_width=True)
+                                                      args=(failed,), use_container_width=True)
                                     elif st.session_state.saved_result and st.session_state.show_result:
                                         saved = st.session_state.saved_result
                                         if saved.get('origin') == 'demo':
