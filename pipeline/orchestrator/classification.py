@@ -3,7 +3,7 @@ from typing import Protocol
 from pipeline.classification.sentiment import detect_sentiment
 from pipeline.classification.taxonomy import apply_taxonomy
 from pipeline.DataModels import Classification, Complexity, CRMClientContext, Priority
-from pipeline.orchestrator.routing_rules import requires_financial_review
+from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 
 
 class Classifier(Protocol):
@@ -11,7 +11,7 @@ class Classifier(Protocol):
 
 
 CATEGORY_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("fraud_security", "fraud_report", ("мошен", "украл", "взлом", "потерял карт", "списал")),
+    ("fraud_security", "fraud_report", ("списал",)),
     ("complaint", "service_complaint", ("жалоб", "претензи", "некомпетент", "безобраз")),
     ("cards", "card_blocked", ("карт", "блокир", "лимит")),
     ("payments_transfers", "sbp_limit", ("сбп", "перевод", "платеж")),
@@ -36,10 +36,12 @@ class KeywordClassifier:
 
     def classify(self, text: str, context: CRMClientContext | None) -> Classification:
         folded = text.casefold()
+        security_review = requires_security_review(text)
         matches = [
             (category, subcategory)
             for category, subcategory, keywords in CATEGORY_RULES
-            if any(keyword in folded for keyword in keywords)
+            if (category == "fraud_security" and security_review)
+            or any(keyword in folded for keyword in keywords)
         ]
 
         if matches:

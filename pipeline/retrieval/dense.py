@@ -1,4 +1,4 @@
-"""Локальное кодирование запросов и документов по инструкции multilingual E5."""
+"""Локальное кодирование запросов и документов моделями E5 и USER2."""
 
 from itertools import batched
 from typing import Protocol
@@ -29,7 +29,7 @@ class E5Encoder:
 
         tokenizer = AutoTokenizer.from_pretrained(self.model_id, revision=self.revision)
         if tokenizer is None:
-            raise ValueError("Не удалось загрузить токенизатор E5")
+            raise ValueError(f"Не удалось загрузить токенизатор {self.model_id}")
         self.tokenizer = tokenizer
         self.model = AutoModel.from_pretrained(
             self.model_id, revision=self.revision, use_safetensors=True
@@ -63,3 +63,26 @@ class E5Encoder:
     def query(self, text: str) -> Vectors:
         # BM25 видит весь вопрос. Длинное обращение не должно прерывать работу графа.
         return self._encode([f"query: {text}"], truncate=True)[0]
+
+
+class User2Encoder(E5Encoder):
+    """Лёгкий энкодер USER2-small для ограниченной по памяти машины."""
+
+    model_id = "deepvk/USER2-small"
+    revision = "23f65b34cf7632032061f5cc66c14714e6d4cee4"
+    identity = f"{model_id}@{revision}"
+
+    def passages(self, texts: list[str]) -> Vectors:
+        return np.concatenate(
+            [
+                self._encode([f"search_document: {text}" for text in batch])
+                for batch in batched(texts, 8, strict=False)
+            ]
+        )
+
+    def query(self, text: str) -> Vectors:
+        return self._encode([f"search_query: {text}"], truncate=True)[0]
+
+
+# Историческое имя из экспериментов: оставляем псевдоним для скриптов и замеров.
+User2SmallEncoder = User2Encoder

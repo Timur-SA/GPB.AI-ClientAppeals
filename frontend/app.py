@@ -741,9 +741,7 @@ def main():
                     st.rerun()
     st.html((HERE / 'workspace-ui.html').read_text(encoding='utf-8'), unsafe_allow_javascript=True)
     if st.session_state.pop('focus_message', False):
-        focus_script = (HERE / 'focus-message.html').read_text(encoding='utf-8')
-        focus_script = focus_script.replace('__FOCUS_SEQUENCE__', str(st.session_state.get('focus_sequence', 0)))
-        st.html(focus_script, unsafe_allow_javascript=True)
+        st.html((HERE / 'focus-message.html').read_text(encoding='utf-8').replace('__FOCUS_SEQUENCE__', str(st.session_state.get('focus_sequence', 0))), unsafe_allow_javascript=True)
     if st.session_state.pending_submission:
         run_submission()
         st.rerun()

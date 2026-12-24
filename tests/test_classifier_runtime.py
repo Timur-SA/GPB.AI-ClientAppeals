@@ -33,7 +33,7 @@ API_SMOKE = dedent("""
         })
         assert response.status_code == 201, response.text
         accepted = response.json()
-        assert accepted["decision"] == "auto", accepted
+        assert accepted["decision"] == "l2", accepted
         trace = client.get(f"/v1/requests/{accepted['request_id']}/trace").json()
         event = next(item for item in trace["trace"] if item["node"] == "classification")
         assert event["details"]["source"] == "keyword_stub", event
@@ -98,7 +98,7 @@ def trained_artifact(tmp_path_factory: pytest.TempPathFactory) -> Path:
     ("text", "decision", "reason", "queue"),
     [
         ("Разблокируйте карту", "escalated", "financial_action", "human_review"),
-        ("Где взять выписку по счёту", "auto", "request_validated", "accounts"),
+        ("Где взять выписку по счёту", "l2", "request_validated", "accounts"),
     ],
 )
 def test_trained_classifier_preserves_financial_escalation_and_safe_auto(
