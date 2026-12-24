@@ -12,12 +12,35 @@ from .chunks import Chunk, SearchResult, load_chunks
 from .dense import Encoder, Vectors
 
 
-def _fingerprint(chunks: list[Chunk], encoder: Encoder) -> str:
-    digest = hashlib.sha256(encoder.identity.encode())
+def index_fingerprint(chunks: list[Chunk], encoder_identity: str) -> str:
+    """Hash pinned encoder revision together with the ordered chunk payloads."""
+    digest = hashlib.sha256(encoder_identity.encode())
     for chunk in chunks:
         digest.update(b"\n")
         digest.update(chunk.model_dump_json().encode())
     return digest.hexdigest()
+
+
+def _fingerprint(chunks: list[Chunk], encoder: Encoder) -> str:
+    return index_fingerprint(chunks, encoder.identity)
+
+
+def read_index_metadata(path: Path) -> dict[str, object]:
+    """Read index metadata without loading model weights."""
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        with np.load(path, allow_pickle=False) as saved:
+            fingerprint = str(saved["fingerprint"].item())
+            vectors = saved["vectors"]
+    except (BadZipFile, KeyError, ValueError, EOFError, TypeError) as error:
+        raise ValueError("Повреждён индекс. Пересоберите его.") from error
+    return {
+        "sha256": digest,
+        "fingerprint": fingerprint,
+        "rows": int(vectors.shape[0]),
+        "dimension": int(vectors.shape[1]) if vectors.ndim == 2 else None,
+        "dtype": str(vectors.dtype),
+    }
 
 
 def _validate_vectors(vectors: Vectors, rows: int, dimension: int) -> None:

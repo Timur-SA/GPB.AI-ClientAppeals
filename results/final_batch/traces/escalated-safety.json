@@ -1,0 +1,207 @@
+{
+  "request_id": "a8421b2b-7ec8-5642-a081-050c41fbaf7d",
+  "thread_id": "3fc736c5-c03f-4887-8b4d-283b848b5f7e",
+  "decision": "escalated",
+  "reasons": [
+    "fraud_or_security"
+  ],
+  "trace": [
+    {
+      "node": "intake",
+      "status": "ok",
+      "edge": "crm",
+      "started_at": "2026-12-24T21:48:19.589042Z",
+      "duration_ms": 3.429,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "decision",
+          "reasons",
+          "text_l2",
+          "text_model",
+          "thread_id"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "prepare_text",
+            "status": "ok",
+            "duration_ms": 0.058
+          }
+        ],
+        "channel": "web_chat",
+        "masked_values": 0,
+        "attachments": 0,
+        "history_turns": 0,
+        "text_length": 25,
+        "processing_degraded": false,
+        "input_snapshot": {
+          "format": "banking_text_v1",
+          "text": "украли карту , что [СКРЫТО] ?",
+          "available": true
+        },
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "crm",
+      "status": "ok",
+      "edge": "safety",
+      "started_at": "2026-12-24T21:48:19.595502Z",
+      "duration_ms": 1.254,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "crm_context"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "enrich_client_context",
+            "status": "ok",
+            "duration_ms": 1.192
+          }
+        ],
+        "source": "mock_crm",
+        "segment": "mass",
+        "products": 2,
+        "enriched": true,
+        "degraded": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "safety",
+      "status": "ok",
+      "edge": "classification",
+      "started_at": "2026-12-24T21:48:19.600494Z",
+      "duration_ms": 0.299,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "safety"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "detect_safety_issues",
+            "status": "ok",
+            "duration_ms": 0.186
+          }
+        ],
+        "detector_reasons": [],
+        "blocks": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "classification",
+      "status": "ok",
+      "edge": "escalated",
+      "started_at": "2026-12-24T21:48:19.605194Z",
+      "duration_ms": 10.939,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "classification"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "classify_request",
+            "status": "ok",
+            "duration_ms": 10.838
+          }
+        ],
+        "source": "sklearn",
+        "category": "cards",
+        "subcategory": null,
+        "complexity": "simple",
+        "priority": "normal",
+        "sentiment": "negative",
+        "confidence": 0.18109675605180112,
+        "taxonomy_valid": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "escalated",
+      "status": "ok",
+      "edge": null,
+      "started_at": "2026-12-24T21:48:19.620718Z",
+      "duration_ms": 6.031,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "decision",
+          "reasons",
+          "ticket_id",
+          "ticket_queue",
+          "ticket_status"
+        ],
+        "decision": "escalated",
+        "reasons": [
+          "fraud_or_security"
+        ],
+        "tool_calls": [
+          {
+            "name": "create_ticket",
+            "status": "ok",
+            "duration_ms": 2.981
+          },
+          {
+            "name": "escalate_to_human",
+            "status": "ok",
+            "duration_ms": 2.589
+          }
+        ],
+        "ticket_id": "c5437981-234f-40f7-af87-56598fbe091b",
+        "queue": "human_review",
+        "ticket_status": "open",
+        "reply_generated": false,
+        "reply_verified": false,
+        "reply_sent": false,
+        "escalation_reason": "fraud_or_security",
+        "routing_rule": "fraud_or_security",
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    }
+  ]
+}

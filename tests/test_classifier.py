@@ -176,6 +176,20 @@ def test_missing_artifact_falls_back_to_keyword_classifier(tmp_path: Path) -> No
     assert classifier.source == "keyword_stub"
 
 
+def test_default_classifier_reads_env_when_module_default_is_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact = train_classifier(TRAIN_FRAME)
+    path = tmp_path / "classifier.pkl"
+    save_artifact(artifact, path)
+    monkeypatch.setattr("pipeline.classification.factory.DEFAULT_ARTIFACT", None)
+    monkeypatch.setenv("CLASSIFIER_ARTIFACT", str(path))
+
+    classifier = default_classifier()
+
+    assert isinstance(classifier, SklearnClassifier)
+
+
 def make_state(text: str) -> AgentState:
     return AgentState(
         request_id=str(uuid4()),

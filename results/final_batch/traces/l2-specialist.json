@@ -1,0 +1,274 @@
+{
+  "request_id": "9bd2396f-e46d-5af5-9075-b63339db9796",
+  "thread_id": "346767aa-047b-4f00-a79b-6c6afd9afb4b",
+  "decision": "l2",
+  "reasons": [
+    "request_validated"
+  ],
+  "trace": [
+    {
+      "node": "intake",
+      "status": "ok",
+      "edge": "crm",
+      "started_at": "2026-12-24T21:48:19.506359Z",
+      "duration_ms": 3.826,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "decision",
+          "reasons",
+          "text_l2",
+          "text_model",
+          "thread_id"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "prepare_text",
+            "status": "ok",
+            "duration_ms": 0.077
+          }
+        ],
+        "channel": "web_chat",
+        "masked_values": 0,
+        "attachments": 0,
+        "history_turns": 0,
+        "text_length": 29,
+        "processing_degraded": false,
+        "input_snapshot": {
+          "format": "banking_text_v1",
+          "text": "хочу досрочно погасить кредит",
+          "available": true
+        },
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "crm",
+      "status": "ok",
+      "edge": "safety",
+      "started_at": "2026-12-24T21:48:19.513727Z",
+      "duration_ms": 0.682,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "crm_context"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "enrich_client_context",
+            "status": "ok",
+            "duration_ms": 0.646
+          }
+        ],
+        "source": "mock_crm",
+        "segment": "mass",
+        "products": 2,
+        "enriched": true,
+        "degraded": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "safety",
+      "status": "ok",
+      "edge": "classification",
+      "started_at": "2026-12-24T21:48:19.517948Z",
+      "duration_ms": 0.369,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "safety"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "detect_safety_issues",
+            "status": "ok",
+            "duration_ms": 0.247
+          }
+        ],
+        "detector_reasons": [],
+        "blocks": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "classification",
+      "status": "ok",
+      "edge": "retrieval",
+      "started_at": "2026-12-24T21:48:19.521918Z",
+      "duration_ms": 12.706,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "classification"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "classify_request",
+            "status": "ok",
+            "duration_ms": 12.642
+          }
+        ],
+        "source": "sklearn",
+        "category": "credits",
+        "subcategory": "loan_payment",
+        "complexity": "simple",
+        "priority": "normal",
+        "sentiment": "neutral",
+        "confidence": 0.8637966476998483,
+        "taxonomy_valid": true,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "retrieval",
+      "status": "ok",
+      "edge": "l2",
+      "started_at": "2026-12-24T21:48:19.538647Z",
+      "duration_ms": 12.423,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "retrieved_chunks"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "search_knowledge_base",
+            "status": "ok",
+            "duration_ms": 12.271
+          }
+        ],
+        "products": [
+          "credits"
+        ],
+        "chunk_ids": [
+          "faq-v1.0-4-2"
+        ],
+        "version": "1.0",
+        "grounding": null,
+        "answer_generated": false,
+        "reply_verified": false,
+        "cache_hit": false,
+        "cache_layer": null,
+        "cache_stats": {
+          "lookups": 205,
+          "exact_lookups": 205,
+          "semantic_lookups": 164,
+          "exact_hits": 41,
+          "semantic_hits": 0,
+          "misses": 164,
+          "hit_rate": 0.2,
+          "entries": 2,
+          "similarity_threshold": 0.95
+        },
+        "answerability_threshold": 0.8314122425416424,
+        "sources": [
+          {
+            "chunk_id": "faq-v1.0-4-2",
+            "section": "Кредиты / Можно ли погасить кредит досрочно?",
+            "source_url": "https://drive.google.com/file/d/1-ULpEtUV7KUOfEnFCUDAUoisiPKD_WOq/view",
+            "product": "credits",
+            "version": "1.0",
+            "date": "2026-06-01",
+            "score": 0.0,
+            "bm25_score": 11.839795594634415,
+            "dense_score": 0.921515703201294,
+            "reranker_score": null,
+            "answerability_score": null,
+            "constraints_satisfied": null
+          }
+        ],
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "l2",
+      "status": "ok",
+      "edge": null,
+      "started_at": "2026-12-24T21:48:19.554755Z",
+      "duration_ms": 4.114,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "decision",
+          "ticket_id",
+          "ticket_queue",
+          "ticket_status"
+        ],
+        "decision": "l2",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "create_ticket",
+            "status": "ok",
+            "duration_ms": 2.707
+          },
+          {
+            "name": "route_ticket",
+            "status": "ok",
+            "duration_ms": 1.138
+          }
+        ],
+        "ticket_id": "1226c585-e098-4e94-bb3e-4817324f2f7a",
+        "queue": "loans",
+        "ticket_status": "open",
+        "reply_generated": false,
+        "reply_verified": false,
+        "reply_sent": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    }
+  ]
+}

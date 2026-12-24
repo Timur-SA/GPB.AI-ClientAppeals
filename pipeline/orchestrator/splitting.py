@@ -280,12 +280,15 @@ def load_boundary_scorer(path: str) -> BoundaryScorer | None:
     return TfidfBoundaryScorer(pipeline, threshold)
 
 
+DEFAULT_SPLITTER_THRESHOLD = 0.5
+
+
 class Splitter:
     def __init__(
         self,
         scorer: BoundaryScorer | None = None,
         *,
-        threshold: float = 0.5,
+        threshold: float = DEFAULT_SPLITTER_THRESHOLD,
         ml_min_score: float | None = None,
     ) -> None:
         self.scorer = scorer
@@ -335,5 +338,5 @@ def default_splitter() -> Splitter:
     scorer = load_boundary_scorer(artifact) if artifact else None
     if scorer is None:
         return RuleSplitter()
-    threshold = float(os.environ.get("SPLITTER_THRESHOLD", "0.5"))
+    threshold = float(os.environ.get("SPLITTER_THRESHOLD", str(DEFAULT_SPLITTER_THRESHOLD)))
     return Splitter(scorer=scorer, threshold=threshold)

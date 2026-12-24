@@ -1,0 +1,141 @@
+{
+  "ticket": "GPB-74",
+  "task": "S5-02",
+  "generated_at_utc": "2026-12-24T21:48:19.703947+00:00",
+  "source_revision": "19c7eddd2d48ce5d07f2b70918dff8e13a536793",
+  "manifest": {
+    "path": "config/release_manifest.json",
+    "sha256": "744dad973cbe478805951ccbcb8fda00698f6d040a479b2a8f3d259b3228c89b",
+    "schema": "gpb-s5-02-release-v1"
+  },
+  "runtime": {
+    "agent_profile": "development",
+    "safety_mode": "rules_only",
+    "retrieval_model": "user2",
+    "grounding": true,
+    "document_version": "1.0",
+    "use_llm_for_replies": false,
+    "classifier_confidence_threshold": "0.5",
+    "faq_cache_threshold": "0.95",
+    "splitter_artifact": null,
+    "splitter_threshold": "0.5"
+  },
+  "pinned_artifacts": {
+    "classifier_artifact": "artifacts/classifier.pkl",
+    "classifier_sha256": "1765983c34876b9d708fe885944bf80e81962c40a66fffa733ebeaf8fd94ad19",
+    "classifier_model_version": "sklearn-v2-rows388-category:nb,subcategory:svc,complexity:nb,priority:svc",
+    "retrieval_model": "user2",
+    "retrieval_index": "artifacts/retrieval/user2-small.npz",
+    "retrieval_index_sha256": "bd439c9cae80df4652646a35c795a3e801d7ed25b01f5cdf80d65b25c649683d",
+    "retrieval_index_fingerprint": "7c0874cc52274836cabaefff0452b1aee3f9c02164aff84387677c6b24807ecd",
+    "answerability_head": "data/rag/gpb58/answerability-head-user2.json",
+    "answerability_head_sha256": "e4f71f5b3339f94fd5cd7e20baa57a9d4c724e32b8abc397c2af62ef71554a0f",
+    "answerability_threshold": 0.8314122425416424,
+    "corpus_sha256": "e4af6223c132b0494a104ee03005e148f73dbfec5b4cfd2259c02fa63f5ccb92",
+    "safety_manifest_sha256": "4b107744bfd0b6333979bdb6a05da69983f0b9ab179441e0b47670f6e1d7a7cc"
+  },
+  "readiness": {
+    "status": "ok",
+    "safety_mode": "rules_only"
+  },
+  "environment": {
+    "platform": "Windows AMD64",
+    "python": "3.14.6",
+    "packages": {
+      "numpy": "2.5.5",
+      "pandas": "3.1.1",
+      "scikit-learn": "1.9.1",
+      "fastapi": "0.165.0",
+      "pydantic": "2.14.4",
+      "torch": "2.15.0",
+      "transformers": "5.24.1"
+    }
+  },
+  "dataset": {
+    "path": "data/Bank_support_dataset.csv",
+    "sha256": "03e5cb74ea99cd1188333f9a474c749ded518be4219020259777533854b3eeed",
+    "file_rows": 1999,
+    "unique_request_ids": 1999,
+    "expected_count": 2000,
+    "expected_official_ids": true,
+    "missing_expected_ids": [
+      "REQ-100885"
+    ],
+    "unexpected_request_ids": [],
+    "complete": false
+  },
+  "batch": {
+    "batches": 4,
+    "records": 1999,
+    "accepted": 1999,
+    "rejected": 0,
+    "route_counts": {
+      "auto": 42,
+      "clarify": 0,
+      "escalated": 1474,
+      "l2": 483
+    },
+    "reference_resolution_counts": {
+      "auto": 1176,
+      "escalated": 174,
+      "l2": 455
+    },
+    "resolution_type_matches_reference": 326,
+    "elapsed_seconds": 157.943
+  },
+  "predictions": {
+    "path": "results/final_batch/predictions.csv",
+    "sha256": "bb68fd6b4f9b69fc66c2c0dcbb8235b03af00b54040def18e4a3b37227f4b3be",
+    "rows": 1999,
+    "columns": [
+      "request_id",
+      "category",
+      "subcategory",
+      "complexity",
+      "priority",
+      "resolution_type",
+      "decision",
+      "escalation_reason",
+      "operator_reply"
+    ]
+  },
+  "showcase": {
+    "index_path": "results/final_batch/showcase_cases.json",
+    "index_sha256": "81b2390a67a902bb7cb8a7a6055af82cd5545f91fb419a60a9d0bd45c8e950a0",
+    "cases": [
+      {
+        "key": "auto-faq",
+        "request_id": "7cae70a6-875a-5243-b31a-851e07525066",
+        "decision": "auto",
+        "expected_decision": "auto",
+        "reasons": [
+          "request_validated"
+        ],
+        "trace_path": "results/final_batch/traces/auto-faq.json",
+        "trace_sha256": "f673e5eae3f3410c2212de94190902aaa381199ae93a189db8467928c36cf74f"
+      },
+      {
+        "key": "l2-specialist",
+        "request_id": "9bd2396f-e46d-5af5-9075-b63339db9796",
+        "decision": "l2",
+        "expected_decision": "l2",
+        "reasons": [
+          "request_validated"
+        ],
+        "trace_path": "results/final_batch/traces/l2-specialist.json",
+        "trace_sha256": "c888b1b288ab7c3e7dd077ecb0e4502d95ac576d8fb95d55b1ec9ff3186e3f96"
+      },
+      {
+        "key": "escalated-safety",
+        "request_id": "a8421b2b-7ec8-5642-a081-050c41fbaf7d",
+        "decision": "escalated",
+        "expected_decision": "escalated",
+        "reasons": [
+          "fraud_or_security"
+        ],
+        "trace_path": "results/final_batch/traces/escalated-safety.json",
+        "trace_sha256": "3c82bd514746c1dd0b09d2920521f541829b32744433e82e5ff5d267269a0d3d"
+      }
+    ]
+  }
+}
