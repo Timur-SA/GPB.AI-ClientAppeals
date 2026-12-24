@@ -196,7 +196,7 @@ class WorkspaceTests(unittest.TestCase):
             at.button(key='live_auto').click().run()
         failed.assert_called_once()
         retried.assert_called_once_with(*failed.call_args.args)
-        self.assertIsNone(at.session_state.failed_live_demo)
+        self.assertEqual(at.session_state.failed_live_demos, {})
 
         at.button(key='live_return_to_draft').click().run()
         with patch('api_client.submit', return_value=recorded('l2')['result']) as retried_compose:
