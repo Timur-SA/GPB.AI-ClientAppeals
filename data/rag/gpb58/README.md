@@ -12,6 +12,8 @@
 
 Модель проверки опоры — [answerability-head.json](answerability-head.json), 25 КБ, 1025 коэффициентов и свободный член. BGE-M3 и MiniLM используют закреплённые версии публичных весов. Дополнительная нейросеть, скачивание новых весов или обучение при старте не требуются. Алгоритмические правила старого прототипа сохранены только в `scripts/gpb58_rule_baseline.py` для воспроизведения сравнений.
 
+Для лёгкого пайплайна USER2-small добавлена отдельная голова [answerability-head-user2.json](answerability-head-user2.json): 384 коэффициента и свободный член, порог `0.8314122425416424`. Она обучена на тех же split'ах после поиска и реранжирования с `--retrieval-model user2`. На Test голова допустила 38/102 правильных источников при 1/90 ложных допуска и 2 неверных источниках, на Final — 16/30 при 0/30 и 0. Это ниже качества BGE-M3, поэтому USER2-small — компромисс ради памяти и скорости.
+
 ## 1. Выбор реранкера
 
 38 контрольных вопросов: 16 calibration, 16 holdout и 6 сложных примеров из GPB-53. В первых двух наборах по 8 вопросов с источником. Сложный набор специально составлен из прежних ошибок, поэтому его показатели нельзя переносить на реальный поток.
@@ -121,11 +123,28 @@ uv run --locked python -m pytest
 
 Скрипт сохраняет оценки всех методов и `answerability-head.json`; обучение использует только train, выбор порога только calibration. В `semantic-bge.json` поле `with_constraints` содержит диагностические показатели при исходном пороге с дополнительной проверкой количественных характеристик. Для остальных методов доступны `--learned`, `--semantic-pairs`, `--qa`, `--qwen-judge`, `scripts/train_gpb58_answerability.py` и `scripts/evaluate_gpb58_combined.py`. ONNX Runtime и llama.cpp нужны только для повторения соответствующих экспериментов, не для рабочего API. Для QA требуются локальные квантованные модели, для Qwen — локальный llama.cpp сервер на порту 8767 (проверено с b13418). Прежние TSV сохранены как диагностические данные. Новые файлы `answerability_*` содержат отдельные тренировочные, калибровочные и тестовые вопросы.
 
+Для USER2-small повторите сборку и калибровку с отдельными индексом, кэшем и каталогом результата:
+
+```bash
+uv run --locked python -m scripts.search_chunks --model user2 build
+uv run --locked python -m scripts.evaluate_gpb58_answerability \
+  --retrieval-model user2 \
+  --index artifacts/retrieval/user2-small.npz \
+  --cache artifacts/retrieval/user2-answerability-candidates.jsonl \
+  --out artifacts/retrieval/user2-answerability \
+  --policy-negatives --policy-development --final-holdout --semantic user2-small
+```
+
+Скрипт записывает `answerability-head-user2.json` в `--out`; для рабочего артефакта скопируйте его
+в `data/rag/gpb58/answerability-head-user2.json`.
+
 Запуск рабочего API:
 
 ```bash
 AGENT_RETRIEVAL_MODEL=bge AGENT_DB_PATH=artifacts/gpb58-demo.sqlite3 \
   uv run --locked uvicorn pipeline.agent_intake.main:app --port 8765
 ```
+
+Для USER2-small укажите `AGENT_RETRIEVAL_MODEL=user2` и индекс `artifacts/retrieval/user2-small.npz`.
 
 При наличии обученного классификатора указать `CLASSIFIER_ARTIFACT=artifacts/classifier.pkl`. Проверка опоры включается по умолчанию при настроенном RAG. `AGENT_GROUNDING=0` воспроизводит базовый GPB-53; без индекса работает прежний режим без поиска. Качество модели проверено с BGE-M3, при другом индексе поиск кандидатов может отличаться. В `GET /v1/requests/{request_id}/trace` доступны `reranker_score`, `answerability_score`, `answerability_threshold`, `constraints_satisfied`, продукт, версия и ссылка на источник. Сам текст вопроса и его вектор в трейсе не сохраняются.

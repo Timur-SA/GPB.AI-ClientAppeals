@@ -1,12 +1,12 @@
 """Локальные модели для экспериментов с поиском."""
 
-from itertools import batched
-
-import numpy as np
 import torch
 from pipeline.retrieval.bge import BGEEncoder
-from pipeline.retrieval.dense import E5Encoder, Vectors
+from pipeline.retrieval.dense import User2Encoder, Vectors
 from pipeline.retrieval.reranker import BGEReranker as BGEReranker
+
+# Историческое имя экспериментального скрипта.
+User2SmallEncoder = User2Encoder
 
 
 class UserBGEEncoder(BGEEncoder):
@@ -14,23 +14,6 @@ class UserBGEEncoder(BGEEncoder):
     revision = "0cc6cfe48e260fb0474c753087a69369e88709ae"
     identity = f"{model_id}@{revision}"
     safetensors = True
-
-
-class User2SmallEncoder(E5Encoder):
-    model_id = "deepvk/USER2-small"
-    revision = "23f65b34cf7632032061f5cc66c14714e6d4cee4"
-    identity = f"{model_id}@{revision}"
-
-    def passages(self, texts: list[str]) -> Vectors:
-        return np.concatenate(
-            [
-                self._encode([f"search_document: {text}" for text in batch])
-                for batch in batched(texts, 8, strict=False)
-            ]
-        )
-
-    def query(self, text: str) -> Vectors:
-        return self._encode([f"search_query: {text}"], truncate=True)[0]
 
 
 class QwenEncoder(BGEEncoder):

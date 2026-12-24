@@ -12,7 +12,7 @@ from time import perf_counter
 import numpy as np
 from pipeline.orchestrator.nodes.retrieval import PRODUCT_GROUPS
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, load_chunks
-from pipeline.retrieval.config import create_encoder
+from pipeline.retrieval.config import INDEX_PATHS, create_encoder
 from pipeline.retrieval.constraints import covers_quantitative_constraints
 from pipeline.retrieval.index import HybridSearch
 from pipeline.retrieval.reranker import EnglishRussianMiniLMReranker
@@ -106,16 +106,37 @@ def load_cases() -> list[Case]:
     return result
 
 
-def retrieve(cases: list[Case], index: Path, cache: Path) -> list[dict]:
+def retrieve(
+    cases: list[Case], index: Path, cache: Path, retrieval_model: str = "bge"
+) -> list[dict]:
     if cache.exists():
         rows = [json.loads(line) for line in cache.read_text(encoding="utf-8").splitlines()]
         if [
-            (r["id"], r["question"], r["split"], sorted(r["expected"]), r["product"], r["version"])
+            (
+                r["id"],
+                r["question"],
+                r["split"],
+                sorted(r["expected"]),
+                r["product"],
+                r["version"],
+                r.get("retrieval_model", "bge"),
+            )
             for r in rows
-        ] != [(c.id, c.question, c.split, sorted(c.expected), c.product, c.version) for c in cases]:
+        ] != [
+            (
+                c.id,
+                c.question,
+                c.split,
+                sorted(c.expected),
+                c.product,
+                c.version,
+                retrieval_model,
+            )
+            for c in cases
+        ]:
             raise ValueError("Candidate cache does not match the cases")
         return rows
-    engine = HybridSearch(DEFAULT_SOURCE, index, create_encoder("bge"))
+    engine = HybridSearch(DEFAULT_SOURCE, index, create_encoder(retrieval_model))
     model = EnglishRussianMiniLMReranker()
     rows = []
     for case in cases:
@@ -131,6 +152,7 @@ def retrieve(cases: list[Case], index: Path, cache: Path) -> list[dict]:
                 "expected": sorted(case.expected),
                 "product": case.product,
                 "version": case.version,
+                "retrieval_model": retrieval_model,
                 "hits": [{"id": h.chunk.chunk_id, "score": score} for score, h in ranked],
             }
         )
@@ -290,9 +312,7 @@ def learned(rows: list[dict], chunks: dict, model_name: str, out: Path) -> None:
 
 
 def semantic_gate(rows: list[dict], out: Path, model_name: str) -> None:
-    from scripts.retrieval_models import User2SmallEncoder
-
-    encoder = create_encoder("bge") if model_name == "bge" else User2SmallEncoder()
+    encoder = create_encoder("bge") if model_name == "bge" else create_encoder("user2")
     features = []
     labels = []
     training = []
@@ -316,44 +336,42 @@ def semantic_gate(rows: list[dict], out: Path, model_name: str) -> None:
         for row, score in zip(rows, scores, strict=True)
     ]
     report(f"semantic-{model_name}", rows, predictions, out)
-    if model_name == "bge":
-        results = json.loads((out / "semantic-bge.json").read_text(encoding="utf-8"))
-        threshold = results["balanced_threshold"]
-        if not isinstance(threshold, float) or not 0 < threshold < 1:
-            raise ValueError("Invalid calibrated answerability threshold")
-        # The extra veto uses the fixed threshold and the same top candidate.
-        # Keep its diagnostic results separate from the original model evaluation.
-        chunks = {chunk.chunk_id: chunk for chunk in load_chunks(DEFAULT_SOURCE)}
-        guarded = [
-            prediction
-            if prediction[1]
-            and covers_quantitative_constraints(row["question"], chunks[prediction[1]])
-            else (-inf, "", "")
-            for row, prediction in zip(rows, predictions, strict=True)
-        ]
-        results["with_constraints"] = {
-            split: metrics(rows, guarded, threshold, split)
-            for split in ("calibration", "test", "final")
-        }
-        (out / "semantic-bge.json").write_text(
-            json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        artifact = {
-            "format_version": 1,
-            "encoder": encoder.identity,
-            "reranker": EnglishRussianMiniLMReranker.model_id
-            + "@"
-            + EnglishRussianMiniLMReranker.revision,
-            "score_scale": 5.0,
-            "threshold": threshold,
-            "coefficients": classifier.coef_[0].tolist(),
-            "intercept": float(classifier.intercept_[0]),
-            "training_examples": int(train.sum()),
-            "calibration_examples": sum(r["split"] == "calibration" for r in rows),
-        }
-        (out / "answerability-head.json").write_text(
-            json.dumps(artifact, indent=2) + "\n", encoding="utf-8"
-        )
+    results_path = out / f"semantic-{model_name}.json"
+    results = json.loads(results_path.read_text(encoding="utf-8"))
+    threshold = results["balanced_threshold"]
+    if not isinstance(threshold, float) or not 0 < threshold < 1:
+        raise ValueError("Invalid calibrated answerability threshold")
+    # The extra veto uses the fixed threshold and the same top candidate.
+    # Keep its diagnostic results separate from the original model evaluation.
+    chunks = {chunk.chunk_id: chunk for chunk in load_chunks(DEFAULT_SOURCE)}
+    guarded = [
+        prediction
+        if prediction[1] and covers_quantitative_constraints(row["question"], chunks[prediction[1]])
+        else (-inf, "", "")
+        for row, prediction in zip(rows, predictions, strict=True)
+    ]
+    results["with_constraints"] = {
+        split: metrics(rows, guarded, threshold, split)
+        for split in ("calibration", "test", "final")
+    }
+    results_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    artifact = {
+        "format_version": 1,
+        "encoder": encoder.identity,
+        "reranker": EnglishRussianMiniLMReranker.model_id
+        + "@"
+        + EnglishRussianMiniLMReranker.revision,
+        "score_scale": 5.0,
+        "threshold": threshold,
+        "coefficients": classifier.coef_[0].tolist(),
+        "intercept": float(classifier.intercept_[0]),
+        "training_examples": int(train.sum()),
+        "calibration_examples": sum(r["split"] == "calibration" for r in rows),
+    }
+    head_name = (
+        "answerability-head.json" if model_name == "bge" else "answerability-head-user2.json"
+    )
+    (out / head_name).write_text(json.dumps(artifact, indent=2) + "\n", encoding="utf-8")
 
 
 def semantic_pairs(rows: list[dict], chunks: dict, out: Path, index: Path) -> None:
@@ -420,6 +438,7 @@ def main() -> None:
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--retrieval-model", choices=INDEX_PATHS, default="bge")
     parser.add_argument("--learned", choices=tuple(RERANKERS), action="append", default=[])
     parser.add_argument("--qa", type=Path, action="append", default=[])
     parser.add_argument("--semantic", choices=("bge", "user2-small"), action="append", default=[])
@@ -431,7 +450,7 @@ def main() -> None:
     parser.add_argument("--semantic-pairs", action="store_true")
     args = parser.parse_args()
     cases = load_cases()
-    rows = retrieve(cases, args.index, args.cache)
+    rows = retrieve(cases, args.index, args.cache, args.retrieval_model)
     for enabled, filename in (
         (args.policy_negatives, "answerability_policy_negatives.tsv"),
         (args.policy_development, "answerability_policy_development.tsv"),
@@ -451,7 +470,10 @@ def main() -> None:
                     for r in csv.DictReader(source, delimiter="\t")
                 ]
             rows += retrieve(
-                extra, args.index, args.cache.with_name(Path(filename).stem + "-candidates.jsonl")
+                extra,
+                args.index,
+                args.cache.with_name(Path(filename).stem + "-candidates.jsonl"),
+                args.retrieval_model,
             )
     chunks = {c.chunk_id: c for c in load_chunks(DEFAULT_SOURCE)}
     print(
