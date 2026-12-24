@@ -3,6 +3,7 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
+from pipeline.answers import VerifiedAnswer
 from pipeline.retrieval.chunks import SearchResult
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue
 
@@ -201,9 +202,15 @@ class AgentState(BaseModel):
     grounding: Literal["supported", "clarify", "unsupported"] | None = None
     clarification: str | None = None
     evidence_excerpt: str | None = Field(default=None, repr=False)
+    answer: VerifiedAnswer | None = Field(default=None, repr=False)
+    reply_verified: bool = False
+    reply_sent: bool = False
+    cache_hit: bool = False
+    cache_layer: str | None = None
     retrieved_chunks: list[SearchResult] = Field(default_factory=list, repr=False)
     ticket_id: UUID | None = None
     ticket_queue: str | None = None
+    ticket_status: str | None = None
     decision: str
     reasons: list[str]
     stage: Stage = Stage.INTAKE

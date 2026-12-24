@@ -39,14 +39,42 @@ GROUPED_CARD_NUMBER = rf"\d{{4}}(?:{NUMBER_SEPARATOR}++\d{{4}}){{3}}(?!\w)"
 CODE_SEPARATOR = rf"{NUMBER_SEPARATOR}++(?!{GROUPED_CARD_NUMBER})"
 
 
+# Compact 8-prefixed phones are indistinguishable from some large numeric
+# identifiers. An explicit currency suffix identifies a monetary amount.
+PHONE_NUMBER = (
+    rf"(?<!\w)(?:(?:[+＋][7７]|[8８](?={NUMBER_SEPARATOR}|\())"
+    rf"{NUMBER_SEPARATOR}*+(?:\(\d{{3}}\)|\d{{3}})"
+    rf"{NUMBER_SEPARATOR}*+\d{{3}}{NUMBER_SEPARATOR}*+\d{{2}}{NUMBER_SEPARATOR}*+\d{{2}}"
+    rf"|[8８]\d{{10}}(?!{HORIZONTAL_SPACE}*(?i:₽|руб\w*|р\.|rub\b)))"
+    r"(?!\w)"
+)
+# Явная подпись телефона снимает неоднозначность с денежной суммой.
+PHONE_LABEL = (
+    rf"(?i:\b(?:номер{HORIZONTAL_SPACE}+телефона|телефон|phone(?:{HORIZONTAL_SPACE}+number)?))"
+    rf"(?:{HORIZONTAL_SPACE}*[:=]{HORIZONTAL_SPACE}*|{HORIZONTAL_SPACE}+)"
+)
+LABELED_COMPACT_PHONE = rf"{PHONE_LABEL}[8８]\d{{10}}(?!\w)"
+CARD_PREFIX = (
+    r"(?i:\b(?:номер (?:моей )?карты|карта|card number))"
+    r"(?:\s*[:=№–—-]\s*|\s+)"
+)
+OPEN_CARD_NUMBER = rf"(?:{GROUPED_CARD_NUMBER}|\d{{13,19}}(?!\w))"
+# Keep unquoted passphrases protected up to a recognizable next credential.
+# Adjacent card-like values are protected even when their checksum is invalid.
+NEXT_CREDENTIAL = (
+    rf"(?:{LABELED_COMPACT_PHONE}|{PHONE_NUMBER}|(?i:телефон|phone|номер телефона){HORIZONTAL_SPACE}*[:=]?"
+    rf"{HORIZONTAL_SPACE}*{PHONE_NUMBER}|{CARD_PREFIX}{OPEN_CARD_NUMBER}|{OPEN_CARD_NUMBER})"
+)
+
+
 REDACTION_PATTERN = re.compile(
     r"(?P<EMAIL>(?<![\w.%+-])[\w.%+-]{1,64}"
     r"@[\w.-]{1,253}\.(?:(?i:xn--)[a-zA-Z0-9-]{2,59}|[^\W\d_]{2,63})(?![\w-]))"
-    rf"|(?P<PHONE>(?<!\w)(?:[+＋][7７]|[8８](?={NUMBER_SEPARATOR}|\())"
-    rf"{NUMBER_SEPARATOR}*+(?:\(\d{{3}}\)|\d{{3}})"
-    rf"{NUMBER_SEPARATOR}*+\d{{3}}{NUMBER_SEPARATOR}*+\d{{2}}{NUMBER_SEPARATOR}*+\d{{2}}(?!\w))"
+    rf"|(?P<PHONE>(?P<phone_label>{PHONE_LABEL})[8８]\d{{10}}(?!\w)|{PHONE_NUMBER})"
     r"|(?P<PASSWORD>(?P<password_prefix>(?i:\b(?:пароль|password))\s*[:=]\s*)"
-    r"(?:\"[^\r\n\"]*\"|«[^\r\n»]*»|“[^\r\n”]*”|'[^\r\n']*'|[^\r\n]+))"
+    r"(?:\"[^\r\n\"]*\"|«[^\r\n»]*»|“[^\r\n”]*”|'[^\r\n']*'|"
+    r"[\"«“'][^\r\n]*|"
+    rf"[^\r\n]+?(?=(?<!{HORIZONTAL_SPACE}){HORIZONTAL_SPACE}++(?:{NEXT_CREDENTIAL})|[\r\n]|$)))"
     r"|(?P<SECURITY_CODE>(?P<code_prefix>(?i:\b(?:cvv2?|cvc2?|pin|пин(?:[- ]код)?|otp|"
     r"(?:смс|sms)[- ]код|код (?:из (?:смс|sms)|подтверждения)|одноразовый код))"
     rf"\s*+(?:[:=№–—-]\s*+)?)(?:\d{{2}}(?:{CODE_SEPARATOR}\d{{2}}){{2,3}}"
@@ -60,9 +88,7 @@ REDACTION_PATTERN = re.compile(
     rf"\d{{6}}(?!\w))"
     rf"|(?P<CARD>(?<![\w*•])[*•]{{2,}}(?:{HORIZONTAL_SPACE}++[*•]{{2,}}){{0,2}}"
     rf"{HORIZONTAL_SPACE}*+\d{{4}}(?![\w*•]|(?:{NUMBER_SEPARATOR}++\d{{4}}){{3}}(?!\w)))"
-    r"|(?P<CARD_NUMBER>(?P<card_prefix>(?i:\b(?:номер (?:моей )?карты|карта|card number))"
-    r"(?:\s*[:=№–—-]\s*|\s+))?(?<!\w)"
-    rf"(?:{GROUPED_CARD_NUMBER}|\d{{13,19}}(?!\w)))"
+    rf"|(?P<CARD_NUMBER>(?P<card_prefix>{CARD_PREFIX})?(?<!\w){OPEN_CARD_NUMBER})"
 )
 TAG_PATTERN = re.compile(r"\[[A-Z_]+_[0-9]+\]")
 L2_CONTACT_LABELS = {"EMAIL": "[email скрыт]", "PHONE": "[телефон скрыт]"}
@@ -93,14 +119,25 @@ def prepare_text(arguments: PrepareTextArguments) -> Mapping[str, object]:
     next_index = 1
     previous_end = 0
     has_sensitive_data = False
+    previous_kind: str | None = None
 
     for match in REDACTION_PATTERN.finditer(text):
         kind = match.lastgroup
         assert kind is not None  # Каждая ветка шаблона имеет имя.
         prefix_group = SENSITIVE_PREFIXES.get(kind)
         prefix = (match.group(prefix_group) or "") if prefix_group else ""
+        if kind == "PHONE":
+            prefix = match.group("phone_label") or ""
         value = match.group()[len(prefix) :]
-        if kind == "CARD_NUMBER" and not prefix and not _passes_luhn_check(value):
+        follows_password = (
+            previous_kind == "PASSWORD" and not text[previous_end : match.start()].strip()
+        )
+        if (
+            kind == "CARD_NUMBER"
+            and not prefix
+            and not follows_password
+            and not _passes_luhn_check(value)
+        ):
             continue
 
         key = (kind, value)
@@ -124,6 +161,7 @@ def prepare_text(arguments: PrepareTextArguments) -> Mapping[str, object]:
             l2_value = value if kind == "CARD" else L2_CONTACT_LABELS[kind]
         l2_parts.extend((unchanged, prefix, l2_value))
         previous_end = match.end()
+        previous_kind = kind
 
     tail = text[previous_end:]
     model_parts.append(tail)
