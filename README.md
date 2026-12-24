@@ -4,6 +4,13 @@
 
 ## Быстрый старт
 
+Для запуска облегчённого API добавьте в локальный `.env` в корне репозитория:
+
+```dotenv
+AGENT_PROFILE=development
+AGENT_SAFETY_MODE=rules_only
+```
+
 Из корня репозитория:
 
 ```sh
@@ -12,6 +19,16 @@ docker compose up --build --wait
 
 - API: http://127.0.0.1:8000 (Swagger — `/docs`, health — `/healthz`)
 - UI эксперта: http://127.0.0.1:8501
+
+После запуска проверьте API, трейс, пакетную подачу CSV/JSONL и доступность UI.
+Команда использует только стандартную библиотеку Python и синтетические обращения.
+
+```sh
+python scripts/smoke_api.py --ui-url http://127.0.0.1:8501
+```
+
+Для проверки одного API запустите команду без `--ui-url`. Если поменяли
+`API_PORT`, передайте новый адрес через `--api-url`.
 
 ## Зависимости
 
@@ -33,12 +50,23 @@ uv sync --locked --extra frontend     # дополнительно Streamlit-и�
 
 ```sh
 # API
+export AGENT_PROFILE=development AGENT_SAFETY_MODE=rules_only
 uv run uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
 
 # UI (в отдельном терминале)
-AGENT_API_URL=http://127.0.0.1:8000/v1/messages \
 uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
 ```
+
+В PowerShell задайте переменные перед запуском API:
+
+```powershell
+$env:AGENT_PROFILE = "development"
+$env:AGENT_SAFETY_MODE = "rules_only"
+```
+
+Для локального запуска UI по умолчанию использует
+`http://127.0.0.1:8000/v1/messages`. Задайте `AGENT_API_URL`, если API запущен
+на другом адресе.
 
 Обученный классификатор сохраняется в `artifacts/classifier.pkl`:
 
