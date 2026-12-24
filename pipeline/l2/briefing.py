@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from pipeline.agent_intake.tools import PREPARE_TEXT
+from pipeline.DataModels import EscalationReason
 from pydantic import BaseModel, HttpUrl, TypeAdapter
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
@@ -241,7 +242,31 @@ def _facts(entities: L2Entities) -> str:
         )
     if entities.card_masks:
         lines.append("Карты — " + ", ".join(entities.card_masks) + ".")
+    if entities.operation_ids:
+        lines.append("Номер операции — " + ", ".join(entities.operation_ids) + ".")
     return "\n".join(lines)
+
+
+_HANDOFF_REASON = {
+    EscalationReason.FRAUD_OR_SECURITY: "Подозрение на мошенничество или компрометацию карты.",
+    EscalationReason.COMPLAINT_OR_LEGAL: "Жалоба или правовой вопрос.",
+    EscalationReason.FINANCIAL_ACTION: "Запрос требует проверки финансового действия.",
+    EscalationReason.VIP_OR_LARGE_AMOUNT: "Сегмент клиента или сумма требует ручной проверки.",
+    EscalationReason.SENSITIVE_DATA: "В обращении обнаружены чувствительные данные.",
+    EscalationReason.SYSTEM_FALLBACK: "При обработке возник технический сбой.",
+}
+
+
+def build_handoff_draft(reason: EscalationReason, entities: L2Entities) -> str:
+    heading = _HANDOFF_REASON.get(reason, "Обращение требует ручной проверки.")
+    draft = f"Причина эскалации ({reason.value}) — {heading}"
+    if reason is EscalationReason.FRAUD_OR_SECURITY:
+        draft += "\nВ первую очередь проверьте сообщение о мошенничестве или утрате карты."
+    else:
+        draft += "\nСначала проверьте причину передачи, затем остальные вопросы обращения."
+    if facts := _facts(entities):
+        draft += f"\n\nДанные для проверки.\n{facts}"
+    return draft
 
 
 _CLIENT_URL = re.compile(r"\b(?:https?://|www\.)[^\s<>()]+", re.IGNORECASE)

@@ -2,11 +2,10 @@ from typing import cast
 from uuid import UUID
 
 from pipeline.agent_intake.delivery import SendReplyResult
-from pipeline.agent_intake.replies import client_reply
 from pipeline.agent_intake.tickets import CreateTicketResult, TicketRecord
 from pipeline.answers import check_verified_answer
 from pipeline.DataModels import AgentState, EscalationReason, Priority, ResolutionType
-from pipeline.l2.briefing import L2Briefing, build_l2_briefing
+from pipeline.l2.briefing import L2Briefing, build_handoff_draft, build_l2_briefing
 from pipeline.orchestrator.finalize import finalize
 from pipeline.orchestrator.policy import auto_answer_ready, escalation_cause, escalation_rule
 from pipeline.orchestrator.tools import ToolBox
@@ -144,20 +143,23 @@ class L2Node(_TicketNode):
             text_l2=state.text_l2,
         )
         ticket = self._create_ticket(state, briefing)
-        self.tools.invoke(
-            "route_ticket",
-            {
-                "request_id": UUID(state.request_id),
-                "product": _ticket_product(state, briefing),
-            },
+        routed = cast(
+            TicketRecord,
+            self.tools.invoke(
+                "route_ticket",
+                {
+                    "request_id": UUID(state.request_id),
+                    "product": _ticket_product(state, briefing),
+                },
+            ),
         )
         return finalize(
             state.model_copy(
                 update={
                     "decision": ResolutionType.L2.value,
                     "ticket_id": ticket.ticket_id,
-                    "ticket_queue": ticket.queue,
-                    "ticket_status": ticket.status,
+                    "ticket_queue": routed.queue,
+                    "ticket_status": routed.status,
                 }
             )
         )
@@ -199,19 +201,18 @@ class EscalatedNode(_TicketNode):
             "category": state.classification.category if state.classification else None,
             "subcategory": state.classification.subcategory if state.classification else None,
         }
+        reason = EscalationReason(_escalation_reason(state))
         escalated = cast(
             TicketRecord,
             self.tools.invoke(
                 "escalate_to_human",
                 {
                     "request_id": UUID(state.request_id),
-                    "reason": _escalation_reason(state),
+                    "reason": reason.value,
                     "priority": _escalated_priority(state),
                     "entities": entities,
                     "summary": briefing.summary or _ticket_summary(state),
-                    "draft": client_reply(
-                        state.model_copy(update={"decision": ResolutionType.ESCALATED.value})
-                    ),
+                    "draft": build_handoff_draft(reason, briefing.entities),
                 },
             ),
         )

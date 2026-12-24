@@ -67,6 +67,13 @@ _DATE = re.compile(
 _CARD_TAG = re.compile(r"\[CARD_[0-9]+\]|(?<!\w)(?:DebitCard|CreditCard)_[0-9]+(?!\w)")
 _X_CARD_MASK = re.compile(rf"(?<![\w*•])(?:[xXхХ]{{4}}{_SPACE}*){{1,3}}[0-9]{{4}}(?![\w*•])")
 _PERCENT_SUFFIX = re.compile(r"\s*%")
+_OPERATION_ID = re.compile(
+    r"\b(?:номер\s+(?:операции|транзакции|перевода)|"
+    r"(?:операция|транзакция|перевод)\s*(?:№|#)|(?:operation|transaction)[ _-]?id\b)"
+    r"\s*(?:[№#:=]\s*)?([a-z]{1,6}-[0-9]{3,12}|[0-9]{4,9})(?![\w/\-])"
+    r"(?![.,][0-9]|[ \u00a0\u202f]+[0-9])",
+    re.IGNORECASE,
+)
 _UNMASKED_IDENTIFIER = re.compile(rf"(?<![\w*•])(?:{GROUPED_CARD_NUMBER}|\d{{13,}}(?!\w))")
 _COMPACT_PHONE = re.compile(
     rf"(?<![\w+*•])[78]\d{{10}}(?![\w\d]|{_SPACE}*{_CURRENCY})",
@@ -111,6 +118,7 @@ class L2Entities(BaseModel):
     dates: tuple[str, ...]
     products: tuple[str, ...]
     card_masks: tuple[str, ...]
+    operation_ids: tuple[str, ...] = ()
 
 
 def _is_card_mask(value: str) -> bool:
@@ -212,6 +220,8 @@ def extract_prepared_entities(text_l2: str, mask_map: Mapping[str, str]) -> L2En
     )
     safe = _CARD_TAG.sub(" ", safe)
     safe = _X_CARD_MASK.sub(" ", safe)
+    operation_ids = tuple(dict.fromkeys(match[1] for match in _OPERATION_ID.finditer(safe)))
+    safe = _OPERATION_ID.sub(lambda match: " " * len(match.group()), safe)
     amount_ranges = _money_ranges(safe)
     # Даже неоднозначный диапазон не превращаем в одиночную сумму.
     safe = _MONEY_RANGE.sub(lambda m: " " * len(m.group()), safe)
@@ -255,4 +265,5 @@ def extract_prepared_entities(text_l2: str, mask_map: Mapping[str, str]) -> L2En
         dates=dates,
         products=products,
         card_masks=cards,
+        operation_ids=operation_ids,
     )
