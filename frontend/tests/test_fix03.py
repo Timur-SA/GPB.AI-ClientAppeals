@@ -20,6 +20,7 @@ api_client = importlib.import_module("api_client")
 workspace = importlib.import_module("app")
 
 
+@patch.dict("os.environ", {"AGENT_PROFILE": "development", "AGENT_SAFETY_MODE": "rules_only"})
 class LiveModeTests(unittest.TestCase):
     def test_faq_button_opens_the_branded_reader_at_the_selected_question(self):
         document = {"chunk_id": "faq-v1.0-2-1", "version": "1.0",

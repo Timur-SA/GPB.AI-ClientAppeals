@@ -1,37 +1,23 @@
-import re
+"""Monetary routing uses the same Decimal parser as L2."""
 
-AMOUNT_PATTERN = re.compile(
-    r"(?<!\d)(?P<amount>\d{1,3}(?:[ \u00a0]\d{3})+|\d+)"
-    r"(?:\s*(?P<unit>тыс(?:яч[а-я]*)?|млн|миллион[а-я]*))?"
-    r"\s*(?:₽|руб(?:\.|л[а-я]*)?|р\.)",
-    re.IGNORECASE,
-)
+from decimal import Decimal
 
-UNIT_MULTIPLIERS = {
-    "тыс": 1_000,
-    "млн": 1_000_000,
-    "миллион": 1_000_000,
-}
+from pipeline.l2.entities import extract_entities
 
-LARGE_AMOUNT_THRESHOLD = 100_000
+LARGE_AMOUNT_THRESHOLD = Decimal("100000")
 
 
-def extract_amounts(text: str) -> list[float]:
-    amounts: list[float] = []
-    for match in AMOUNT_PATTERN.finditer(text):
-        value = float(match.group("amount").replace(" ", "").replace("\u00a0", ""))
-        unit = (match.group("unit") or "").casefold()
-        for prefix, multiplier in UNIT_MULTIPLIERS.items():
-            if unit.startswith(prefix):
-                value *= multiplier
-                break
-        amounts.append(value)
-    return amounts
+def extract_amounts(text: str) -> list[Decimal]:
+    entities = extract_entities(text, {})
+    # The routing threshold is denominated in RUB. For a range, its upper
+    # bound determines whether the request can involve a large amount.
+    return [money.amount for money in entities.amounts if money.currency == "RUB"] + [
+        money.high for money in entities.amount_ranges if money.currency == "RUB"
+    ]
 
 
-def largest_amount(text: str) -> float:
-    amounts = extract_amounts(text)
-    return max(amounts) if amounts else 0.0
+def largest_amount(text: str) -> Decimal:
+    return max(extract_amounts(text), default=Decimal(0))
 
 
 def has_large_amount(text: str) -> bool:
