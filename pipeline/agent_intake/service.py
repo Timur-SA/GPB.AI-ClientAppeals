@@ -33,7 +33,11 @@ class IntakeService:
         self.traces = traces
         self.sessions = sessions
 
-    def accept(self, message: IncomingMessage) -> AgentState:
+    def accept(
+        self, message: IncomingMessage, *, batch_profile: CRMClientContext | None = None
+    ) -> AgentState:
+        if batch_profile is not None and batch_profile.client_id != message.client_id:
+            raise ValueError("Batch profile belongs to a different client")
         request_id = message.request_id or uuid4()
         state = AgentState(
             request_id=str(request_id),
@@ -46,6 +50,7 @@ class IntakeService:
             text_raw=message.text,
             text_model="",
             mask_map={},
+            batch_profile=batch_profile,
             decision=PENDING_DECISION,
             reasons=[],
         )
@@ -53,7 +58,10 @@ class IntakeService:
             return self._persist(finalize(self.graph.run(state)))
 
         canonical = message.model_copy(update={"request_id": request_id})
-        fingerprint = sha256(canonical.model_dump_json().encode("utf-8")).hexdigest()
+        fingerprint_data = canonical.model_dump_json()
+        if batch_profile is not None:
+            fingerprint_data += "\n" + batch_profile.model_dump_json()
+        fingerprint = sha256(fingerprint_data.encode("utf-8")).hexdigest()
         with self.sessions.lock(request_id):
             checkpoint, finished = self.sessions.open(request_id, message.client_id, fingerprint)
             if checkpoint is not None:
@@ -102,7 +110,7 @@ class IntakeService:
         )
         context = None
         if checkpoint.client_segment is not None:
-            context = CRMClientContext(
+            context = original.batch_profile or CRMClientContext(
                 client_id=original.client_id,
                 client_segment=checkpoint.client_segment,
                 is_enriched=not checkpoint.crm_degraded,

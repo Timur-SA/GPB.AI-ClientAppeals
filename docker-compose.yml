@@ -5,8 +5,8 @@ services:
     ports:
       - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
     environment:
-      AGENT_PROFILE: "${AGENT_PROFILE:?Set AGENT_PROFILE explicitly (development or production)}"
-      AGENT_SAFETY_MODE: "${AGENT_SAFETY_MODE:-required}"
+      AGENT_PROFILE: "${AGENT_PROFILE:-stub}"
+      AGENT_SAFETY_MODE: "${AGENT_SAFETY_MODE:-rules_only}"
       AGENT_DB_PATH: /app/data/agent.sqlite3
       CLASSIFIER_CONFIDENCE_THRESHOLD: "${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.5}"
     volumes:

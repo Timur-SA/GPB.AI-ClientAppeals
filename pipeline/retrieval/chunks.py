@@ -1,5 +1,6 @@
 """Чтение JSONL в формате scripts.generate_card_chunks."""
 
+import os
 from datetime import date as Date
 from pathlib import Path
 from typing import Annotated
@@ -7,7 +8,10 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
 
 NonBlank = Annotated[str, Field(min_length=1)]
-DEFAULT_SOURCE = Path("data/rag/gpb45_all_chunks.jsonl")
+CORPUS_DIR = Path(
+    os.environ.get("AGENT_CORPUS_DIR", Path(__file__).resolve().parents[2] / "data/rag")
+)
+DEFAULT_SOURCE = CORPUS_DIR / "gpb45_all_chunks.jsonl"
 
 
 class Chunk(BaseModel):

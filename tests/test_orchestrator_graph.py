@@ -147,11 +147,12 @@ def test_crm_degradation_is_visible_in_trace(tmp_path: Path) -> None:
 
     final = graph.run(make_state("Где взять выписку?"))
 
-    assert final.decision == "l2"
-    assert final.reasons == ["request_validated", "crm_degraded"]
+    assert final.decision == "escalated"
+    assert final.reasons == ["system_fallback", "crm_degraded"]
     crm_event = next(event for event in final.trace if event.node is Stage.CRM)
     assert crm_event.details["degraded"] is True
     assert crm_event.details["enriched"] is False
+    assert crm_event.details["segment"] == "unknown"
 
 
 def test_failed_node_is_marked_in_trace_and_escalated(tmp_path: Path) -> None:

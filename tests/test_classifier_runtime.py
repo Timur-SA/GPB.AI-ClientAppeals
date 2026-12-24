@@ -49,6 +49,7 @@ def run_api_smoke(tmp_path: Path, *, artifact: Path | None = None, block_ml: boo
     env.pop("CLASSIFIER_ARTIFACT", None)
     env.pop("CLASSIFIER_CONFIDENCE_THRESHOLD", None)
     env["AGENT_DB_PATH"] = str(tmp_path / "agent.sqlite3")
+    env["AGENT_PROFILE"] = "development"
     env["PYTHONIOENCODING"] = "utf-8"
     env["BLOCK_ML_IMPORTS"] = "1" if block_ml else "0"
     if artifact is not None:

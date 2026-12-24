@@ -116,6 +116,7 @@ def product_queue(product: str) -> str:
         "business_account": "business",
         "business_card": "business",
         "business": "business",
+        "dbo_tech": "dbo_tech",
         "premium_service": "premium",
         "premium": "premium",
         "private_service": "private",

@@ -12,6 +12,7 @@ from pipeline.DataModels import (
     EscalationReason,
     Priority,
     Stage,
+    TraceStatus,
 )
 from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
@@ -232,6 +233,10 @@ def _vip_segment(state: AgentState) -> EscalationReason | None:
     return None
 
 
+def _crm_unavailable(state: AgentState) -> EscalationReason | None:
+    return EscalationReason.SYSTEM_FALLBACK if state.crm_degraded else None
+
+
 def _large_amount(state: AgentState) -> EscalationReason | None:
     if any(has_large_amount(text) for text in _source_texts(state)):
         return EscalationReason.VIP_OR_LARGE_AMOUNT
@@ -275,6 +280,7 @@ RULES: tuple[RoutingRule, ...] = (
     RoutingRule("fraud_or_security", _fraud),
     RoutingRule("complaint_or_legal", _complaint_or_legal),
     RoutingRule("financial_action", _financial_action),
+    RoutingRule("crm_unavailable", _crm_unavailable),
     RoutingRule("personal_advice", _personal_advice),
     RoutingRule("missing_classification", _missing_classification),
     RoutingRule("invalid_taxonomy", _invalid_taxonomy),
@@ -289,6 +295,8 @@ RULES: tuple[RoutingRule, ...] = (
 
 
 def evaluate_rules(state: AgentState) -> RoutingDecision | None:
+    if any(event.status is TraceStatus.ERROR for event in state.trace):
+        return RoutingDecision("node_failure", EscalationReason.SYSTEM_FALLBACK)
     for rule in RULES:
         reason = rule.decide(state)
         if reason is not None:
@@ -322,7 +330,9 @@ def auto_answer_ready(state: AgentState) -> bool:
     )
 
 
-def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
+def resolve(
+    state: AgentState, *, retrieval_enabled: bool = False, auto_enabled: bool = True
+) -> Stage:
     if state.stage is Stage.INTAKE:
         return Stage.CRM
     if state.stage is Stage.CRM:
@@ -348,6 +358,6 @@ def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    if classification.complexity is Complexity.SIMPLE and auto_answer_ready(state):
+    if auto_enabled and classification.complexity is Complexity.SIMPLE and auto_answer_ready(state):
         return Stage.AUTO
     return Stage.L2

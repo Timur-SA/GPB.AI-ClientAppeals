@@ -12,12 +12,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from pipeline.DataModels import Channel
 from pipeline.knowledge_documents import DOCUMENT_TITLES
 from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.classification import KeywordClassifier
 from pipeline.orchestrator.traces import TraceRepository
 
 from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
+from .batch_profiles import BatchProfiles
 from .crm import MockCRM
 from .gateways import CHANNEL_GATEWAYS
 from .history import SQLiteHistory, ThreadNotFound
+from .llm import LLMClient
 from .ml_safety import configured_runtime
 from .replies import client_reply, reply_sources
 from .schemas import (
@@ -59,15 +62,23 @@ MESSAGE_EXAMPLES: dict[str, Example] = {
 }
 
 
-def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAPI:
+def create_app(
+    database_path: Path,
+    crm_client: MockCRM | None = None,
+    *,
+    profile: str | None = None,
+    allow_demo_auto: bool = True,
+) -> FastAPI:
     history = SQLiteHistory(database_path)
     tickets = TicketRepository(database_path)
     traces = TraceRepository(database_path)
     crm = crm_client or MockCRM()
-    profile = os.environ.get("AGENT_PROFILE", "development")
-    if profile not in {"development", "production"}:
+    profile = profile or os.environ.get("AGENT_PROFILE", "development")
+    if profile not in {"development", "production", "stub"}:
         raise ValueError("Некорректный AGENT_PROFILE")
     classifier = None
+    llm_client = None
+    safety_mode = "rules_only" if profile == "stub" else None
     if profile == "production":
         from pipeline.classification.model import SklearnClassifier
 
@@ -83,6 +94,7 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
                 "проверка опоры и ML-безопасность"
             )
         classifier = SklearnClassifier(Path(artifact))
+        llm_client = LLMClient.from_env()
     retrieval = None
     index_path = os.environ.get("AGENT_RETRIEVAL_INDEX")
     model_name = os.environ.get("AGENT_RETRIEVAL_MODEL")
@@ -115,26 +127,36 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
 
         reranker = EnglishRussianMiniLMReranker()
         answerability = create_answerability(retrieval.encoder)
+    retrieval_version = os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0")
     graph = build_graph(
         history=history,
         crm=crm,
         tickets=tickets,
-        classifier=classifier,
+        classifier=KeywordClassifier() if profile == "stub" else classifier,
         retrieval=retrieval,
         reranker=reranker,
         answerability=answerability,
-        retrieval_version=os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0"),
+        retrieval_version=retrieval_version,
+        auto_enabled=profile == "production" or (profile == "development" and allow_demo_auto),
+        safety_mode=safety_mode,
     )
-    runtime = configured_runtime()
+    runtime = configured_runtime(safety_mode)
     sessions = Sessions(database_path)
     service = IntakeService(history, crm, graph=graph, traces=traces, sessions=sessions)
     ticket_tools = TicketTools(tickets)
-    batch = BatchProcessor(service)
+    profile_path = os.environ.get("AGENT_BATCH_PROFILE_CSV")
+    profiles = BatchProfiles.load(Path(profile_path)) if profile_path else None
+    batch = BatchProcessor(service, profiles)
+    llm_active = False
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
-        if runtime is not None:
-            runtime.initialize()
+        nonlocal llm_active
+        if runtime is not None and not runtime.initialize() and profile == "production":
+            raise RuntimeError("Required ML safety models failed to initialize")
+        if llm_client is not None:
+            llm_client.verify_model()
+            llm_active = True
         history.initialize()
         tickets.initialize()
         traces.initialize()
@@ -147,8 +169,20 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     app.state.trace_repository = traces
 
     @app.get("/healthz", include_in_schema=False)
-    def healthcheck() -> dict[str, str]:
-        return {"status": "ok"}
+    def healthcheck() -> dict[str, str | bool | None]:
+        if profile == "development":
+            return {"status": "ok"}
+        return {
+            "status": "ok",
+            "profile": profile,
+            "classifier": "sklearn" if classifier is not None else "keyword_stub",
+            "model_version": classifier.model_version if classifier is not None else "keyword_stub",
+            "retrieval_model": (model_name or "small") if retrieval is not None else None,
+            "grounding": grounding == "1",
+            "retrieval_version": retrieval_version if retrieval is not None else None,
+            "llm_status": "active" if llm_active else "disabled",
+            "llm_model": llm_client.model if llm_client is not None else None,
+        }
 
     @app.get("/readyz", include_in_schema=False)
     def readiness() -> JSONResponse:
@@ -348,4 +382,8 @@ def create_app(database_path: Path, crm_client: MockCRM | None = None) -> FastAP
     return app
 
 
-app = create_app(Path(os.environ.get("AGENT_DB_PATH", "data/agent.sqlite3")))
+app = create_app(
+    Path(os.environ.get("AGENT_DB_PATH", "data/agent.sqlite3")),
+    profile=os.environ.get("AGENT_PROFILE", "stub"),
+    allow_demo_auto=False,
+)
