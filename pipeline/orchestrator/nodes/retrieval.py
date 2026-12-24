@@ -11,7 +11,9 @@ from pipeline.orchestrator.clarification import is_card_limit_question
 from pipeline.orchestrator.policy import requires_l2
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
 from pipeline.retrieval.answerability import Answerability
+from pipeline.retrieval.chunks import SearchResult
 from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.faq_cache import FAQCache
 from pipeline.retrieval.reranker import Reranker
 from pydantic import JsonValue
 
@@ -74,6 +76,8 @@ class RetrievalNode:
             "evidence_excerpt",
             "answer",
             "reply_verified",
+            "cache_hit",
+            "cache_layer",
         }
     )
     allowed_tools = frozenset({"search_knowledge_base"})
@@ -85,10 +89,12 @@ class RetrievalNode:
         version: str,
         reranker: Reranker | None = None,
         answerability: Answerability | None = None,
+        faq_cache: FAQCache | None = None,
     ) -> None:
         self.tools = tools
         self.reranker = reranker
         self.answerability = answerability
+        self.faq_cache = faq_cache or FAQCache()
         self.version = version.strip()
         if not self.version:
             raise ValueError("Укажите версию документов для поиска")
@@ -115,6 +121,35 @@ class RetrievalNode:
         products, chunks = _filters(
             state, self.version, explicit_products=self.answerability is not None
         )
+        assert state.classification is not None
+        if check_grounding:
+            cached = self.faq_cache.lookup_exact(
+                query,
+                category=state.classification.category,
+                products=products,
+                version=self.version,
+                chunk_ids=chunks,
+            )
+            if cached is not None:
+                hit = SearchResult(
+                    chunk=cached.chunk,
+                    score=1.0,
+                    bm25_score=0.0,
+                    dense_score=1.0,
+                    answerability_score=1.0,
+                    constraints_satisfied=True,
+                )
+                return state.model_copy(
+                    update={
+                        "grounding": "supported",
+                        "retrieved_chunks": [hit],
+                        "evidence_excerpt": cached.chunk.text,
+                        "answer": cached.answer,
+                        "reply_verified": True,
+                        "cache_hit": True,
+                        "cache_layer": "exact",
+                    }
+                )
         result = cast(
             SearchResponse,
             self.tools.invoke(
@@ -134,6 +169,36 @@ class RetrievalNode:
             and hit.chunk.version == self.version
             and (chunks is None or hit.chunk.chunk_id in chunks)
         ]
+        if check_grounding:
+            cached = self.faq_cache.lookup_semantic(
+                result.query_vector,
+                encoder_identity=result.encoder_identity,
+                query=query,
+                category=state.classification.category,
+                products=products,
+                version=self.version,
+                chunk_ids=chunks,
+            )
+            if cached is not None:
+                hit = SearchResult(
+                    chunk=cached.chunk,
+                    score=1.0,
+                    bm25_score=0.0,
+                    dense_score=1.0,
+                    answerability_score=1.0,
+                    constraints_satisfied=True,
+                )
+                return state.model_copy(
+                    update={
+                        "grounding": "supported",
+                        "retrieved_chunks": [hit],
+                        "evidence_excerpt": cached.chunk.text,
+                        "answer": cached.answer,
+                        "reply_verified": True,
+                        "cache_hit": True,
+                        "cache_layer": "semantic",
+                    }
+                )
         # L2 keeps the curated GPB-55 document order. Other L2 requests may
         # benefit from reranking, but model failure must not block their handoff.
         if (
@@ -189,8 +254,19 @@ class RetrievalNode:
                                 "retrieved_chunks": hits,
                                 "answer": None,
                                 "reply_verified": False,
+                                "cache_hit": False,
+                                "cache_layer": None,
                             }
                         )
+                    self.faq_cache.store(
+                        query,
+                        category=state.classification.category,
+                        chunk=candidate.chunk,
+                        answer=answer,
+                        classification=state.classification,
+                        vector=result.query_vector,
+                        encoder_identity=result.encoder_identity,
+                    )
                     return state.model_copy(
                         update={
                             "grounding": "supported",
@@ -198,6 +274,8 @@ class RetrievalNode:
                             "evidence_excerpt": candidate.chunk.text,
                             "answer": answer,
                             "reply_verified": True,
+                            "cache_hit": False,
+                            "cache_layer": None,
                         }
                     )
                 return state.model_copy(
@@ -229,6 +307,9 @@ class RetrievalNode:
             "grounding": state.grounding,
             "answer_generated": state.answer is not None,
             "reply_verified": state.reply_verified,
+            "cache_hit": state.cache_hit,
+            "cache_layer": state.cache_layer,
+            "cache_stats": cast(JsonValue, self.faq_cache.stats()),
             "prompt_tokens": state.answer.prompt_tokens if state.answer is not None else 0,
             "completion_tokens": state.answer.completion_tokens if state.answer is not None else 0,
             "cost_rub": state.answer.cost_rub if state.answer is not None else 0.0,

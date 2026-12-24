@@ -46,6 +46,8 @@ class Checkpoint(BaseModel):
     answer: VerifiedAnswer | None = None
     reply_verified: bool = False
     reply_sent: bool = False
+    cache_hit: bool = False
+    cache_layer: str | None = None
     retrieved_chunks: list[SearchResult] = Field(default_factory=list)
 
     @classmethod
@@ -73,6 +75,8 @@ class Checkpoint(BaseModel):
             answer=state.answer,
             reply_verified=state.reply_verified,
             reply_sent=state.reply_sent,
+            cache_hit=state.cache_hit,
+            cache_layer=state.cache_layer,
             retrieved_chunks=state.retrieved_chunks,
         )
 
