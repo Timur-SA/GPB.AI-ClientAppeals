@@ -265,14 +265,14 @@ def test_multi_intent_and_attachment_context_force_l2(
     assert resolve(state) is Stage.L2
 
 
-def test_single_intent_simple_request_stays_auto() -> None:
+def test_single_intent_simple_request_without_verified_source_goes_to_l2() -> None:
     state = make_state(
         "Где посмотреть перевод?",
         classification_value=classification("payments_transfers", "transfer_failed"),
     ).model_copy(update={"stage": Stage.CLASSIFICATION})
 
     assert requires_l2(state) is False
-    assert resolve(state) is Stage.AUTO
+    assert resolve(state) is Stage.L2
 
 
 def test_restructuring_request_is_financial_escalation() -> None:
@@ -470,12 +470,7 @@ def test_financial_rules_override_confident_classification(text: str, rule: str 
     decision = evaluate_rules(state)
     if rule is None:
         assert decision is None
-        individual_calculation_questions = {
-            "Сколько мне нужно документов для кредита?",
-            "Я клиент банка. Как рассчитать проценты по вкладу в общем случае?",
-        }
-        expected = Stage.L2 if text in individual_calculation_questions else Stage.AUTO
-        assert resolve(state) is expected
+        assert resolve(state) is Stage.L2
     else:
         assert decision is not None
         assert decision.rule == rule
@@ -547,12 +542,12 @@ def test_invalid_taxonomy_does_not_hide_large_amount(amount, rule):
         ("Какой лимит на переводы? Сколько операций разрешено?", Stage.L2),
         ("Какой лимит на переводы? Хочу узнать баланс.", Stage.L2),
         ("Какой лимит на переводы. А какая ставка по вкладу?", Stage.L2),
-        ("Какой лимит на переводы? Спасибо!", Stage.AUTO),
-        ("Какой лимит на переводы???", Stage.AUTO),
-        ("Как устроен накопительный счёт? demo@example.test", Stage.AUTO),
-        ("Подскажите, какой лимит на переводы по СБП?", Stage.AUTO),
+        ("Какой лимит на переводы? Спасибо!", Stage.L2),
+        ("Какой лимит на переводы???", Stage.L2),
+        ("Как устроен накопительный счёт? demo@example.test", Stage.L2),
+        ("Подскажите, какой лимит на переводы по СБП?", Stage.L2),
         ("Если кредитка погашена частично, с какой даты начислят проценты?", Stage.L2),
-        ("Как узнать, какой лимит установлен по СБП?", Stage.AUTO),
+        ("Как узнать, какой лимит установлен по СБП?", Stage.L2),
         ("Какой лимит по СБП и сколько длится перевод?", Stage.L2),
     ],
 )

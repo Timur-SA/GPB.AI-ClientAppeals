@@ -38,6 +38,7 @@ class Checkpoint(BaseModel):
     reasons: list[str]
     ticket_id: UUID | None
     ticket_queue: str | None
+    ticket_status: str | None = None
     resolved_question: str | None = None
     grounding: Literal["supported", "clarify", "unsupported"] | None = None
     clarification: str | None = None
@@ -64,6 +65,7 @@ class Checkpoint(BaseModel):
             reasons=state.reasons,
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
+            ticket_status=state.ticket_status,
             resolved_question=state.resolved_question,
             grounding=state.grounding,
             clarification=state.clarification,

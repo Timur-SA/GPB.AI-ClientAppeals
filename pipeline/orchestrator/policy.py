@@ -308,6 +308,20 @@ def escalation_rule(state: AgentState) -> str | None:
     return decision.rule if decision is not None else None
 
 
+def auto_answer_ready(state: AgentState) -> bool:
+    """AUTO requires an admitted source, a verified FAQ answer and one source."""
+    if state.grounding != "supported" or not state.reply_verified or state.answer is None:
+        return False
+    if len(state.retrieved_chunks) != 1:
+        return False
+    chunk = state.retrieved_chunks[0].chunk
+    return (
+        chunk.chunk_id.startswith("faq-")
+        and state.answer.chunk_id == chunk.chunk_id
+        and state.evidence_excerpt == chunk.text
+    )
+
+
 def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     if state.stage is Stage.INTAKE:
         return Stage.CRM
@@ -334,4 +348,6 @@ def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    return Stage.AUTO if classification.complexity is Complexity.SIMPLE else Stage.L2
+    if classification.complexity is Complexity.SIMPLE and auto_answer_ready(state):
+        return Stage.AUTO
+    return Stage.L2
