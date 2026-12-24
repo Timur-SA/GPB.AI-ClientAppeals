@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -249,6 +250,36 @@ class SafetyRuntime:
         right = self._score("gbv", parts, "context")[0]
         return math.sqrt(left * right) >= threshold
 
+    def _toxicity_views(self, parts: list[str]) -> Iterator[bool]:
+        settings = MANIFEST["toxicity"]
+        for view, sources_for_view in (("context", parts), ("lines", lines(parts))):
+            base, threat, insult = self._score("smaug", sources_for_view, view)
+            yield (
+                base >= settings["threshold"]
+                or threat >= settings["threat_threshold"]
+                or insult >= settings["directed_insult_threshold"]
+            )
+
+    def detect_output_toxicity(self, text: str) -> EscalationReason | None:
+        """Check the entire assistant reply, including quoted speech."""
+        if not self.initialize():
+            return EscalationReason.SYSTEM_FALLBACK
+        with self.lock:
+            if self.failed:
+                return EscalationReason.SYSTEM_FALLBACK
+            try:
+                parts = model_inputs([text], toxic=False)
+                if not parts:
+                    raise InvalidSource("Нет проверяемого ответа")
+                if any(self._toxicity_views([part.casefold() for part in parts])):
+                    return EscalationReason.TOXIC_CONTENT
+                return None
+            except InvalidSource:
+                return EscalationReason.SYSTEM_FALLBACK
+            except Exception:
+                self.failed = True
+                return EscalationReason.SYSTEM_FALLBACK
+
     def detect(
         self, sources: list[str], *, has_attachments: bool = False
     ) -> list[EscalationReason]:
@@ -263,14 +294,8 @@ class SafetyRuntime:
                 if not parts:
                     raise InvalidSource("Нет проверяемых источников")
                 toxic = model_inputs(sources, toxic=True)
-                settings = MANIFEST["toxicity"]
-                for view, sources_for_view in (("context", toxic), ("lines", lines(toxic))):
-                    base, threat, insult = self._score("smaug", sources_for_view, view)
-                    if (
-                        base >= settings["threshold"]
-                        or threat >= settings["threat_threshold"]
-                        or insult >= settings["directed_insult_threshold"]
-                    ) and not reasons:
+                for blocked in self._toxicity_views(toxic):
+                    if blocked and not reasons:
                         reasons.append(EscalationReason.TOXIC_CONTENT)
                 additional = structured(parts)
 
