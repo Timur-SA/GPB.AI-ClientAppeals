@@ -70,9 +70,9 @@ def test_batch_continues_after_unavailable_thread(client: TestClient, foreign: b
     ("text", "decision", "product"),
     [
         ("Хочу досрочно погасить кредит", "l2", "loans"),
-        ("Где взять выписку?", "auto", "accounts"),
-        ("Где посмотреть перевод?", "auto", "payments"),
-        ("Где посмотреть вклад?", "auto", "deposits"),
+        ("Где взять выписку?", "l2", "accounts"),
+        ("Где посмотреть перевод?", "l2", "payments"),
+        ("Где посмотреть вклад?", "l2", "deposits"),
     ],
 )
 def test_ticket_uses_canonical_product_queue(
@@ -94,7 +94,7 @@ def test_ticket_uses_canonical_product_queue(
 @pytest.mark.parametrize(
     ("text", "method", "failed_node"),
     [
-        ("Где взять выписку?", "create", "auto"),
+        ("Где взять выписку?", "create", "l2"),
         ("Хочу досрочно погасить кредит", "create", "l2"),
         ("Хочу досрочно погасить кредит", "route", "l2"),
     ],

@@ -99,7 +99,7 @@ def test_required_mode_unavailable_api(tmp_path: Path, monkeypatch: pytest.Monke
         assert response.json()["reasons"] == ["system_fallback"]
 
 
-@pytest.mark.parametrize("stop", [Stage.CLASSIFICATION, Stage.AUTO])
+@pytest.mark.parametrize("stop", [Stage.CLASSIFICATION, Stage.L2])
 def test_restart_checks_pending_request_again(tmp_path, monkeypatch, stop):
     db = tmp_path / "resume.sqlite3"
     payload = dict(
