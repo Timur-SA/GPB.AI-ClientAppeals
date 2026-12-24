@@ -65,15 +65,20 @@ def message(text: str, client_id: str = "test-client") -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    ("text", "decision", "product"),
+    ("text", "decision", "product", "source_count"),
     [
-        ("Расскажите про кэшбэк по дебетовой карте", "auto", "debit_cards"),
-        ("Хочу досрочно погасить кредит", "l2", "credits"),
-        ("Как устроен накопительный счёт?", "auto", "savings_accounts"),
+        ("Расскажите про кэшбэк по дебетовой карте", "l2", "debit_cards", 3),
+        ("Хочу досрочно погасить кредит", "l2", "credits", 1),
+        ("Как устроен накопительный счёт?", "l2", "savings_accounts", 3),
     ],
 )
 def test_sources_visible_in_trace(
-    tmp_path: Path, encoder: RecordingEncoder, text: str, decision: str, product: str
+    tmp_path: Path,
+    encoder: RecordingEncoder,
+    text: str,
+    decision: str,
+    product: str,
+    source_count: int,
 ) -> None:
     with TestClient(create_app(tmp_path / "api.db")) as client:
         post = client.post("/v1/messages", json=message(text + " demo@example.test"))
@@ -90,7 +95,7 @@ def test_sources_visible_in_trace(
         assert event["is_stub"] is False
         assert event["edge"] == decision
         details = event["details"]
-        assert len(details["sources"]) == (1 if decision == "l2" else 3)
+        assert len(details["sources"]) == source_count
         assert product in {item["product"] for item in details["sources"]}
         for item in details["sources"]:
             assert item["product"] in details["products"]
@@ -133,22 +138,26 @@ def test_full_chunks_stay_in_state(tmp_path: Path, encoder: RecordingEncoder) ->
         assert first["chunk_id"] == state.retrieved_chunks[0].chunk.chunk_id
 
 
-@pytest.mark.parametrize(("text", "version"), [("Где взять выписку?", "1.0"), ("Вклад", "9.0")])
+@pytest.mark.parametrize(
+    ("text", "version", "chunk_ids"),
+    [("Где взять выписку?", "1.0", ["faq-v1.0-5-3"]), ("Вклад", "9.0", [])],
+)
 def test_missing_documents_do_not_widen_filter(
     tmp_path: Path,
     encoder: RecordingEncoder,
     monkeypatch: pytest.MonkeyPatch,
     text: str,
     version: str,
+    chunk_ids: list[str],
 ) -> None:
     monkeypatch.setenv("AGENT_RETRIEVAL_VERSION", version)
     app = create_app(tmp_path / "api.db")
     with TestClient(app):
         state = app.state.intake_service.accept(IncomingMessage.model_validate(message(text)))
-        assert state.decision == "auto"
-        assert state.trace[-2].details["sources"] == []
+        assert state.decision == "l2"
+        assert [source["chunk_id"] for source in state.trace[-2].details["sources"]] == chunk_ids
         assert state.trace[-2].details["version"] == version
-        assert encoder.queries == []
+        assert encoder.queries == (["Где взять выписку?"] if chunk_ids else [])
 
 
 def test_search_failure_uses_safe_fallback(
@@ -249,7 +258,7 @@ def test_l2_ticket_uses_search_results(
             "Что означает статус «отклонён» в истории переводов?",
             "1.0",
             False,
-            "auto",
+            "l2",
             "request_validated",
             "supported",
         ),
@@ -373,7 +382,7 @@ def test_grounding_routes_through_api(
             assert step["details"]["tool_calls"]
 
 
-@pytest.mark.parametrize("score, decision", [(0.499, "escalated"), (0.5, "auto")])
+@pytest.mark.parametrize("score, decision", [(0.499, "escalated"), (0.5, "l2")])
 def test_default_rag_admission_uses_answerability_threshold(
     tmp_path: Path,
     encoder: RecordingEncoder,
@@ -433,17 +442,36 @@ def high_grounding(encoder: RecordingEncoder, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("AGENT_GROUNDING", "1")
 
 
-def test_missing_duration_overrides_high_model_score(
-    tmp_path: Path, high_grounding: None, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Какой срок перевода по СБП?",
+        "Какой недельный лимит на переводы по СБП?",
+        "Какой лимит на переводы по СБП в долларах?",
+        "Какой лимит на переводы по СБП за два месяца?",
+        "Какой лимит на переводы по СБП мне установили?",
+        "Какой лимит переводов через СБП за декаду?",
+        "Каков лимит перевода по СБП в дирхамах?",
+        "Какой лимит переводов по СБП для нерезидентов?",
+    ],
+)
+def test_missing_evidence_overrides_high_model_score(
+    tmp_path: Path, high_grounding: None, monkeypatch: pytest.MonkeyPatch, question: str
 ) -> None:
+    from pipeline.orchestrator import classification
     from pipeline.retrieval.chunks import SearchResult, load_chunks
     from pipeline.retrieval.index import HybridSearch
 
+    # Keep the query in the transfer product. The keyword stub otherwise
+    # routes any mention of a limit to cards before the evidence check.
+    monkeypatch.setattr(
+        classification, "CATEGORY_RULES", (("payments_transfers", "sbp_limit", ("сбп",)),)
+    )
     chunk = next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "faq-v1.0-2-1")
     hit = SearchResult(chunk=chunk, score=1, bm25_score=1, dense_score=1)
     monkeypatch.setattr(HybridSearch, "search_with_vector", lambda *a, **kw: ([hit], None))
     with TestClient(create_app(tmp_path / "api.db")) as client:
-        response = client.post("/v1/messages", json=message("Какой срок перевода по СБП?"))
+        response = client.post("/v1/messages", json=message(question))
         assert response.status_code == 201
         payload = response.json()
         assert payload["decision"] == "escalated"

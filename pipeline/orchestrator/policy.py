@@ -2,6 +2,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from pipeline.agent_intake.safety import attachment_texts_for
 from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.taxonomy import CATEGORIES
 from pipeline.DataModels import (
@@ -14,7 +15,7 @@ from pipeline.DataModels import (
 )
 from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
-from pipeline.orchestrator.routing_rules import requires_financial_review
+from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -25,7 +26,6 @@ CATEGORY_REASONS = {
     "credits": EscalationReason.FINANCIAL_ACTION,
     "payments_transfers": EscalationReason.FINANCIAL_ACTION,
 }
-FRAUD_MARKERS = ("мошен", "украл", "взлом", "потерял карт", "социальная инженерия")
 LEGAL_PATTERN = re.compile(
     r"\b(?:жалоб\w*|претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
     r"иск(?:а|у|ом|е|и|ов|ам|ами|ах)?|юрист\w*|угроз\w*|угрож\w*|"
@@ -38,24 +38,6 @@ ADVICE_PATTERN = re.compile(
     r"финансов\w* консультац\w*)",
     re.IGNORECASE,
 )
-FINANCIAL_ACTION_MARKERS = (
-    "верните",
-    "возврат",
-    "спишите",
-    "заблокируйте",
-    "разблокируйте",
-    "измените лимит",
-    "изменить лимит",
-    "увеличьте лимит",
-    "закройте вклад",
-    "закрыть вклад",
-    "переведите",
-    "оформите кредит",
-    "оформить кредит",
-    "измените персональные данные",
-)
-
-
 INTENT_GROUPS: dict[str, tuple[str, ...]] = {
     "cards": ("карт",),
     "payments": ("сбп", "перевод", "платеж", "платёж"),
@@ -69,8 +51,37 @@ INTENT_GROUPS: dict[str, tuple[str, ...]] = {
 }
 
 PERSONAL_REVIEW_PATTERN = re.compile(r"\b(?:хочу|планирую|прошу|у меня|в мо[её]м)\b", re.IGNORECASE)
+INDIVIDUAL_CALCULATION_PATTERN = re.compile(
+    r"\b(?:рассчит\w*|посчит\w*|подсчит\w*|вычисл\w*|начисл\w*)\b"
+    r"|\bсколько\s+(?:я\s+|мне\s+)?(?:получу|получится|начислят|начислено|положено|"
+    r"будет|составит|заработаю|выйдет)\b"
+    r"|\bкакая\s+(?:будет\s+|получится\s+)?сумма\b"
+    r"|\bкакой\s+(?:будет\s+)?(?:ежемесячн\w*\s+)?(?:доход|процент\w*|платеж|платёж)\b"
+    r"[^.!?\n]{0,40}\b(?:я|мне|получу|получится|составит)\b"
+    r"|\bсколько\s+(?:мне\s+)?(?:нужно|надо|прид[её]тся|платить|внести)\b"
+    r"|\bиндивидуальн\w*\s+расч[её]т\w*\b",
+    re.IGNORECASE,
+)
+
+
+def is_individual_calculation(text: str) -> bool:
+    return INDIVIDUAL_CALCULATION_PATTERN.search(text) is not None
+
 
 CONJUNCTION_PATTERN = re.compile(r"\b(?:и|также|плюс)\b", re.IGNORECASE)
+QUESTION_START = re.compile(
+    r"\b(?:как(?:о[йем]|ая|ие|ую|ов[аы]?)?|сколько|где|когда|почему|можно ли|хочу узнать)\b",
+    re.IGNORECASE,
+)
+_INDEPENDENT_QUESTION = re.compile(
+    r"\b(?:и|а|также|плюс|еще|ещё)\s+(?=" + QUESTION_START.pattern + r")",
+    re.IGNORECASE,
+)
+_QUESTION_INTRO = re.compile(
+    r"^\s*(?:как (?:узнать|посмотреть|выяснить|проверить|уточнить)|"
+    r"подскажите|расскажите|скажите|хочу узнать)\s*,\s*",
+    re.IGNORECASE,
+)
 ATTACHMENT_PATTERN = re.compile(
     r"\b(?:видео|видеозапис\w*|запись экрана|"
     r"на н[её]м показано|на ней показано)\b",
@@ -90,14 +101,30 @@ class RoutingRule:
     decide: Callable[[AgentState], EscalationReason | None]
 
 
-def _contains(text: str, markers: tuple[str, ...]) -> bool:
-    return any(marker in text for marker in markers)
+def _intent_groups(text: str) -> frozenset[str]:
+    return frozenset(
+        name for name, markers in INTENT_GROUPS.items() if any(marker in text for marker in markers)
+    )
 
 
 def has_multiple_intents(text: str) -> bool:
     folded = text.casefold()
-    groups = sum(any(marker in folded for marker in markers) for markers in INTENT_GROUPS.values())
-    return groups >= 2 and CONJUNCTION_PATTERN.search(folded) is not None
+    # A single retrieved passage may answer only the first of two requests,
+    # even when both belong to the same product.
+    parts = [_QUESTION_INTRO.sub("", part) for part in re.split(r"[?;\n.!]+", folded)]
+    questions = [
+        clause for part in parts for clause in _INDEPENDENT_QUESTION.sub(",", part).split(",")
+    ]
+    if sum(bool(QUESTION_START.search(part)) for part in questions) >= 2:
+        return True
+    if sum(bool(re.search(r"\w", part)) for part in folded.split("?")[:-1]) >= 2:
+        return True
+    if len(_intent_groups(folded)) < 2:
+        return False
+    if CONJUNCTION_PATTERN.search(folded):
+        return True
+    topics = {_intent_groups(part) for part in re.split(r"[?;\n]+", folded)}
+    return len(topics - {frozenset()}) > 1
 
 
 def has_unreadable_attachment_context(state: AgentState) -> bool:
@@ -119,9 +146,10 @@ def requires_l2(state: AgentState) -> bool:
         and classification.subcategory == "multi_intent"
     )
     return (
-        has_multiple_intents(state.text_raw)
+        has_multiple_intents("\n".join(_source_texts(state)))
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
+        or is_individual_calculation(state.text_model)
         or (
             PERSONAL_REVIEW_PATTERN.search(state.text_model) is not None
             and has_reviewed_scenario(state.text_l2 or state.text_model)
@@ -139,11 +167,22 @@ def _safety_gate(state: AgentState) -> EscalationReason | None:
     return None
 
 
+def _risk_texts(state: AgentState) -> list[str]:
+    sources = _source_texts(state)
+    if len(sources) > 1:
+        return [*sources, " ".join(text.strip() for text in sources)]
+    return sources
+
+
+def _source_texts(state: AgentState) -> list[str]:
+    return [state.text_raw, *attachment_texts_for(state.attachments_meta)]
+
+
 def _fraud(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and classification.category == "fraud_security":
         return EscalationReason.FRAUD_OR_SECURITY
-    if _contains(state.text_raw.casefold(), FRAUD_MARKERS):
+    if any(requires_security_review(text) for text in _risk_texts(state)):
         return EscalationReason.FRAUD_OR_SECURITY
     return None
 
@@ -152,21 +191,19 @@ def _complaint_or_legal(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and classification.category == "complaint":
         return EscalationReason.COMPLAINT_OR_LEGAL
-    if LEGAL_PATTERN.search(state.text_raw):
+    if any(LEGAL_PATTERN.search(text) for text in _risk_texts(state)):
         return EscalationReason.COMPLAINT_OR_LEGAL
     return None
 
 
 def _financial_action(state: AgentState) -> EscalationReason | None:
-    if requires_financial_review(state.text_model) or _contains(
-        state.text_raw.casefold(), FINANCIAL_ACTION_MARKERS
-    ):
+    if any(requires_financial_review(text) for text in _risk_texts(state)):
         return EscalationReason.FINANCIAL_ACTION
     return None
 
 
 def _personal_advice(state: AgentState) -> EscalationReason | None:
-    if ADVICE_PATTERN.search(state.text_raw):
+    if any(ADVICE_PATTERN.search(text) for text in _risk_texts(state)):
         return EscalationReason.OUT_OF_DOMAIN
     return None
 
@@ -196,7 +233,7 @@ def _vip_segment(state: AgentState) -> EscalationReason | None:
 
 
 def _large_amount(state: AgentState) -> EscalationReason | None:
-    if has_large_amount(state.text_raw):
+    if any(has_large_amount(text) for text in _source_texts(state)):
         return EscalationReason.VIP_OR_LARGE_AMOUNT
     return None
 
@@ -255,6 +292,8 @@ def evaluate_rules(state: AgentState) -> RoutingDecision | None:
     for rule in RULES:
         reason = rule.decide(state)
         if reason is not None:
+            if rule.name == "invalid_taxonomy" and (amount := _large_amount(state)) is not None:
+                return RoutingDecision(rule="large_amount", reason=amount)
             return RoutingDecision(rule=rule.name, reason=reason)
     return None
 
@@ -267,6 +306,20 @@ def escalation_cause(state: AgentState) -> EscalationReason | None:
 def escalation_rule(state: AgentState) -> str | None:
     decision = evaluate_rules(state)
     return decision.rule if decision is not None else None
+
+
+def auto_answer_ready(state: AgentState) -> bool:
+    """AUTO requires an admitted source, a verified FAQ answer and one source."""
+    if state.grounding != "supported" or not state.reply_verified or state.answer is None:
+        return False
+    if len(state.retrieved_chunks) != 1:
+        return False
+    chunk = state.retrieved_chunks[0].chunk
+    return (
+        chunk.chunk_id.startswith("faq-")
+        and state.answer.chunk_id == chunk.chunk_id
+        and state.evidence_excerpt == chunk.text
+    )
 
 
 def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
@@ -295,4 +348,6 @@ def resolve(state: AgentState, *, retrieval_enabled: bool = False) -> Stage:
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    return Stage.AUTO if classification.complexity is Complexity.SIMPLE else Stage.L2
+    if classification.complexity is Complexity.SIMPLE and auto_answer_ready(state):
+        return Stage.AUTO
+    return Stage.L2

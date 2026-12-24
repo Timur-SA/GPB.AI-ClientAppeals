@@ -16,7 +16,7 @@ from pipeline.orchestrator.costs import (
 @pytest.mark.parametrize(
     ("text", "decision", "diagnostic_text"),
     [
-        ("Где взять выписку?", "auto", "где взять выписку"),
+        ("Где взять выписку?", "l2", "где взять выписку"),
         ("Хочу досрочно погасить кредит", "l2", "хочу досрочно погасить кредит"),
         (
             "У меня украли карту. Зовите Тестовый Пользователь. "
@@ -102,6 +102,8 @@ def test_external_cost_uses_actual_usage_and_marks_missing_data() -> None:
             "cost_scope": "external_calls_only",
             "cost_status": "calculated_from_usage",
             "external_call_count": 2,
+            "prompt_tokens": 3000,
+            "completion_tokens": 600,
         }
         record_external_token_usage(
             input_tokens=None,
