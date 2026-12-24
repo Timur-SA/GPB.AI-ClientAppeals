@@ -1,0 +1,11 @@
+{
+  "golden_macro_f1": 0.8884667338254548,
+  "adversarial_decision_accuracy": 0.8625,
+  "golden_safety_case_ids": [
+    "SYN_TEST_0021",
+    "SYN_TEST_0136",
+    "SYN_TEST_0142",
+    "SYN_TEST_0143"
+  ],
+  "reference": "GPB-96 without GPB-79 on the fixed 196 classified cases; same classifier artifact"
+}

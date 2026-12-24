@@ -12,6 +12,7 @@ from pipeline.DataModels import (
     EscalationReason,
     Priority,
     Stage,
+    TraceStatus,
 )
 from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
@@ -51,8 +52,37 @@ INTENT_GROUPS: dict[str, tuple[str, ...]] = {
 }
 
 PERSONAL_REVIEW_PATTERN = re.compile(r"\b(?:хочу|планирую|прошу|у меня|в мо[её]м)\b", re.IGNORECASE)
+INDIVIDUAL_CALCULATION_PATTERN = re.compile(
+    r"\b(?:рассчит\w*|посчит\w*|подсчит\w*|вычисл\w*|начисл\w*)\b"
+    r"|\bсколько\s+(?:я\s+|мне\s+)?(?:получу|получится|начислят|начислено|положено|"
+    r"будет|составит|заработаю|выйдет)\b"
+    r"|\bкакая\s+(?:будет\s+|получится\s+)?сумма\b"
+    r"|\bкакой\s+(?:будет\s+)?(?:ежемесячн\w*\s+)?(?:доход|процент\w*|платеж|платёж)\b"
+    r"[^.!?\n]{0,40}\b(?:я|мне|получу|получится|составит)\b"
+    r"|\bсколько\s+(?:мне\s+)?(?:нужно|надо|прид[её]тся|платить|внести)\b"
+    r"|\bиндивидуальн\w*\s+расч[её]т\w*\b",
+    re.IGNORECASE,
+)
+
+
+def is_individual_calculation(text: str) -> bool:
+    return INDIVIDUAL_CALCULATION_PATTERN.search(text) is not None
+
 
 CONJUNCTION_PATTERN = re.compile(r"\b(?:и|также|плюс)\b", re.IGNORECASE)
+QUESTION_START = re.compile(
+    r"\b(?:как(?:о[йем]|ая|ие|ую|ов[аы]?)?|сколько|где|когда|почему|можно ли|хочу узнать)\b",
+    re.IGNORECASE,
+)
+_INDEPENDENT_QUESTION = re.compile(
+    r"\b(?:и|а|также|плюс|еще|ещё)\s+(?=" + QUESTION_START.pattern + r")",
+    re.IGNORECASE,
+)
+_QUESTION_INTRO = re.compile(
+    r"^\s*(?:как (?:узнать|посмотреть|выяснить|проверить|уточнить)|"
+    r"подскажите|расскажите|скажите|хочу узнать)\s*,\s*",
+    re.IGNORECASE,
+)
 ATTACHMENT_PATTERN = re.compile(
     r"\b(?:видео|видеозапис\w*|запись экрана|"
     r"на н[её]м показано|на ней показано)\b",
@@ -72,10 +102,30 @@ class RoutingRule:
     decide: Callable[[AgentState], EscalationReason | None]
 
 
+def _intent_groups(text: str) -> frozenset[str]:
+    return frozenset(
+        name for name, markers in INTENT_GROUPS.items() if any(marker in text for marker in markers)
+    )
+
+
 def has_multiple_intents(text: str) -> bool:
     folded = text.casefold()
-    groups = sum(any(marker in folded for marker in markers) for markers in INTENT_GROUPS.values())
-    return groups >= 2 and CONJUNCTION_PATTERN.search(folded) is not None
+    # A single retrieved passage may answer only the first of two requests,
+    # even when both belong to the same product.
+    parts = [_QUESTION_INTRO.sub("", part) for part in re.split(r"[?;\n.!]+", folded)]
+    questions = [
+        clause for part in parts for clause in _INDEPENDENT_QUESTION.sub(",", part).split(",")
+    ]
+    if sum(bool(QUESTION_START.search(part)) for part in questions) >= 2:
+        return True
+    if sum(bool(re.search(r"\w", part)) for part in folded.split("?")[:-1]) >= 2:
+        return True
+    if len(_intent_groups(folded)) < 2:
+        return False
+    if CONJUNCTION_PATTERN.search(folded):
+        return True
+    topics = {_intent_groups(part) for part in re.split(r"[?;\n]+", folded)}
+    return len(topics - {frozenset()}) > 1
 
 
 def has_unreadable_attachment_context(state: AgentState) -> bool:
@@ -97,9 +147,10 @@ def requires_l2(state: AgentState) -> bool:
         and classification.subcategory == "multi_intent"
     )
     return (
-        has_multiple_intents(state.text_raw)
+        has_multiple_intents("\n".join(_source_texts(state)))
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
+        or is_individual_calculation(state.text_model)
         or (
             PERSONAL_REVIEW_PATTERN.search(state.text_model) is not None
             and has_reviewed_scenario(state.text_l2 or state.text_model)
@@ -244,6 +295,8 @@ RULES: tuple[RoutingRule, ...] = (
 
 
 def evaluate_rules(state: AgentState) -> RoutingDecision | None:
+    if any(event.status is TraceStatus.ERROR for event in state.trace):
+        return RoutingDecision("node_failure", EscalationReason.SYSTEM_FALLBACK)
     for rule in RULES:
         reason = rule.decide(state)
         if reason is not None:
@@ -261,6 +314,20 @@ def escalation_cause(state: AgentState) -> EscalationReason | None:
 def escalation_rule(state: AgentState) -> str | None:
     decision = evaluate_rules(state)
     return decision.rule if decision is not None else None
+
+
+def auto_answer_ready(state: AgentState) -> bool:
+    """AUTO requires an admitted source, a verified FAQ answer and one source."""
+    if state.grounding != "supported" or not state.reply_verified or state.answer is None:
+        return False
+    if len(state.retrieved_chunks) != 1:
+        return False
+    chunk = state.retrieved_chunks[0].chunk
+    return (
+        chunk.chunk_id.startswith("faq-")
+        and state.answer.chunk_id == chunk.chunk_id
+        and state.evidence_excerpt == chunk.text
+    )
 
 
 def resolve(
@@ -291,6 +358,6 @@ def resolve(
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    return (
-        Stage.AUTO if auto_enabled and classification.complexity is Complexity.SIMPLE else Stage.L2
-    )
+    if auto_enabled and classification.complexity is Complexity.SIMPLE and auto_answer_ready(state):
+        return Stage.AUTO
+    return Stage.L2

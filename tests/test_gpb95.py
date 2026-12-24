@@ -118,9 +118,9 @@ def test_batch_uses_only_trusted_profile_for_exact_request_and_client(
 def test_batch_preserves_system_fallback_after_node_failure(tmp_path: Path) -> None:
     app = create_app(tmp_path / "api.sqlite3")
     service = app.state.intake_service
-    node = service.graph.nodes[Stage.AUTO]
+    node = service.graph.nodes[Stage.L2]
 
-    class BrokenAuto:
+    class BrokenL2:
         name = node.name
         requires = node.requires
         writes = node.writes
@@ -128,9 +128,9 @@ def test_batch_preserves_system_fallback_after_node_failure(tmp_path: Path) -> N
         is_stub = False
 
         def __call__(self, _state: AgentState) -> AgentState:
-            raise RuntimeError("auto node failed")
+            raise RuntimeError("l2 node failed")
 
-    service.graph = replace(service.graph, nodes={**service.graph.nodes, Stage.AUTO: BrokenAuto()})
+    service.graph = replace(service.graph, nodes={**service.graph.nodes, Stage.L2: BrokenL2()})
     with TestClient(app) as client:
         response = client.post(
             "/v1/batch", json={"format": "jsonl", "content": json.dumps(request_row())}

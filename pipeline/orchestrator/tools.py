@@ -14,6 +14,7 @@ from pipeline.retrieval.chunks import SearchResult
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 if TYPE_CHECKING:
+    from pipeline.agent_intake.ml_safety import SafetyRuntime
     from pipeline.retrieval.index import HybridSearch
 
 FORBIDDEN_TOOLS = frozenset(
@@ -73,6 +74,28 @@ def detect_safety(arguments: DetectSafetyArguments) -> Mapping[str, object]:
         has_sensitive_data=arguments.has_sensitive_data,
     )
     return {"reasons": [EscalationReason(reason) for reason in reasons]}
+
+
+def safety_tool(runtime: SafetyRuntime | None) -> Tool[DetectSafetyArguments, DetectSafetyResult]:
+    def handler(arguments: DetectSafetyArguments) -> Mapping[str, object]:
+        texts = safety.attachment_texts_for(arguments.attachments_meta)
+        reasons = safety.get_text_safety_reasons(
+            arguments.text,
+            arguments.attachments_meta,
+            texts,
+            has_sensitive_data=arguments.has_sensitive_data,
+            extended_quotes=True,
+        )
+        if not reasons and runtime is not None:
+            reasons.extend(
+                reason.value
+                for reason in runtime.detect(
+                    [arguments.text, *texts], has_attachments=bool(arguments.attachments_meta)
+                )
+            )
+        return {"reasons": [EscalationReason(reason) for reason in reasons]}
+
+    return Tool(DetectSafetyArguments, DetectSafetyResult, handler)
 
 
 DETECT_SAFETY_ISSUES = Tool(DetectSafetyArguments, DetectSafetyResult, detect_safety)

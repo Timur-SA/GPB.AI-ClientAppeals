@@ -593,7 +593,7 @@ def main():
     sending = st.session_state.pending_submission is not None
     viewing = st.session_state.view == 'history'
     readonly = sending or viewing
-    styles = (HERE / 'styles.css').read_text()
+    styles = (HERE / 'styles.css').read_text(encoding='utf-8')
     brand_font = base64.b64encode((HERE / 'assets/gpb-sans-semibold.woff2').read_bytes()).decode()
     styles = styles.replace('__GPB_BRAND_FONT__', 'data:font/woff2;base64,' + brand_font)
     text_font = base64.b64encode((HERE / 'assets/gpb-sans-regular.woff2').read_bytes()).decode()
@@ -739,9 +739,9 @@ def main():
                     st.session_state.pending_submission = {'origin': 'compose', 'payload': payload}
                     st.session_state.ui_error = None
                     st.rerun()
-    st.html((HERE / 'workspace-ui.html').read_text(), unsafe_allow_javascript=True)
+    st.html((HERE / 'workspace-ui.html').read_text(encoding='utf-8'), unsafe_allow_javascript=True)
     if st.session_state.pop('focus_message', False):
-        st.html((HERE / 'focus-message.html').read_text().replace('__FOCUS_SEQUENCE__', str(st.session_state.get('focus_sequence', 0))), unsafe_allow_javascript=True)
+        st.html((HERE / 'focus-message.html').read_text(encoding='utf-8').replace('__FOCUS_SEQUENCE__', str(st.session_state.get('focus_sequence', 0))), unsafe_allow_javascript=True)
     if st.session_state.pending_submission:
         run_submission()
         st.rerun()
