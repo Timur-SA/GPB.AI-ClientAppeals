@@ -134,6 +134,8 @@ def _check(
     context: ReplyContext,
     citation: ReplyCitation | None,
     toxicity: Callable[[str], EscalationReason | None] | None,
+    *,
+    model_toxicity: bool = True,
 ) -> GuardrailVerdict:
     if (
         not isinstance(answer, str)
@@ -195,6 +197,8 @@ def _check(
         return GuardrailVerdict(GuardrailReason.FINANCIAL_ACTION)
     if not check_quantities(answer, source):
         return GuardrailVerdict(GuardrailReason.UNSUPPORTED_QUANTITY)
+    if not model_toxicity:
+        return GuardrailVerdict(None)
     if toxicity is None:
         return GuardrailVerdict(GuardrailReason.SYSTEM_FALLBACK)
     model_reason = toxicity(answer)
@@ -211,16 +215,19 @@ def check_reply(
     context: ReplyContext,
     citation: ReplyCitation | None,
     *,
-    toxicity: Callable[[str], EscalationReason | None] | None,
+    toxicity: Callable[[str], EscalationReason | None] | None = None,
+    model_toxicity: bool = True,
 ) -> GuardrailVerdict:
     """Check the complete candidate body with trusted context and citation.
 
-    The caller supplies the initialized output toxicity detector. A missing
-    or failing dependency closes the gate. The verdict contains no reply or
-    sensitive text. Non-quantitative semantic grounding requires the caller
-    to verify the generated text against the source before finalizing AUTO.
+    With ``model_toxicity=True`` the caller supplies the initialized output
+    toxicity detector; a missing or failing dependency closes the gate. With
+    ``model_toxicity=False`` (NoML mode) only deterministic rules are used.
+    The verdict contains no reply or sensitive text. Non-quantitative semantic
+    grounding requires the caller to verify the generated text against the
+    source before finalizing AUTO.
     """
     try:
-        return _check(answer, source, context, citation, toxicity)
+        return _check(answer, source, context, citation, toxicity, model_toxicity=model_toxicity)
     except Exception:
         return GuardrailVerdict(GuardrailReason.SYSTEM_FALLBACK)
