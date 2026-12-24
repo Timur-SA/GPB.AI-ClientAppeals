@@ -58,8 +58,11 @@ def test_f37_reply_and_source_contract(tmp_path: Path, endpoint: str) -> None:
         assert response.status_code == 201
         data = response.json()
         assert data["decision"] == "auto"
-        assert data["reply"] == chunk.text
         assert "Бесплатно" in data["reply"]
+        assert chunk.section in data["reply"]
+        assert f"версия {chunk.version}" in data["reply"]
+        assert f"дата {chunk.date.isoformat()}" in data["reply"]
+        assert str(chunk.source_url) in data["reply"]
         assert "response" not in data
         source = data["sources"][0]
         assert source["document_name"] == "Часто задаваемые вопросы (FAQ)"

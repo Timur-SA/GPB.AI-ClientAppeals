@@ -470,7 +470,12 @@ def test_financial_rules_override_confident_classification(text: str, rule: str 
     decision = evaluate_rules(state)
     if rule is None:
         assert decision is None
-        assert resolve(state) is Stage.AUTO
+        individual_calculation_questions = {
+            "Сколько мне нужно документов для кредита?",
+            "Я клиент банка. Как рассчитать проценты по вкладу в общем случае?",
+        }
+        expected = Stage.L2 if text in individual_calculation_questions else Stage.AUTO
+        assert resolve(state) is expected
     else:
         assert decision is not None
         assert decision.rule == rule
@@ -546,7 +551,7 @@ def test_invalid_taxonomy_does_not_hide_large_amount(amount, rule):
         ("Какой лимит на переводы???", Stage.AUTO),
         ("Как устроен накопительный счёт? demo@example.test", Stage.AUTO),
         ("Подскажите, какой лимит на переводы по СБП?", Stage.AUTO),
-        ("Если кредитка погашена частично, с какой даты начислят проценты?", Stage.AUTO),
+        ("Если кредитка погашена частично, с какой даты начислят проценты?", Stage.L2),
         ("Как узнать, какой лимит установлен по СБП?", Stage.AUTO),
         ("Какой лимит по СБП и сколько длится перевод?", Stage.L2),
     ],

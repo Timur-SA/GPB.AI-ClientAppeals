@@ -51,6 +51,22 @@ INTENT_GROUPS: dict[str, tuple[str, ...]] = {
 }
 
 PERSONAL_REVIEW_PATTERN = re.compile(r"\b(?:хочу|планирую|прошу|у меня|в мо[её]м)\b", re.IGNORECASE)
+INDIVIDUAL_CALCULATION_PATTERN = re.compile(
+    r"\b(?:рассчит\w*|посчит\w*|подсчит\w*|вычисл\w*|начисл\w*)\b"
+    r"|\bсколько\s+(?:я\s+|мне\s+)?(?:получу|получится|начислят|начислено|положено|"
+    r"будет|составит|заработаю|выйдет)\b"
+    r"|\bкакая\s+(?:будет\s+|получится\s+)?сумма\b"
+    r"|\bкакой\s+(?:будет\s+)?(?:ежемесячн\w*\s+)?(?:доход|процент\w*|платеж|платёж)\b"
+    r"[^.!?\n]{0,40}\b(?:я|мне|получу|получится|составит)\b"
+    r"|\bсколько\s+(?:мне\s+)?(?:нужно|надо|прид[её]тся|платить|внести)\b"
+    r"|\bиндивидуальн\w*\s+расч[её]т\w*\b",
+    re.IGNORECASE,
+)
+
+
+def is_individual_calculation(text: str) -> bool:
+    return INDIVIDUAL_CALCULATION_PATTERN.search(text) is not None
+
 
 CONJUNCTION_PATTERN = re.compile(r"\b(?:и|также|плюс)\b", re.IGNORECASE)
 QUESTION_START = re.compile(
@@ -133,6 +149,7 @@ def requires_l2(state: AgentState) -> bool:
         has_multiple_intents("\n".join(_source_texts(state)))
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
+        or is_individual_calculation(state.text_model)
         or (
             PERSONAL_REVIEW_PATTERN.search(state.text_model) is not None
             and has_reviewed_scenario(state.text_l2 or state.text_model)
