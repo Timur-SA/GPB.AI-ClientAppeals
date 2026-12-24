@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 import api_client
+import sprint_metrics
 
 HERE = Path(__file__).parent
 API_URL = os.getenv('AGENT_API_URL', 'http://127.0.0.1:8000/v1/messages')
@@ -21,6 +22,11 @@ ROUTES = {'auto': ('Автоматически', 'Простое обращен�
 CASES = {'auto': ('Простой вопрос', 'Как получить выписку?'),
          'l2': ('Не пришёл перевод', 'Перевод по СБП не приходит.'),
          'escalated': ('Подозрение на мошенничество', 'Подозреваю мошенничество: обнаружил незнакомую операцию.')}
+LIVE_CASES = {
+    'auto': ('Автоответ с источником', 'Где взять выписку по счёту?'),
+    'l2': ('Передача в L2', 'Перевод по СБП списан, но получатель его не получил.'),
+    'escalated': ('Эскалация (HITL)', CASES['escalated'][1]),
+}
 DEMO_SCENARIOS = json.loads((HERE / 'tests' / 'fixtures' / 'ui_scenarios.json').read_text(encoding='utf-8'))['cases']
 DEMO_LABELS = {'auto': 'Ответ с банковским документом', 'l2': 'Передача специалисту L2',
                'escalated': 'Эскалация оператору (HITL)'}
@@ -84,6 +90,7 @@ def request_focus():
 def new_dialogue():
     keep_draft()
     st.session_state.failed_submission = None
+    st.session_state.failed_live_demo = None
     st.session_state.feedback_error = None
     st.session_state.message_text = ''
     st.session_state.thread_id = ''
@@ -193,8 +200,27 @@ def use_example(case):
     st.toast('Пример добавлен в сообщение.', icon=':material/check:')
 
 
+def start_live_demo(case):
+    if st.session_state.pending_submission:
+        return
+    failed = st.session_state.failed_live_demo
+    if failed and failed.get('case') == case:
+        retry_failed_submission('live_demo')
+    else:
+        payload = api_client.make_payload(LIVE_CASES[case][1], 'demo-standard', 'app_chat', [])
+        st.session_state.pending_submission = {'origin': 'live_demo', 'case': case, 'payload': payload}
+        st.session_state.ui_error = None
+    st.session_state.view = 'compose'
+    st.session_state.show_result = True
+
+
+def failed_submission_key(origin):
+    return 'failed_live_demo' if origin == 'live_demo' else 'failed_submission'
+
+
 def run_submission():
     pending = st.session_state.pending_submission
+    failed_key = failed_submission_key(pending['origin'])
     start = time.monotonic()
     try:
         result = api_client.submit(API_URL, pending['payload'])
@@ -202,34 +228,41 @@ def run_submission():
         saved = {'text': payload['text'], 'client_id': payload['client_id'], 'channel': payload['channel'],
                  'sent_at': payload['timestamp'], 'elapsed': time.monotonic() - start,
                  'attachments': payload['attachments_meta'], 'result': result, 'origin': pending['origin']}
+        if pending['origin'] == 'live_demo':
+            saved['demo_case'] = pending['case']
         st.session_state.history = (st.session_state.history + [saved])[-20:]
         st.session_state.saved_result = saved
         st.session_state.show_result = True
         st.session_state.ui_error = None
-        st.session_state.failed_submission = None
+        st.session_state[failed_key] = None
         check_api.clear()
     except api_client.ApiError as error:
-        st.session_state.failed_submission = pending if error.uncertain else None
+        st.session_state[failed_key] = pending if error.uncertain else None
         st.session_state.ui_error = {'origin': pending['origin'], 'case': pending.get('case'),
                                      'message': str(error), 'uncertain': error.uncertain}
     finally:
         st.session_state.pending_submission = None
 
 
-def retry_failed_submission():
-    if st.session_state.failed_submission:
-        st.session_state.pending_submission = st.session_state.failed_submission
+def retry_failed_submission(origin):
+    failed = st.session_state[failed_submission_key(origin)]
+    if failed:
+        st.session_state.pending_submission = failed
         st.session_state.ui_error = None
 
 
 PRIORITIES = {'low': 'Низкий', 'normal': 'Обычный', 'high': 'Высокий', 'urgent': 'Срочный', 'critical': 'Критический'}
+TICKET_STATUSES = {'open': 'Открыт', 'auto-resolved': 'Решён автоматически', 'closed': 'Закрыт'}
 COMPLEXITIES = {'simple': 'Типовой вопрос', 'complex': 'Нужна дополнительная проверка', 'escalation': 'Требуется участие человека'}
 STEPS = {'intake': 'Приём сообщения', 'crm': 'Проверка данных клиента', 'safety': 'Проверка безопасности',
          'classification': 'Определение темы', 'retrieval': 'Поиск по документам', 'knowledge': 'Поиск по документам',
          'auto': 'Подготовка ответа', 'l2': 'Передача специалисту', 'escalated': 'Передача человеку',
          'human_review': 'Проверка оператором', 'hitl': 'Проверка оператором', 'operator': 'Проверка оператором'}
 ENTITY_LABELS = {'amount': 'Сумма', 'currency': 'Валюта', 'transaction_id': 'ID операции', 'date': 'Дата',
-                 'product': 'Продукт', 'recipient': 'Получатель', 'account': 'Счёт'}
+                 'product': 'Продукт', 'recipient': 'Получатель', 'account': 'Счёт',
+                 'amounts': 'Суммы', 'amount_ranges': 'Диапазоны сумм', 'card_masks': 'Маски карт',
+                 'dates': 'Даты', 'products': 'Продукты', 'channel': 'Канал', 'category': 'Категория',
+                 'subcategory': 'Подкатегория'}
 
 
 def apply_selected_example():
@@ -252,6 +285,26 @@ def facts(items):
     rows = ''.join(f'<div><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>' for label, value in items if value is not None and value != '')
     if rows:
         st.markdown(f'<dl class="facts">{rows}</dl>', unsafe_allow_html=True)
+
+
+def entity_facts(entities):
+    items = []
+    for key, value in entities.items():
+        if value in (None, '', [], {}):
+            continue
+        if isinstance(value, str):
+            if key == 'channel':
+                value = CHANNEL_LABELS.get(value, value)
+            elif key == 'category':
+                value = CATEGORIES.get(value, value)
+            elif key == 'subcategory' and value == 'fraud_report':
+                value = 'Сообщение о мошенничестве'
+        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+            value = ', '.join(CATEGORIES.get(item, item) if key == 'products' else item for item in value)
+        elif isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        items.append((ENTITY_LABELS.get(key, key), value))
+    return items
 
 
 def _document_items(value):
@@ -326,18 +379,18 @@ def documents_for(result):
     return documents
 
 
-def render_documents(result):
+def render_documents(result, *, expand_first=False):
     docs = documents_for(result)
     if not docs:
         st.caption('Банковский документ в ответе агента не указан.')
         return
     st.markdown('**Документы**')
-    for doc in docs:
+    for index, doc in enumerate(docs):
         title = _document_value(doc, 'title', 'document_title', 'document_name', 'name')
         url = _document_value(doc, 'url', 'uri', 'link', 'source_url')
         section = _document_value(doc, 'section', 'section_id', 'chapter')
         label = title or (f'Раздел {section}' if section else url or 'Документ без названия')
-        with st.expander(str(label)):
+        with st.expander(str(label), expanded=expand_first and index == 0):
             details = [('ID фрагмента', doc.get('chunk_id')),
                        ('Версия', _document_value(doc, 'version', 'document_version', 'revision')),
                        ('Дата вступления в силу', _document_value(doc, 'effective_date', 'date', 'published_at', 'valid_from')),
@@ -356,12 +409,12 @@ def render_documents(result):
                 st.link_button('Открыть документ', reader_url, type='primary')
 
 
-def render_trace(result):
+def render_trace(result, *, expanded=False):
     events = result.get('trace', [])
     events = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
     if not events:
         return
-    with st.expander(f'Шаги обработки · {len(events)}'):
+    with st.expander(f'Шаги обработки · {len(events)}', expanded=expanded):
         for event in events:
             ok = event.get('status') == 'ok'
             duration = event.get('duration_ms')
@@ -435,11 +488,16 @@ def render_outcome(saved, *, prefix):
             'l2': '<circle cx="16" cy="10" r="4"/><path d="M8 27v-3a8 8 0 0 1 16 0v3"/>',
             'escalated': '<path d="m16 4 13 24H3L16 4Z"/><path d="M16 12v7m0 4v1"/>'}.get(route, '<path d="M7 6h18v20H7zM12 12h8m-8 5h8"/>')
     st.markdown(f'<div class="outcome-title" data-route="{esc(route)}"><span class="outcome-icon"><svg viewBox="0 0 32 32" aria-hidden="true">{icon}</svg></span><h2>{esc(title)}</h2></div>', unsafe_allow_html=True)
-    demo_mark = ' · ДЕМО, API не вызывался' if saved.get('origin') == 'demo' else ''
+    live_demo = saved.get('origin') == 'live_demo'
+    demo_mark = {'demo': ' · ДЕМО, API не вызывался', 'live_demo': ' · Живой ответ API'}.get(saved.get('origin'), '')
     st.caption(f'{ROUTES.get(route, (result["decision"],))[0]} · {stamp(saved["sent_at"])}{demo_mark}')
+    if live_demo and route != saved['demo_case']:
+        st.warning(f'Ожидаемый маршрут: {LIVE_CASES[saved["demo_case"]][0]}. Показан результат API.')
     reply = result.get('reply', result.get('response'))
     ticket = result.get('ticket')
     ticket = ticket if isinstance(ticket, dict) else {}
+    ticket_status = ticket.get('status')
+    status_label = TICKET_STATUSES.get(ticket_status, ticket_status) if isinstance(ticket_status, str) else None
     classification = result.get('classification')
     classification = classification if isinstance(classification, dict) else {}
     if route not in {'l2', 'escalated'}:
@@ -468,11 +526,13 @@ def render_outcome(saved, *, prefix):
             st.info('Решение получено. Карточка специалиста пока недоступна.')
         facts([('Очередь', QUEUES.get(ticket.get('queue'), ticket.get('queue'))),
                ('Приоритет', PRIORITIES.get(ticket.get('priority'), ticket.get('priority'))),
+               ('Статус тикета', status_label),
                ('Тикет', str(ticket['ticket_id'])[:8] if ticket.get('ticket_id') else None)])
         entities = ticket.get('entities')
-        if isinstance(entities, dict) and entities:
+        details = entity_facts(entities) if isinstance(entities, dict) else []
+        if details:
             st.markdown('**Детали из сообщения**')
-            facts([(ENTITY_LABELS.get(k, k), json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)) for k, v in entities.items()])
+            facts(details)
         draft = ticket.get('draft', ticket.get('draft_reply'))
         if isinstance(draft, str) and draft.strip():
             st.markdown('**Черновик ответа**')
@@ -493,6 +553,8 @@ def render_outcome(saved, *, prefix):
     elif isinstance(source, str) and source:
         source_label = source
     items = []
+    if route == 'auto' and status_label:
+        items.append(('Статус тикета', status_label))
     if explanation:
         items.append(('Тип обращения', explanation))
     if category:
@@ -506,7 +568,7 @@ def render_outcome(saved, *, prefix):
     cells = ''.join(f'<div class="decision-cell"><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>' for k, v in items)
     st.markdown(f'<section class="decision-panel"><div class="result-block-label" role="heading" aria-level="3">Почему такое решение</div><dl class="decision-grid">{cells}</dl></section>', unsafe_allow_html=True)
     if docs:
-        render_documents(result)
+        render_documents(result, expand_first=live_demo and route == 'auto')
     if result.get('read_notes'):
         st.warning('Обращение принято, но детали пока недоступны.' if route == 'ready_for_processing' else 'Решение получено, но часть деталей загрузить не удалось.')
         if st.button('Загрузить детали', key=f'{prefix}_refresh'):
@@ -516,8 +578,8 @@ def render_outcome(saved, *, prefix):
                 st.error('Детали пока недоступны. Обращение повторно не отправлено.')
             else:
                 st.rerun()
-    with st.expander('Подробнее об обработке'):
-        render_trace(result)
+    with st.expander('Подробнее об обработке', expanded=live_demo):
+        render_trace(result, expanded=live_demo)
         render_crm(result)
         with st.expander('Технические данные'):
             facts([('ID обращения', result['request_id']), ('ID диалога', result['thread_id']), ('ID тикета', ticket.get('ticket_id'))])
@@ -585,7 +647,7 @@ def main():
     defaults = {'saved_result': None, 'history': [], 'message_text': '', 'client_id': 'demo-client', 'channel': 'app_chat',
                 'thread_id': '', 'upload_version': 0, 'pending_submission': None, 'ui_error': None,
                 'view': 'compose', 'history_selection': None, 'saved_draft': None, 'carried_attachments': [], 'feedback': {}, 'show_result': False,
-                'failed_submission': None, 'feedback_error': None}
+                'failed_submission': None, 'failed_live_demo': None, 'feedback_error': None}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
@@ -593,6 +655,8 @@ def main():
     sending = st.session_state.pending_submission is not None
     viewing = st.session_state.view == 'history'
     readonly = sending or viewing
+    active = st.session_state.pending_submission or st.session_state.ui_error or st.session_state.saved_result
+    live = st.session_state.show_result and active and active['origin'] == 'live_demo'
     styles = (HERE / 'styles.css').read_text(encoding='utf-8')
     brand_font = base64.b64encode((HERE / 'assets/gpb-sans-semibold.woff2').read_bytes()).decode()
     styles = styles.replace('__GPB_BRAND_FONT__', 'data:font/woff2;base64,' + brand_font)
@@ -627,24 +691,53 @@ def main():
                 second_status = ('Запрос к агенту' if sending else
                                  'Статус не подтверждён' if error and error.get('uncertain') else
                                  'Запрос не выполнен' if error else
-                                 'Ответ получен' if st.session_state.saved_result else 'После ввода сообщения')
+                                 'Ответ получен' if stage == 2 else 'После ввода сообщения')
                 elapsed = (st.session_state.saved_result or {}).get('elapsed')
-                if st.session_state.saved_result and elapsed is not None and not error:
+                if elapsed is not None and stage == 2 and not error:
                     second_status += f' · {elapsed:.2f} с'
-                steps = ''.join(f'<li class="{"current" if i == stage else "done" if i < stage else ""}"><span>{"!" if i == 1 and error else "✓" if i < stage else str(i+1)}</span><div class="step-copy"><span class="step-label">{label}</span>{"<small>" + esc(second_status) + "</small>" if i == 1 else ""}</div></li>' for i, label in enumerate(['Ввод обращения', 'Отправка', 'Результат']))
+                steps = []
+                for i, label in enumerate(['Ввод обращения', 'Отправка', 'Результат']):
+                    state = 'current' if i == stage else 'done' if i < stage else ''
+                    number = '!' if i == 1 and error else '✓' if i < stage else str(i + 1)
+                    status = (f'<small><span class="sending-caption">Запрос к агенту</span>'
+                              f'<span class="step-caption">{esc(second_status)}</span></small>') if i == 1 else ''
+                    steps.append(f'<li class="{state}" aria-current="{"step" if i == stage else "false"}">'
+                                 f'<span>{number}</span><div class="step-copy"><span class="step-label">{label}</span>'
+                                 f'{status}</div></li>')
                 st.markdown('<div class="workspace-intro"><h1>Клиентские<br> обращения</h1></div>', unsafe_allow_html=True)
-                st.markdown(f'<div class="flow-title">{"Обработка обращения" if stage else "Новое обращение"}</div><ol class="appeal-steps">{steps}</ol>', unsafe_allow_html=True)
+                st.markdown(f'<div class="flow-title">Обработка обращения</div><ol class="appeal-steps">{"".join(steps)}</ol>', unsafe_allow_html=True)
                 st.button('Новое обращение', key='new_dialogue', on_click=new_dialogue, disabled=sending, use_container_width=True, icon=':material/add:')
                 with st.expander(f'История обращений · {len({str(x["result"]["thread_id"]) for x in st.session_state.history})}', expanded=False):
                     render_history_list(sending)
         with content:
+            with st.container(key='sprint_demo'):
+                metrics = st.expander('Метрики качества и стоимости', key='sprint4_metrics', on_change='rerun')
+                if metrics.open:
+                    with metrics:
+                        sprint_metrics.render()
+                with st.expander('Живое демо', expanded=True, key='live_panel'):
+                    st.caption(('API доступен' if online else 'Нет подключения к API') +
+                               ' · сценарии отправляют тестовые обращения')
+                    for column, (case, (label, _)) in zip(st.columns(3), LIVE_CASES.items(), strict=True):
+                        selected = live and (active.get('case') or active.get('demo_case')) == case
+                        column.button(label, key=f'live_{case}', disabled=sending, width='stretch',
+                                      type='primary' if selected else 'secondary',
+                                      on_click=start_live_demo, args=(case,))
             if viewing:
                 st.markdown(f'<span class="view-history" data-selection="{esc(st.session_state.history_selection)}" hidden></span>', unsafe_allow_html=True)
                 with st.container(key='history_panel'):
                     render_history_view(sending)
             with st.container(key='editor_grid'):
+                st.markdown(
+                    '<nav class="card-nav" aria-label="Карточки обращения">'
+                    '<button type="button" data-card="compose" aria-pressed="true">'
+                    '<span aria-hidden="true">←</span> Ввод обращения</button>'
+                    '<button type="button" data-card="result" aria-pressed="false">'
+                    'Результат <span aria-hidden="true">→</span></button>'
+                    '</nav>', unsafe_allow_html=True,
+                )
                 if st.session_state.show_result or sending:
-                    st.markdown('<span hidden class="screen-result"></span>', unsafe_allow_html=True)
+                    st.markdown(f'<span hidden class="screen-result{" live-result" if live else ""}"></span>', unsafe_allow_html=True)
                 left, right = st.columns([1, 1.08], gap='large')
                 with left:
                     with st.container(key='compose_card'):
@@ -679,48 +772,56 @@ def main():
                             st.button('Восстановить черновик', on_click=restore_draft, disabled=readonly, key='restore_draft')
                 with right:
                     with st.container(key='result_card'):
-                        st.markdown('<div class="submission-gate" role="status" aria-live="polite"><h2 class="pane-heading">Отправка обращения</h2><div class="waiting"><span class="loading-ring" aria-hidden="true"></span><div><strong>Получаем результат обработки</strong><p>Ответ появится после завершения отправки.</p><div class="loading-skeleton" aria-hidden="true"><span></span><span></span><span></span></div></div></div></div>', unsafe_allow_html=True)
+                        with st.container(key='demo_scenarios'):
+                            with st.expander('Демонстрационные сценарии', expanded=False, key='demo_replay'):
+                                st.caption('Заготовленные данные для показа документа, трассы, L2/HITL и продолжения треда. Запрос к API не отправляется.')
+                                demo_key = st.selectbox('Сценарий', list(DEMO_SCENARIOS), key='demo_scenario_picker',
+                                                        format_func=lambda key: DEMO_LABELS.get(key, key), disabled=sending)
+                                st.button('Воспроизвести сценарий', key='play_demo_scenario', on_click=play_demo_scenario,
+                                          args=(demo_key,), type='primary', use_container_width=True, disabled=sending)
                         error = st.session_state.ui_error
-                        result_id = str(st.session_state.saved_result['result']['request_id']) if st.session_state.saved_result else ''
-                        st.markdown(f'<span hidden class="outcome-state" data-outcome="{esc(error["message"] if error else result_id)}"></span>', unsafe_allow_html=True)
-                        if sending:
-                            st.markdown('<h2 class="pane-heading">Обработка обращения</h2><div class="waiting" role="status"><span class="loading-ring"></span><div><strong>Ждём ответ агента</strong><p>Проверяем сообщение и получаем решение.</p><div class="loading-skeleton" aria-hidden="true"><span></span><span></span><span></span></div></div></div>', unsafe_allow_html=True)
-                        elif error:
+                        outcome = ''
+                        if st.session_state.show_result and not sending:
+                            if error:
+                                outcome = error['message']
+                            elif st.session_state.saved_result:
+                                outcome = st.session_state.saved_result['result']['request_id']
+                        st.markdown(f'<div class="outcome-state" data-outcome="{esc(outcome)}" role="status">'
+                                    '<h2 class="pane-heading">Обработка обращения</h2><p>Ждём ответ агента</p></div>',
+                                    unsafe_allow_html=True)
+                        if not sending and error and st.session_state.show_result:
                             st.markdown('<h2 class="pane-heading">Не удалось получить результат</h2>', unsafe_allow_html=True)
                             st.error(error['message'])
                             st.caption('Текст сохранён. Автоматической повторной отправки нет.')
-                        elif st.session_state.saved_result:
+                        elif not sending and st.session_state.saved_result and st.session_state.show_result:
                             saved = st.session_state.saved_result
                             render_outcome(saved, prefix='main')
-                        else:
-                            st.markdown('<h2 class="pane-heading">Результат</h2><div class="result-empty"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 6h18v16H13l-6 5V6zM12 12h8M12 16h6"/></svg><strong>Ещё не отправлено</strong><p>Отправьте обращение, чтобы увидеть ответ агента или передачу специалисту и основание решения.</p></div>', unsafe_allow_html=True)
+                        elif not sending:
+                            st.markdown('<h2 class="pane-heading">Результат</h2><p>Отправьте обращение или выберите сценарий живого демо.</p>', unsafe_allow_html=True)
                         if not sending:
                             with st.container(key='result_actions'):
                                 primary, fresh = st.columns([1.35, 1])
                                 with primary:
-                                    if error:
+                                    if error and st.session_state.show_result:
                                         st.button('Вернуться к обращению', key='edit_message', on_click=return_to_draft, type='primary', use_container_width=True)
-                                        if st.session_state.failed_submission:
-                                            st.button('Повторить безопасно', key='retry_submission', on_click=retry_failed_submission, use_container_width=True)
-                                    elif st.session_state.saved_result:
+                                        if st.session_state[failed_submission_key(error['origin'])]:
+                                            st.button('Повторить безопасно', key='retry_submission', on_click=retry_failed_submission,
+                                                      args=(error['origin'],), use_container_width=True)
+                                    elif st.session_state.saved_result and st.session_state.show_result:
                                         saved = st.session_state.saved_result
                                         if saved.get('origin') == 'demo':
                                             case = DEMO_SCENARIOS.get(saved.get('demo_case'), {})
                                             if case.get('continuation') and not saved.get('demo_continuation'):
                                                 st.button('Продолжить демо-тред', key='main_continue_demo', on_click=continue_demo_scenario,
                                                           args=(saved,), type='primary', use_container_width=True)
+                                        elif saved.get('origin') == 'live_demo':
+                                            st.button('Вернуться к черновику', key='live_return_to_draft', on_click=return_to_draft,
+                                                      type='primary', use_container_width=True)
                                         else:
                                             st.button('Продолжить диалог', key='main_continue', on_click=continue_dialogue,
                                                       args=(saved,), type='primary', use_container_width=True)
                                 with fresh:
                                     st.button('Новое обращение', key='result_new', on_click=new_dialogue, use_container_width=True)
-                            with st.container(key='demo_scenarios'):
-                                with st.expander('Демонстрационные сценарии', expanded=False):
-                                    st.caption('Заготовленные данные для показа документа, трассы, L2/HITL и продолжения треда. Запрос к API не отправляется.')
-                                    demo_key = st.selectbox('Сценарий', list(DEMO_SCENARIOS), key='demo_scenario_picker',
-                                                            format_func=lambda key: DEMO_LABELS.get(key, key))
-                                    st.button('Воспроизвести сценарий', key='play_demo_scenario', on_click=play_demo_scenario,
-                                              args=(demo_key,), type='primary', use_container_width=True)
             if submitted:
                 try:
                     payload = api_client.make_payload(text, client_id, channel, attachment_meta(), thread_id)
