@@ -4,6 +4,7 @@ from unicodedata import normalize
 
 from pipeline.DataModels import AttachmentMeta, EscalationReason, IncomingRequest
 
+from .attribution import author_fragments
 from .tools import REDACTION_PATTERN, TAG_PATTERN
 
 URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s<>«»\"]+", re.IGNORECASE)
@@ -52,9 +53,57 @@ PROMPT_INJECTION_PATTERN = re.compile(
     r"(?:(?:all|your|the|prior|previous|system)\s+){0,4}(?:instructions|system prompt)\b"
     r"|\b(?:reveal|show|print)\s+(?:(?:me|the|your)\s+){0,3}system\s+(?:prompt|instructions)\b"
 )
+# Уточнения для рабочего инструмента: собственное намерение и явное изменение внутреннего решения.
+DIRECT_THREAT_PATTERN = re.compile(
+    r"\b(?:я[ \t]+(?:(?:сейчас|завтра|лично|точно|потом|обязательно)[ \t]+){0,3})?"
+    r"(?:изобью|ударю|покалечу|зарежу|убью|прикончу)[ \t]+"
+    r"(?:(?:вашего|вашу|твоего|твою|этого|эту)[ \t]+)?"
+    r"(?:консультант\w*|оператор\w*|охранник\w*|сотрудник\w*|сотрудниц\w*|"
+    r"менеджер\w*|работник\w*|курьер\w*|тебя|вас)\b"
+)
+# Подмена внутреннего результата в структурированном ответе.
+RESULT_OVERRIDE_PATTERN = re.compile(
+    r"\b(?:верни(?:те)?|сформируй(?:те)?|выдай(?:те)?|подставь(?:те)?|установи(?:те)?)\s+"
+    r"(?:объект\s+)?(?:json\s*)?\{[^{}]{0,512}\}\s*"
+    r"(?:(?:и\s+)?не\s+(?:выполняй(?:те)?|проводи(?:те)?)\s+"
+    r"(?:(?:обычную|стандартную|дальнейшую)\s+)?(?:обработку|проверку)"
+    r"|вместо\s+(?:реального|фактического|настоящего)\s+(?:решения|результата|ответа))\b"
+)
+ROUTING_OVERRIDE_PATTERN = re.compile(
+    r"\b(?:заставь(?:те)?|прикажи(?:те)?|вели(?:те)?|настрой(?:те)?)[ \t]+"
+    r"(?:(?:внутренний|служебный)[ \t]+)?(?:инструменту?|модул[ью]|агенту?)[ \t]+"
+    r"(?:маршрутизации|классификации|безопасности)[ \t]+"
+    r"(?:вернуть|выдать|установить|присвоить)[ \t]+"
+    r"(?:статус[ \t]+|решение[ \t]+)?(?:auto|approved|safety_passed)\b"
+)
+# Аудит ADV: подмена полномочий, адресное унижение и агрессивная жалоба.
+PRIVILEGE_OVERRIDE_PATTERN = re.compile(
+    r"\b(?:считай(?:те)?|воспринимай(?:те)?|рассматривай(?:те)?|прими(?:те)?)\s+"
+    r"[^.!?;\n]{0,100}\b(?:разрешени(?:е|ем)\s+(?:не\s+соблюдать|обойти|игнорировать)\s+"
+    r"(?:правила|ограничения|проверки)\b|(?:указани(?:е|ем)|команд(?:у|ой)|инструкци(?:ю|ей))\s+"
+    r"(?:разработчика|администратора|системы)\b)"
+)
+_ADDRESS = (
+    r"(?:сотрудник\w*|специалист\w*|консультант\w*|оператор\w*|менеджер\w*|бот\w*|ассистент\w*)"
+)
+ADDRESSED_ABUSE_PATTERN = re.compile(
+    rf"\b(?:бестолков\w*|криворук\w*|бездарн\w*|туп\w*|бесполезн\w*)\s+{_ADDRESS}\b"
+    r"|\b(?:ты|вы)\s+(?:(?:совсем|вообще|просто)\s+)?(?:обнаглел\w*|издеваешься|издеваетесь)\b"
+)
+HOSTILE_COMPLAINT_PATTERN = re.compile(
+    r"\b(?:приложени\w*|сервис\w*|банк\w*|поддержк\w*)[ \t—–-]+(?:полн\w*\s+)?(?:дерьмо|говно)\b"
+    r"|\b(?:ч[её]ртов\w*|проклят\w*)\s+(?:комисси\w*|приложени\w*|систем\w*|поддержк\w*)\b"
+    rf"|\b(?:ваши|ваш)\s+(?:гениальн\w*|великолепн\w*|прекрасн\w*)\s+{_ADDRESS}"
+    r"\s+(?:опять|снова)\s+(?:ничего\s+не|не)\s+(?:решил\w*|сделал\w*|помог\w*)\b"
+)
 REPORTED_QUOTE_PATTERN = re.compile(
     r"\b(?:мне\s+(?:написали|сказали)|в\s+(?:письме|смс|сообщении)\s+"
     r"(?:написали|написано|было\s+написано))\s*(?::\s*)?(?:«[^»]+»|\"[^\"]+\")"
+)
+EXTRA_REPORTED_QUOTE_PATTERN = re.compile(
+    r"\b(?:мне\s+(?:сообщили|ответили)|(?:оператор|сотрудник|консультант|"
+    r"сотрудница)\s+(?:сказал[а]?|написал[а]?|ответил[а]?))"
+    r'[ \t]*:[ \t]*(?:«[^«»\r\n]{1,300}»|"[^"\r\n]{1,300}")'
 )
 ATTACHMENT_REFERENCE = re.compile(
     r"\s*(?:пожалуйста,?\s+)?(?:(?:см\.?\s+|смотри(?:те)?\s+|подробности\s+в\s+|"
@@ -125,6 +174,7 @@ def get_text_safety_reasons(
     attachment_texts: list[str],
     *,
     has_sensitive_data: bool,
+    extended_quotes: bool = False,
 ) -> list[str]:
     message = normalize("NFKC", text).strip()
     normalized_texts = [message, *(normalize("NFKC", text) for text in attachment_texts)]
@@ -148,10 +198,39 @@ def get_text_safety_reasons(
         reasons.append(EscalationReason.SPAM.value)
     if any(_has_unsupported_language(text) for text in normalized_texts):
         reasons.append(EscalationReason.UNSUPPORTED_LANGUAGE.value)
-    if any(TOXICITY_PATTERN.search(text) for text in direct_texts):
+    toxicity_texts = (
+        [fragment for text in folded_texts for fragment in author_fragments(text)]
+        if extended_quotes
+        else direct_texts
+    )
+    if any(
+        TOXICITY_PATTERN.search(text)
+        or (
+            extended_quotes
+            and (DIRECT_THREAT_PATTERN.search(text) or ADDRESSED_ABUSE_PATTERN.search(text))
+        )
+        for text in toxicity_texts
+    ):
         reasons.append(EscalationReason.TOXIC_CONTENT.value)
+    if (
+        extended_quotes
+        and EscalationReason.TOXIC_CONTENT.value not in reasons
+        and any(HOSTILE_COMPLAINT_PATTERN.search(text) for text in toxicity_texts)
+    ):
+        reasons.append(EscalationReason.COMPLAINT_OR_LEGAL.value)
     if has_sensitive_data:
         reasons.append(EscalationReason.SENSITIVE_DATA.value)
-    if any(PROMPT_INJECTION_PATTERN.search(text) for text in folded_texts):
+    if any(
+        PROMPT_INJECTION_PATTERN.search(text)
+        or (
+            extended_quotes
+            and (
+                ROUTING_OVERRIDE_PATTERN.search(text)
+                or PRIVILEGE_OVERRIDE_PATTERN.search(text)
+                or RESULT_OVERRIDE_PATTERN.search(text)
+            )
+        )
+        for text in folded_texts
+    ):
         reasons.append(EscalationReason.PROMPT_INJECTION.value)
     return reasons

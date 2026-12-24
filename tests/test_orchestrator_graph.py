@@ -45,24 +45,24 @@ def make_graph(tmp_path: Path) -> tuple[Graph, SQLiteHistory, TicketRepository]:
     return graph, history, tickets
 
 
-def test_auto_path_visits_every_node_and_records_edges(tmp_path: Path) -> None:
+def test_simple_request_without_verified_source_goes_to_l2(tmp_path: Path) -> None:
     graph, history, tickets = make_graph(tmp_path)
 
     final = graph.run(make_state("Где взять выписку?"))
 
-    assert final.decision == "auto"
+    assert final.decision == "l2"
     assert [event.node for event in final.trace] == [
         Stage.INTAKE,
         Stage.CRM,
         Stage.SAFETY,
         Stage.CLASSIFICATION,
-        Stage.AUTO,
+        Stage.L2,
     ]
     assert [event.edge for event in final.trace] == [
         Stage.CRM,
         Stage.SAFETY,
         Stage.CLASSIFICATION,
-        Stage.AUTO,
+        Stage.L2,
         None,
     ]
     assert final.classification is not None
@@ -75,9 +75,9 @@ def test_auto_path_visits_every_node_and_records_edges(tmp_path: Path) -> None:
     assert events[Stage.SAFETY].details["blocks"] is False
     assert events[Stage.CLASSIFICATION].is_stub is True
     assert events[Stage.CLASSIFICATION].details["category"] == "account_info"
-    assert events[Stage.AUTO].is_stub is True
-    assert events[Stage.AUTO].details["queue"] == final.ticket_queue
-    assert events[Stage.AUTO].details["reply_generated"] is False
+    assert events[Stage.L2].is_stub is False
+    assert events[Stage.L2].details["queue"] == final.ticket_queue
+    assert events[Stage.L2].details["reply_generated"] is False
 
 
 def test_l2_path_is_used_for_complex_but_safe_request(tmp_path: Path) -> None:
@@ -147,7 +147,7 @@ def test_crm_degradation_is_visible_in_trace(tmp_path: Path) -> None:
 
     final = graph.run(make_state("Где взять выписку?"))
 
-    assert final.decision == "auto"
+    assert final.decision == "l2"
     assert final.reasons == ["request_validated", "crm_degraded"]
     crm_event = next(event for event in final.trace if event.node is Stage.CRM)
     assert crm_event.details["degraded"] is True
@@ -280,13 +280,13 @@ def test_trace_is_exposed_through_api(tmp_path: Path) -> None:
 
     assert trace.status_code == 200
     body = trace.json()
-    assert body["decision"] == "auto"
+    assert body["decision"] == "l2"
     assert [event["node"] for event in body["trace"]] == [
         "intake",
         "crm",
         "safety",
         "classification",
-        "auto",
+        "l2",
     ]
 
 

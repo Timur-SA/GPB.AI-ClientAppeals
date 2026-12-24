@@ -11,12 +11,12 @@ from pipeline.agent_intake.tools import (
 )
 from pydantic import BaseModel
 
-_NUMBER = r"(?:\d{1,3}(?:\.\d{3})+,[0-9]{1,2}|(?:\d{1,3}(?:[ \u00a0\u2007\u2009\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?)"
+_NUMBER = r"(?:\d{1,3}(?:\.\d{3})+(?:,[0-9]{1,5})?|(?:\d{1,3}(?:[ \u00a0\u2007\u2009\u202f]\d{3})+|\d+)(?:,\d{1,5}|\.\d{1,2})?)"
 _RUB = r"₽|rub\b|руб(?:\.|л(?:ь|я|ей|ями|ям|ях)\b|\b)|р\."
 _USD = r"\$|usd\b|доллар(?:а|ов)?\b"
 _EUR = r"€|eur\b|евро\b"
 _CURRENCY = rf"(?:{_RUB}|{_USD}|{_EUR})"
-_SCALE = r"тыс(?:\.|яч[аи]?\b|\b)|млн\.?"
+_SCALE = r"тыс(?:\.|яч(?:а|и|у|ей|ам|ами|ах)?\b|\b)|млн\.?|миллион(?:а|ов|у|ом|е|ы|ам|ами|ах)?\b"
 _SPACE = HORIZONTAL_SPACE
 _MONEY = re.compile(
     rf"(?<![\w.,*•])(?P<number>[+−-]?{_NUMBER}){_SPACE}*"
@@ -140,7 +140,7 @@ def _card_masks(text: str, mask_map: Mapping[str, str]) -> tuple[str, ...]:
 
 def _read_number(raw: str, scale: str | None = None) -> Decimal | None:
     number = "".join(raw.split()).replace("−", "-")
-    if "." in number and "," in number:
+    if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+(?:,\d{1,5})?", number):
         number = number.replace(".", "")
     number = number.replace(",", ".")
     # Длинные последовательности цифр скорее являются реквизитами, чем суммой.

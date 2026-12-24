@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from pipeline.agent_intake.tools import PREPARE_TEXT
+from pipeline.DataModels import EscalationReason
 from pydantic import BaseModel, HttpUrl, TypeAdapter
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
@@ -173,11 +174,11 @@ def regulation_filters(safe_text: str, version: str) -> tuple[frozenset[str], fr
     )
 
 
-def _find_reference(
+def _find_reference_with_text(
     scenario: _Scenario | None, candidates: Iterable[RegulationCandidate]
-) -> RegulationReference | None:
+) -> tuple[RegulationReference | None, str | None]:
     if scenario is None:
-        return None
+        return None, None
     reviewed = {
         (section.chunk_id, section.product, section.version, section.section)
         for section in _reviewed_sections(scenario)
@@ -185,14 +186,34 @@ def _find_reference(
     for candidate in candidates:
         key = (candidate.chunk_id, candidate.product, candidate.version, candidate.section)
         if key in reviewed:
-            return RegulationReference(
+            reference = RegulationReference(
                 chunk_id=candidate.chunk_id,
                 product=candidate.product,
                 version=candidate.version,
                 section=candidate.section,
                 source_url=candidate.source_url,
             )
-    return None
+            text = getattr(candidate, "text", None)
+            return reference, text if isinstance(text, str) and text.strip() else None
+    return None, None
+
+
+def _find_reference(
+    scenario: _Scenario | None, candidates: Iterable[RegulationCandidate]
+) -> RegulationReference | None:
+    reference, _ = _find_reference_with_text(scenario, candidates)
+    return reference
+
+
+def _source_draft(chunk_id: str, text: str, limit: int = 1200) -> str:
+    if chunk_id.startswith("faq-"):
+        parts = text.split("\n\n", 2)
+        if len(parts) == 3 and parts[2].strip():
+            text = parts[2].strip()
+    compact = " ".join(text.split())
+    if len(compact) <= limit:
+        return compact
+    return compact[: limit - 1].rstrip() + "…"
 
 
 def _amount_text(amount: Decimal) -> str:
@@ -226,6 +247,28 @@ def _facts(entities: L2Entities) -> str:
     return "\n".join(lines)
 
 
+_HANDOFF_REASON = {
+    EscalationReason.FRAUD_OR_SECURITY: "Подозрение на мошенничество или компрометацию карты.",
+    EscalationReason.COMPLAINT_OR_LEGAL: "Жалоба или правовой вопрос.",
+    EscalationReason.FINANCIAL_ACTION: "Запрос требует проверки финансового действия.",
+    EscalationReason.VIP_OR_LARGE_AMOUNT: "Сегмент клиента или сумма требует ручной проверки.",
+    EscalationReason.SENSITIVE_DATA: "В обращении обнаружены чувствительные данные.",
+    EscalationReason.SYSTEM_FALLBACK: "При обработке возник технический сбой.",
+}
+
+
+def build_handoff_draft(reason: EscalationReason, entities: L2Entities) -> str:
+    heading = _HANDOFF_REASON.get(reason, "Обращение требует ручной проверки.")
+    draft = f"Причина эскалации ({reason.value}) — {heading}"
+    if reason is EscalationReason.FRAUD_OR_SECURITY:
+        draft += "\nВ первую очередь проверьте сообщение о мошенничестве или утрате карты."
+    else:
+        draft += "\nСначала проверьте причину передачи, затем остальные вопросы обращения."
+    if facts := _facts(entities):
+        draft += f"\n\nДанные для проверки.\n{facts}"
+    return draft
+
+
 _CLIENT_URL = re.compile(r"\b(?:https?://|www\.)[^\s<>()]+", re.IGNORECASE)
 _MARKUP = re.compile(r"([\\\[\]`<>])")
 
@@ -253,13 +296,12 @@ def build_l2_briefing(
     candidates: Iterable[RegulationCandidate] = (),
     *,
     text_l2: str | None = None,
-    manual_review: bool = False,
 ) -> L2Briefing:
     """Собирает поля тикета до маршрутизации, без сетевых вызовов."""
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
     entities = extract_prepared_entities(safe, mask_map)
     scenario = _find_scenario(safe)
-    reference = _find_reference(scenario, candidates)
+    reference, source_text = _find_reference_with_text(scenario, candidates)
 
     client_text = _MARKUP.sub(r"\\\1", _excerpt(restore_card_masks(safe, mask_map)))
     summary = (
@@ -267,22 +309,20 @@ def build_l2_briefing(
     )
     if facts := _facts(entities):
         summary = f"{summary}\n{facts}"
-    draft = (
-        scenario.draft
-        if scenario and reference
-        else "Спасибо за обращение. Для ответа необходимо уточнить детали."
-    )
+    if scenario and reference:
+        draft = scenario.draft
+        if source_text:
+            draft = (
+                f"{draft}\n\n{draft_body}"
+                if (draft_body := _source_draft(reference.chunk_id, source_text))
+                else draft
+            )
+    else:
+        draft = "Спасибо за обращение. Для ответа необходимо уточнить детали."
     note = "Регламент нужно уточнить."
     if reference:
         title = re.sub(r"([\\\[\]*_\`<>])", r"\\\1", reference.section.replace("\n", " "))
         note = f"Регламент — [{title}](<{reference.source_url}>)."
-    if manual_review:
-        if not reference:
-            draft = (
-                scenario.draft if scenario else "Ваше обращение передано специалисту для проверки."
-            )
-        if facts:
-            draft = f"{draft}\n\nДанные для проверки.\n{facts}"
     return L2Briefing(
         entities=entities,
         summary=f"{summary}\n{note}",

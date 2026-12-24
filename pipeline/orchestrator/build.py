@@ -1,7 +1,9 @@
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from pipeline.agent_intake.delivery import ReplySender, send_reply_tool
 from pipeline.agent_intake.history import SQLiteHistory
+from pipeline.agent_intake.ml_safety import configured_runtime
 from pipeline.agent_intake.tickets import TicketRepository, TicketTools
 from pipeline.agent_intake.tools import PREPARE_TEXT, Tool
 from pipeline.classification.factory import default_classifier
@@ -21,10 +23,10 @@ from pipeline.orchestrator.nodes import (
 from pipeline.orchestrator.nodes.resolution import ClarifyNode
 from pipeline.orchestrator.policy import resolve
 from pipeline.orchestrator.tools import (
-    DETECT_SAFETY_ISSUES,
     ToolRegistry,
     classify_tool,
     enrich_client_tool,
+    safety_tool,
     search_tool,
 )
 from pipeline.retrieval.answerability import Answerability
@@ -60,14 +62,18 @@ def build_graph(
     if (reranker is None) != (answerability is None):
         raise ValueError("Реранкер и проверка опоры должны быть настроены вместе")
     ticket_tools = TicketTools(tickets)
+    reply_sender = ReplySender(tickets.path)
+    reply_sender.initialize()
     tools: dict[str, Tool[Any, Any]] = {
         "prepare_text": PREPARE_TEXT,
-        "detect_safety_issues": DETECT_SAFETY_ISSUES,
+        "detect_safety_issues": safety_tool(configured_runtime()),
         "enrich_client_context": enrich_client_tool(crm),
         "classify_request": classify_tool(classifier or default_classifier()),
         "create_ticket": ticket_tools.create_ticket,
         "route_ticket": ticket_tools.route_ticket,
         "escalate_to_human": ticket_tools.escalate_to_human,
+        "send_reply": send_reply_tool(reply_sender),
+        "resolve_ticket": ticket_tools.resolve_ticket,
     }
     if retrieval is not None:
         tools["search_knowledge_base"] = search_tool(
