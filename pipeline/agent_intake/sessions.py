@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from pipeline.answers import VerifiedAnswer
 from pipeline.DataModels import (
     AgentState,
     Classification,
@@ -37,10 +38,16 @@ class Checkpoint(BaseModel):
     reasons: list[str]
     ticket_id: UUID | None
     ticket_queue: str | None
+    ticket_status: str | None = None
     resolved_question: str | None = None
     grounding: Literal["supported", "clarify", "unsupported"] | None = None
     clarification: str | None = None
     evidence_excerpt: str | None = None
+    answer: VerifiedAnswer | None = None
+    reply_verified: bool = False
+    reply_sent: bool = False
+    cache_hit: bool = False
+    cache_layer: str | None = None
     retrieved_chunks: list[SearchResult] = Field(default_factory=list)
 
     @classmethod
@@ -60,10 +67,16 @@ class Checkpoint(BaseModel):
             reasons=state.reasons,
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
+            ticket_status=state.ticket_status,
             resolved_question=state.resolved_question,
             grounding=state.grounding,
             clarification=state.clarification,
             evidence_excerpt=state.evidence_excerpt,
+            answer=state.answer,
+            reply_verified=state.reply_verified,
+            reply_sent=state.reply_sent,
+            cache_hit=state.cache_hit,
+            cache_layer=state.cache_layer,
             retrieved_chunks=state.retrieved_chunks,
         )
 

@@ -99,7 +99,7 @@ def trained_artifact(tmp_path_factory: pytest.TempPathFactory) -> Path:
     ("text", "decision", "reason", "queue"),
     [
         ("Разблокируйте карту", "escalated", "financial_action", "human_review"),
-        ("Где взять выписку по счёту", "auto", "request_validated", "accounts"),
+        ("Где взять выписку по счёту", "l2", "request_validated", "accounts"),
     ],
 )
 def test_trained_classifier_preserves_financial_escalation_and_safe_auto(

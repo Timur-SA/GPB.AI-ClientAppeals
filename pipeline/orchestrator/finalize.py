@@ -23,17 +23,10 @@ class InconsistentState(RuntimeError):
     pass
 
 
-def primary_escalation_reason(state: AgentState) -> EscalationReason:
-    if any(event.status is TraceStatus.ERROR for event in state.trace):
-        return EscalationReason.SYSTEM_FALLBACK
-    if state.safety is not None and state.safety.reasons:
-        return state.safety.reasons[0]
-    return escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
-
-
 def final_reasons(state: AgentState) -> list[str]:
     if state.decision == ResolutionType.ESCALATED.value:
-        reasons = [primary_escalation_reason(state).value]
+        reason = escalation_cause(state) or EscalationReason.SYSTEM_FALLBACK
+        reasons = [reason.value]
         if state.safety is not None:
             reasons.extend(
                 reason.value for reason in state.safety.reasons if reason.value not in reasons
@@ -103,12 +96,21 @@ def assert_consistent(
         cause = escalation_cause(state)
         if cause is not None:
             problems.append(f"accepted state has escalation cause {cause.value}")
-        if (
-            classification is not None
-            and state.decision == ResolutionType.AUTO.value
-            and classification.complexity is not Complexity.SIMPLE
-        ):
-            problems.append("auto decision is not simple")
+        if classification is not None and state.decision == ResolutionType.AUTO.value:
+            if classification.complexity is not Complexity.SIMPLE:
+                problems.append("auto decision is not simple")
+            if state.grounding != "supported" or state.answer is None:
+                problems.append("auto decision has no verified answer")
+            if not state.reply_verified:
+                problems.append("auto decision reply is not verified")
+            if not state.reply_sent:
+                problems.append("auto decision reply was not sent")
+            if len(state.retrieved_chunks) != 1 or not (
+                state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
+            ):
+                problems.append("auto decision requires exactly one allowed FAQ source")
+            if state.ticket_status != "auto-resolved":
+                problems.append("auto decision ticket is not auto-resolved")
     elif state.decision == ResolutionType.ESCALATED.value:
         cause = escalation_cause(state)
         recovered = EscalationReason.SYSTEM_FALLBACK.value in state.reasons and any(
@@ -137,6 +139,8 @@ def assert_consistent(
             problems.append("ticket belongs to another request")
         if ticket.queue != state.ticket_queue:
             problems.append(f"ticket queue {ticket.queue} != {state.ticket_queue}")
+        if state.ticket_status is not None and ticket.status != state.ticket_status:
+            problems.append(f"ticket status {ticket.status} != {state.ticket_status}")
 
     if problems:
         raise InconsistentState("; ".join(problems))

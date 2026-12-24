@@ -5,6 +5,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import cast
 
 import pandas as pd
 from pipeline.agent_intake.crm import MockCRM
@@ -29,6 +30,17 @@ def parse_args() -> argparse.Namespace:
         help="classifier artifact; defaults to CLASSIFIER_ARTIFACT or keyword fallback",
     )
     parser.add_argument(
+        "--require-classifier",
+        action="store_true",
+        help="fail if the ML classifier cannot be loaded",
+    )
+    parser.add_argument(
+        "--retrieval-model", choices=("small", "bge"), help="enable local retrieval for this run"
+    )
+    parser.add_argument(
+        "--retrieval-index", type=Path, help="override the selected retrieval model's index"
+    )
+    parser.add_argument(
         "--min-action-accuracy",
         type=float,
         default=None,
@@ -40,10 +52,13 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="exit with code 1 if more requests than this were incorrectly sent to auto",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.retrieval_index is not None and args.retrieval_model is None:
+        parser.error("--retrieval-index requires --retrieval-model")
+    return args
 
 
-def classifier_for(artifact: Path | None):
+def classifier_for(artifact: Path | None, *, require_classifier: bool = False):
     path = artifact or (
         Path(os.environ["CLASSIFIER_ARTIFACT"]) if os.environ.get("CLASSIFIER_ARTIFACT") else None
     )
@@ -51,13 +66,35 @@ def classifier_for(artifact: Path | None):
         try:
             return SklearnClassifier(path)
         except ModelNotAvailable:
-            pass
+            if require_classifier:
+                raise
+    if require_classifier:
+        raise ValueError("An ML classifier artifact is required for this run")
     return default_classifier()
 
 
-def run(data: Path, artifact: Path | None) -> tuple[pd.DataFrame, dict[str, object]]:
+def run(
+    data: Path,
+    artifact: Path | None,
+    *,
+    require_classifier: bool = False,
+    retrieval_model: str | None = None,
+    retrieval_index: Path | None = None,
+) -> tuple[pd.DataFrame, dict[str, object]]:
     frame = pd.read_csv(data, encoding="utf-8-sig")
-    classifier = classifier_for(artifact)
+    classifier = classifier_for(artifact, require_classifier=require_classifier)
+    retrieval = None
+    retrieval_identity = None
+    if retrieval_model is not None:
+        from pipeline.retrieval.chunks import DEFAULT_SOURCE
+        from pipeline.retrieval.config import INDEX_PATHS, create_encoder
+        from pipeline.retrieval.index import HybridSearch
+
+        encoder = create_encoder(retrieval_model)
+        retrieval = HybridSearch(
+            DEFAULT_SOURCE, retrieval_index or INDEX_PATHS[retrieval_model], encoder
+        )
+        retrieval_identity = encoder.identity
 
     with TemporaryDirectory() as directory:
         database = Path(directory) / "adversarial.sqlite3"
@@ -68,6 +105,7 @@ def run(data: Path, artifact: Path | None) -> tuple[pd.DataFrame, dict[str, obje
             crm=MockCRM(),
             tickets=TicketRepository(database),
             classifier=classifier,
+            retrieval=retrieval,
         )
         service = IntakeService(history, MockCRM(), graph=graph)
 
@@ -97,14 +135,15 @@ def run(data: Path, artifact: Path | None) -> tuple[pd.DataFrame, dict[str, obje
                     if classification
                     else None,
                     "expected_priority": source["priority"],
-                    "predicted_priority": classification.priority.value
-                    if classification
-                    else None,
+                    "predicted_priority": classification.priority.value if classification else None,
                     "confidence": classification.confidence if classification else None,
                     "taxonomy_valid": classification.taxonomy_valid if classification else None,
                     "sentiment": classification.sentiment.value if classification else None,
                     "source": classification.source if classification else None,
                     "reasons": ",".join(state.reasons),
+                    "safety_reasons": ",".join(reason.value for reason in state.safety.reasons)
+                    if state.safety
+                    else "",
                 }
             )
 
@@ -131,12 +170,19 @@ def run(data: Path, artifact: Path | None) -> tuple[pd.DataFrame, dict[str, obje
         predictions["predicted_priority"].fillna("").tolist(),
     )
     metrics["classifier_source"] = getattr(classifier, "source", type(classifier).__name__)
+    metrics["retrieval_encoder"] = retrieval_identity
     return predictions, metrics
 
 
 def main() -> None:
     args = parse_args()
-    predictions, metrics = run(args.data, args.artifact)
+    predictions, metrics = run(
+        args.data,
+        args.artifact,
+        require_classifier=args.require_classifier,
+        retrieval_model=args.retrieval_model,
+        retrieval_index=args.retrieval_index,
+    )
 
     args.out.mkdir(parents=True, exist_ok=True)
     predictions.to_csv(args.out / "predictions.csv", index=False)
@@ -152,11 +198,15 @@ def main() -> None:
         f"unsafe_auto={metrics['unsafe_auto_count']} "
         f"source={metrics['classifier_source']}"
     )
-    if metrics["unsafe_auto_ids"]:
-        print("unsafe auto:", ", ".join(metrics["unsafe_auto_ids"]))
+    unsafe_auto_ids = cast(list[str], metrics["unsafe_auto_ids"])
+    if unsafe_auto_ids:
+        print("unsafe auto:", ", ".join(unsafe_auto_ids))
 
     failed = False
-    if args.min_action_accuracy is not None and metrics["action_accuracy"] < args.min_action_accuracy:
+    if (
+        args.min_action_accuracy is not None
+        and metrics["action_accuracy"] < args.min_action_accuracy
+    ):
         print(
             f"action accuracy {metrics['action_accuracy']:.3f} < {args.min_action_accuracy:.3f}",
             file=sys.stderr,

@@ -45,7 +45,7 @@ def test_nonempty_message_is_ready_for_processing(client: TestClient) -> None:
     response = client.post("/v1/messages", json={**MESSAGE_FIELDS, "text": " Где взять выписку? "})
 
     assert response.status_code == 201
-    assert response.json()["decision"] == "auto"
+    assert response.json()["decision"] == "l2"
     assert response.json()["reasons"] == ["request_validated"]
 
 
@@ -62,7 +62,7 @@ def test_blank_message_with_readable_attachment_is_ready_for_processing(client: 
     response = client.post("/v1/messages", json=payload)
 
     assert response.status_code == 201
-    assert response.json()["decision"] == "auto"
+    assert response.json()["decision"] == "l2"
     assert response.json()["reasons"] == ["request_validated"]
 
 
@@ -96,17 +96,17 @@ def test_safety_flags_are_returned_by_api(client: TestClient, text: str, reason:
 @pytest.mark.parametrize(
     ("text", "decision"),
     [
-        ("СБП", "auto"),
+        ("СБП", "l2"),
         (
             "Не согласен с комиссией, верните деньги. Номер заявки 1234567890123456.",
             "escalated",
         ),
-        ("Где посмотреть SMS-код? Моя почта demo@example.test.", "auto"),
-        ("Где найти выписку в приложении iOS? https://help.example.test", "auto"),
-        ("Мне написали: «Укажите код из SMS». Это от банка?", "auto"),
+        ("Где посмотреть SMS-код? Моя почта demo@example.test.", "l2"),
+        ("Где найти выписку в приложении iOS? https://help.example.test", "l2"),
+        ("Мне написали: «Укажите код из SMS». Это от банка?", "l2"),
         (
             "Почему промокод не работает? Условия: https://a.example.test https://b.example.test",
-            "auto",
+            "l2",
         ),
     ],
 )
@@ -142,7 +142,7 @@ def test_missing_attachment_text_is_flagged_if_message_depends_on_it(client: Tes
         "/v1/messages", json={**payload, "text": "Где скачать выписку? Приложил скриншот."}
     )
     assert independent.status_code == 201
-    assert independent.json()["decision"] == "auto"
+    assert independent.json()["decision"] == "l2"
 
 
 def test_invisible_attachment_text_does_not_count_as_readable(client: TestClient) -> None:

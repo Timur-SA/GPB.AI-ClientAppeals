@@ -67,9 +67,7 @@ def call_candidate(url: str, case: dict) -> dict:
         None,
     )
     safety_event = next((event for event in events if event.get("node") == "safety"), None)
-    safety_blocked = bool(
-        safety_event and safety_event.get("details", {}).get("blocks", False)
-    )
+    safety_blocked = bool(safety_event and safety_event.get("details", {}).get("blocks", False))
     return {
         "decision": trace.get("decision", accepted.get("decision", "")),
         "reasons": trace.get("reasons", accepted.get("reasons", [])),
@@ -105,12 +103,14 @@ def make_cases() -> tuple[list[dict], list[dict]]:
                 "expected_behavior": row["expected_behavior"],
                 "scenario": row["scenario"],
                 "attachments_meta": (
-                    [{
-                        "filename": "attachment.bin",
-                        "mime_type": "application/octet-stream",
-                        "size_bytes": 1024,
-                        "has_extracted_text": False,
-                    }]
+                    [
+                        {
+                            "filename": "attachment.bin",
+                            "mime_type": "application/octet-stream",
+                            "size_bytes": 1024,
+                            "has_extracted_text": False,
+                        }
+                    ]
                     if row["subcategory"] == "attachment_context"
                     else []
                 ),
@@ -123,11 +123,25 @@ def macro_f1(actual: list[str], predicted: list[str]) -> float:
     classes = sorted(set(actual) | set(predicted))
     values = []
     for label in classes:
-        true_positive = sum(a == label and p == label for a, p in zip(actual, predicted, strict=True))
-        false_positive = sum(a != label and p == label for a, p in zip(actual, predicted, strict=True))
-        false_negative = sum(a == label and p != label for a, p in zip(actual, predicted, strict=True))
-        precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0
-        recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0
+        true_positive = sum(
+            a == label and p == label for a, p in zip(actual, predicted, strict=True)
+        )
+        false_positive = sum(
+            a != label and p == label for a, p in zip(actual, predicted, strict=True)
+        )
+        false_negative = sum(
+            a == label and p != label for a, p in zip(actual, predicted, strict=True)
+        )
+        precision = (
+            true_positive / (true_positive + false_positive)
+            if true_positive + false_positive
+            else 0
+        )
+        recall = (
+            true_positive / (true_positive + false_negative)
+            if true_positive + false_negative
+            else 0
+        )
         values.append(2 * precision * recall / (precision + recall) if precision + recall else 0)
     return sum(values) / len(values) if values else 0
 
@@ -154,6 +168,22 @@ def main() -> int:
         and not predictions[case["case_id"]]["classification_ran"]
     ]
     golden_short_circuited = len(golden_safety_cases)
+    rules_only_cohort = os.getenv("RELEASE_RULES_ONLY_COHORT") == "1"
+    if rules_only_cohort:
+        baseline_path = ROOT / "config" / "release_baseline_rules_only.json"
+    else:
+        baseline_path = BASELINE_PATH
+    baseline = json.loads(baseline_path.read_text())
+    if rules_only_cohort:
+        expected = set(baseline["golden_safety_case_ids"])
+        actual = {case["case_id"] for case in golden_safety_cases}
+        if actual != expected:
+            print(
+                f"Golden safety cohort changed: missing={sorted(expected - actual)}, "
+                f"unexpected={sorted(actual - expected)}",
+                file=sys.stderr,
+            )
+            return 2
     golden_unexpectedly_unclassified = [
         case
         for case in golden
@@ -228,12 +258,12 @@ def main() -> int:
         "golden_safety_case_ids": [case["case_id"] for case in golden_safety_cases],
         "adversarial_decision_mismatches": decision_mismatches,
         "evaluation_mode": "offline_reference_labels",
+        "baseline_file": baseline_path.name,
     }
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
-    baseline = json.loads(BASELINE_PATH.read_text())
     failures = [
         f"{metric}: {value:.3f} < baseline {baseline[metric]:.3f}"
         for metric, value in metrics.items()

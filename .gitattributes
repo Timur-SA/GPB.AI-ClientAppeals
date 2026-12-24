@@ -1,0 +1,4 @@
+data/Bank_support_cleaned.csv text eol=lf
+/pipeline/agent_intake/attribution.py text eol=lf
+/pipeline/agent_intake/safety_manifest.json text eol=lf
+/data/safety_benchmark.jsonl text eol=lf
