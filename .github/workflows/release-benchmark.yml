@@ -52,6 +52,7 @@ jobs:
             -q
       - name: Start API for rules-only baseline
         env:
+          AGENT_PROFILE: development
           AGENT_SAFETY_MODE: rules_only
           CLASSIFIER_ARTIFACT: artifacts/classifier.pkl
           PYTHONPATH: .

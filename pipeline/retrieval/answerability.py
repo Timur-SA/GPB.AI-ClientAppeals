@@ -5,12 +5,13 @@ from math import exp, fsum, isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from .chunks import CORPUS_DIR
 from .reranker import EnglishRussianMiniLMReranker
 
 if TYPE_CHECKING:
     from .dense import Encoder
 
-DEFAULT_HEAD = Path(__file__).resolve().parents[2] / "data/rag/gpb58/answerability-head.json"
+DEFAULT_HEAD = CORPUS_DIR.resolve() / "gpb58/answerability-head.json"
 USER2_HEAD = DEFAULT_HEAD.with_name("answerability-head-user2.json")
 
 

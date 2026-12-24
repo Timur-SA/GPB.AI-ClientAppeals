@@ -56,6 +56,8 @@ def build_graph(
     retrieval_version: str = "1.0",
     reranker: Reranker | None = None,
     answerability: Answerability | None = None,
+    auto_enabled: bool = True,
+    safety_mode: str | None = None,
 ) -> Graph:
     if (reranker is not None or answerability is not None) and retrieval is None:
         raise ValueError("Для проверки источников нужен индекс поиска")
@@ -66,7 +68,7 @@ def build_graph(
     reply_sender.initialize()
     tools: dict[str, Tool[Any, Any]] = {
         "prepare_text": PREPARE_TEXT,
-        "detect_safety_issues": safety_tool(configured_runtime()),
+        "detect_safety_issues": safety_tool(configured_runtime(safety_mode)),
         "enrich_client_context": enrich_client_tool(crm),
         "classify_request": classify_tool(classifier or default_classifier()),
         "create_ticket": ticket_tools.create_ticket,
@@ -115,5 +117,7 @@ def build_graph(
     return Graph(
         nodes=nodes,
         edges=edges,
-        resolve=partial(resolve, retrieval_enabled=retrieval is not None),
+        resolve=partial(
+            resolve, retrieval_enabled=retrieval is not None, auto_enabled=auto_enabled
+        ),
     )

@@ -329,8 +329,8 @@ _runtime: SafetyRuntime | None = None
 _runtime_lock = Lock()
 
 
-def configured_runtime() -> SafetyRuntime | None:
-    mode = os.environ.get("AGENT_SAFETY_MODE", "required")
+def configured_runtime(mode: str | None = None) -> SafetyRuntime | None:
+    mode = mode if mode is not None else os.environ.get("AGENT_SAFETY_MODE", "required")
     if mode == "rules_only":
         return None
     if mode != "required":

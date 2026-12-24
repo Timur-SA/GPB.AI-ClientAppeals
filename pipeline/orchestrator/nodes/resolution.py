@@ -194,6 +194,7 @@ class EscalatedNode(_TicketNode):
         ticket = self._create_ticket(state, briefing)
         entities: dict[str, JsonValue] = {
             **briefing.entities.model_dump(mode="json"),
+            "crm_degraded": state.crm_degraded,
             "channel": state.channel.value,
             "category": state.classification.category if state.classification else None,
             "subcategory": state.classification.subcategory if state.classification else None,
