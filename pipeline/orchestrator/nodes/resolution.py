@@ -76,9 +76,6 @@ class _TicketNode:
             "reply_generated": state.reply_sent and answer is not None,
             "reply_verified": state.reply_verified,
             "reply_sent": state.reply_sent,
-            "prompt_tokens": answer.prompt_tokens if answer is not None else 0,
-            "completion_tokens": answer.completion_tokens if answer is not None else 0,
-            "cost_rub": answer.cost_rub if answer is not None else 0.0,
         }
 
 

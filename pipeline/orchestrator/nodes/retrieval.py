@@ -310,9 +310,6 @@ class RetrievalNode:
             "cache_hit": state.cache_hit,
             "cache_layer": state.cache_layer,
             "cache_stats": cast(JsonValue, self.faq_cache.stats()),
-            "prompt_tokens": state.answer.prompt_tokens if state.answer is not None else 0,
-            "completion_tokens": state.answer.completion_tokens if state.answer is not None else 0,
-            "cost_rub": state.answer.cost_rub if state.answer is not None else 0.0,
             "answerability_threshold": self.answerability.threshold
             if self.answerability is not None
             else None,

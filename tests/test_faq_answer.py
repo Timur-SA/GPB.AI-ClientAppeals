@@ -1,9 +1,11 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from pipeline.agent_intake.main import create_app
 from pipeline.answers import build_faq_answer, check_verified_answer, format_citation
@@ -16,6 +18,7 @@ from pipeline.DataModels import (
     Sentiment,
 )
 from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.costs import record_external_token_usage
 from pipeline.orchestrator.policy import is_individual_calculation, requires_l2
 from pipeline.output_guardrail import GuardrailReason
 from pipeline.output_guardrail.quantities import check_quantities
@@ -114,8 +117,32 @@ def test_individual_calculation_goes_to_l2() -> None:
     assert requires_l2(state_with_text("Рассчитайте мой доход по вкладу"))
 
 
-def test_account_info_maps_to_reviewed_faq_and_trace_has_date_and_usage(tmp_path: Path) -> None:
+@pytest.mark.parametrize("usage", ["local", "known", "unknown", "failure"])
+def test_account_info_maps_to_reviewed_faq_and_trace_has_date_and_usage(
+    tmp_path: Path, usage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     chunk = faq_chunk("faq-v1.0-5-3")
+
+    def simulated_faq_answer(selected):
+        answer = build_faq_answer(selected)
+        if usage == "local":
+            return answer
+        record_external_token_usage(
+            input_tokens=1000,
+            output_tokens=500,
+            input_rub_per_million=Decimal("1000") if usage == "known" else None,
+            output_rub_per_million=Decimal("2000"),
+        )
+        if usage == "failure":
+            raise RuntimeError("provider failed after an attempt")
+        assert answer is not None
+        return answer.model_copy(
+            update={"prompt_tokens": 1000, "completion_tokens": 500, "cost_rub": 2.0}
+        )
+
+    monkeypatch.setattr(
+        "pipeline.orchestrator.nodes.retrieval.build_faq_answer", simulated_faq_answer
+    )
     search = Mock()
     search.search_with_vector.return_value = (
         [SearchResult(chunk=chunk, score=1, bm25_score=1, dense_score=1)],
@@ -160,16 +187,29 @@ def test_account_info_maps_to_reviewed_faq_and_trace_has_date_and_usage(tmp_path
         response = client.post("/v1/messages", json=payload)
         assert response.status_code == 201
         data = response.json()
-        assert data["decision"] == "auto"
-        assert chunk.section in data["reply"]
+        if usage == "failure":
+            assert data["decision"] == "escalated"
+        else:
+            assert data["decision"] == "auto"
+            assert chunk.section in data["reply"]
         trace = client.get(f"/v1/requests/{data['request_id']}/trace").json()["trace"]
     assert search.search_with_vector.call_args.kwargs["product"] == frozenset({"dbo_tech"})
     assert search.search_with_vector.call_args.kwargs["chunk_ids"] == frozenset({"faq-v1.0-5-3"})
     retrieval = next(event for event in trace if event["node"] == "retrieval")
     details = retrieval["details"]
-    assert details["sources"][0]["date"] == chunk.date.isoformat()
-    assert details["prompt_tokens"] == 0
-    assert details["completion_tokens"] == 0
-    assert details["cost_rub"] == 0.0
-    assert details["answer_generated"] is True
-    assert details["reply_verified"] is True
+    expected = {
+        "local": (0.0, "no_external_calls", 0, 0, 0),
+        "known": (2.0, "calculated_from_usage", 1, 1000, 500),
+        "unknown": (None, "unknown", 1, 1000, 500),
+        "failure": (None, "unknown", 1, 1000, 500),
+    }
+    keys = ("cost_rub", "cost_status", "external_call_count", "prompt_tokens", "completion_tokens")
+    assert tuple(details[key] for key in keys) == expected[usage]
+    assert tuple(trace[-1]["details"][key] for key in keys) == expected["local"]
+    assert "взять выписку" in trace[0]["details"]["input_snapshot"]["text"]
+    if usage == "failure":
+        assert retrieval["status"] == "error"
+    else:
+        assert details["sources"][0]["date"] == chunk.date.isoformat()
+        assert details["answer_generated"] is True
+        assert details["reply_verified"] is True
