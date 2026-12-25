@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.165.0,<1",
     "matplotlib>=3.11.2",
     "numpy>=2.0",
+    "pandas>=2.2",
     "pydantic>=2.14.4",
     "scikit-learn>=1.9.1",
     "seaborn>=0.13.2",
@@ -24,6 +25,7 @@ frontend = [
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.2",
     "pytest>=8.3.0",
     "ruff>=0.8.0",
     "ty>=0.0.1a0",
