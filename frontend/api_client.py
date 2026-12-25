@@ -155,3 +155,37 @@ def save_feedback(endpoint, request_id, client_id, rating):
         return data
     except (requests.RequestException, ValueError, AttributeError) as error:
         raise ApiError("Не удалось сохранить оценку. Повторите позже.") from error
+
+
+def _call(method, endpoint, path, **kwargs):
+    try:
+        response = requests.request(method, api_base(endpoint) + path, timeout=(2, 10), **kwargs)
+        response.raise_for_status()
+        return response.json()
+    except requests.HTTPError as error:
+        code = error.response.status_code
+        messages = {404: "Обращение не найдено в API.", 409: "На это обращение уже ответили.",
+                    422: "API отклонил данные."}
+        raise ApiError(messages.get(code, f"Ошибка API ({code}). Повторите позже.")) from error
+    except (requests.RequestException, ValueError) as error:
+        raise ApiError("Нет связи с API. Повторите позже.") from error
+
+
+def operator_data(endpoint):
+    return {**_call("GET", endpoint, "/v1/operator/tickets"),
+            "stats": _call("GET", endpoint, "/v1/operator/stats")}
+
+
+def client_context(endpoint, client_id):
+    return _call("GET", endpoint, "/v1/crm/" + quote(client_id, safe=""))["context"]
+
+
+def reply(endpoint, request_id, text):
+    return _call("POST", endpoint, f"/v1/tickets/{UUID(request_id)}/reply", json={"text": text})
+
+
+def escalate(endpoint, request_id):
+    path = f"/v1/tickets/{UUID(request_id)}"
+    ticket = _call("GET", endpoint, path)
+    return _call("POST", endpoint, path + "/escalate", json={
+        "reason": "operator_request", **{key: ticket[key] for key in ("priority", "entities", "summary", "draft")}})

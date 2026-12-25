@@ -16,11 +16,18 @@ UUID и timestamp сохраняются в pending_submission до POST. Без
 
 ```sh
 uv sync --locked --extra frontend
-uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+uv run --extra frontend streamlit run frontend/cabinet.py --server.address 127.0.0.1 --server.port 8501
 ```
 
 Запустите API по инструкции в [README проекта](../README.md) и откройте
-http://127.0.0.1:8501/. UI по умолчанию использует
+http://127.0.0.1:8501/: откроется страница входа. Аккаунтов два: `operator`
+(кабинет оператора) и `client` (свои обращения и ответы на них). Хеши паролей
+лежат в `frontend/accounts.json`; новый хеш выдаёт `python frontend/auth.py`.
+Вход защищает только сайт, поэтому порт API наружу открывать нельзя.
+
+Кнопка «Демо-обращение» отправляет агенту сообщение от имени клиента. Решённые обращения через 5 секунд
+уходят в архив; до этого ответ можно отменить. Прежняя форма, описанная ниже,
+запускается отдельно: `streamlit run frontend/app.py`. UI по умолчанию использует
 `http://127.0.0.1:8000/v1/messages`. Если поменяли адрес API, задайте
 `AGENT_API_URL` перед запуском UI.
 

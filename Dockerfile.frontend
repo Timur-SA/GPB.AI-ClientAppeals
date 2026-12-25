@@ -16,4 +16,4 @@ COPY --chown=appuser:appuser docs/sprint4-metrics.json ./docs/sprint4-metrics.js
 USER appuser
 EXPOSE 8501
 
-CMD ["streamlit", "run", "frontend/app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false"]
+CMD ["streamlit", "run", "frontend/cabinet.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false"]
