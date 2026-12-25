@@ -1,135 +1,158 @@
 # GPB.AI Client Appeals
 
-Ассистент обработки клиентских обращений: FastAPI-API с графом обработки (safety-фильтры, mock-CRM, классификация, маршрутизация, RAG-поиск по базе знаний, тикеты и трейсы) и Streamlit-интерфейс эксперта.
+MVP ассистента обработки клиентских обращений: FastAPI, граф обработки,
+mock-CRM, классификация, маршрутизация, поиск по учебной базе знаний,
+тикеты, трассы и Streamlit-интерфейс эксперта.
 
-[Живая демонстрация — три сценария, запасные вопросы и проверка перед показом](docs/demo.md)
+## Комплект сдачи
 
-## Быстрый старт
+| Что проверить | Где находится |
+| --- | --- |
+| Исходный код и история | [Git-репозиторий](https://github.com/Timur-SA/GPB.AI-ClientAppeals), `pipeline/`, `frontend/`, `scripts/`, `git log` |
+| Архитектура, точки входа, решения и зависимости | [Описание архитектуры](docs/architecture.md) |
+| Таксономия и правила решений | [Таксономия](docs/taxonomy.md) |
+| Настройки без секретов | [.env.example](.env.example), [ML-настройки](env.gpb95.example) |
+| Batch-скрипт и формат predictions | [Инструкция сдачи](docs/submission.md#пакетный-прогон) |
+| Качество и стоимость ML, метрики по классам | [Отчёт S4-05](docs/sprint4-report.md), [машинные метрики](docs/sprint4-metrics.json) |
+| Проверка комплекта в чистом окружении | [Протокол](docs/submission-verification.md) |
+| Живая демонстрация | [Сценарии и проверка девяти вопросов](docs/demo.md) |
+| Что передать комиссии ИБ | [Чек-лист](docs/submission.md#передача-комиссии-иб) |
 
-Для запуска облегчённого API добавьте в локальный `.env` в корне репозитория:
+Результаты разных ревизий и профилей описаны отдельно в [инструкции сдачи](docs/submission.md).
+В поставляемом CSV отсутствует `REQ-100885`: 1999 из 2000 ожидаемых ID.
+Полноту исходного набора необходимо восстановить перед окончательной сдачей.
 
-```dotenv
-AGENT_PROFILE=development
-AGENT_SAFETY_MODE=rules_only
-```
+## Быстрый старт: облегчённый профиль
 
-Из корня репозитория:
+Требуются Git, Docker с Compose v2 и Python **3.14** для проверочных скриптов.
+Все команды выполняются из корня репозитория.
 
 ```sh
+git clone https://github.com/Timur-SA/GPB.AI-ClientAppeals.git
+cd GPB.AI-ClientAppeals
+cp .env.example .env
 docker compose up --build --wait
-```
-
-- API: http://127.0.0.1:8000 (Swagger — `/docs`, health — `/healthz`)
-- UI эксперта: http://127.0.0.1:8501
-
-После запуска проверьте API, трейс, пакетную подачу CSV/JSONL и доступность UI.
-Команда использует только стандартную библиотеку Python и синтетические обращения.
-
-```sh
 python scripts/smoke_api.py --ui-url http://127.0.0.1:8501
 ```
 
-Для проверки одного API запустите команду без `--ui-url`. Если поменяли
-`API_PORT`, передайте новый адрес через `--api-url`.
+В PowerShell вместо `cp` можно использовать `Copy-Item .env.example .env`.
+В существующей рабочей копии сохраняйте свои настройки `.env`.
 
-## Зависимости
+- [UI эксперта](http://127.0.0.1:8501), [Swagger API](http://127.0.0.1:8000/docs).
+- `GET /healthz`: профиль `stub`, классификатор `keyword_stub`, LLM отключена.
+- `GET /readyz`: HTTP 200 и `safety_mode=rules_only`.
+- Smoke-проверка подтверждает приём сообщения, трейс, CSV/JSONL batch и доступность UI.
 
-- **Docker + Docker Compose** — для запуска всего стека.
-- **Python 3.14** — локально и для разработки.
-- **uv** (рекомендуется, версии зафиксированы в `uv.lock`).
-- **Лёгкий API:** `requirements-api.txt` (FastAPI, pydantic, uvicorn).
-- **UI:** `requirements-frontend.txt` (Streamlit, requests).
-- **ML и RAG:** зависимости из `pyproject.toml` (scikit-learn, numpy, pandas, torch, transformers, datasets, matplotlib, seaborn).
+Профиль `stub` работает без моделей и ключей: простые вопросы передаёт L2,
+рисковые — человеку; автоответ отключён. Встроенные примеры UI показывают
+сохранённые результаты. Для живого автоответа с источником нужен полный профиль.
 
-## Окружение для разработки
+Остановка: `docker compose down`. SQLite сохраняется в томе `assistant-data`.
+Порты по умолчанию доступны только на `127.0.0.1`; их меняют `API_PORT` и `UI_PORT`.
 
-```sh
-uv sync --locked                      # API, ML-зависимости, pytest/ruff/ty
-uv sync --locked --extra frontend     # дополнительно Streamlit-интерфейс
-```
+## Локальный запуск без Docker
 
-Локальный запуск:
-
-```sh
-# API
-export AGENT_PROFILE=development AGENT_SAFETY_MODE=rules_only
-uv run uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
-
-# UI (в отдельном терминале)
-uv run --extra frontend streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
-```
-
-В PowerShell задайте переменные перед запуском API:
+Для воспроизведения облегчённого запуска, batch и проверок используйте
+[requirements-submission.txt](requirements-submission.txt). Это фиксированный
+набор прямых и транзитивных зависимостей протокола сдачи для Python 3.14 на Windows.
+Он не включает тяжёлые модели RAG/ML-safety.
 
 ```powershell
-$env:AGENT_PROFILE = "development"
+py -3.14 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-submission.txt
+$env:AGENT_PROFILE = "stub"
 $env:AGENT_SAFETY_MODE = "rules_only"
+$env:AGENT_DB_PATH = "data/local-demo.sqlite3"
+.venv\Scripts\python.exe -m uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
 ```
 
-Для локального запуска UI по умолчанию использует
-`http://127.0.0.1:8000/v1/messages`. Задайте `AGENT_API_URL`, если API запущен
-на другом адресе.
+В другом терминале PowerShell:
 
-Обученный классификатор сохраняется в `artifacts/classifier.pkl`:
+```powershell
+$env:AGENT_API_URL = "http://127.0.0.1:8000/v1/messages"
+.venv\Scripts\python.exe -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+На Linux/macOS создайте окружение `python3.14 -m venv .venv`, используйте
+`.venv/bin/python`; переменные задавайте через `export AGENT_PROFILE=stub`
+(аналогично для остальных переменных). Переносимость lock-набора сдачи за
+пределы проверенной платформы отдельно не подтверждалась.
+
+**Локальный Python автоматически не читает `.env`.** Compose использует его
+для подстановки переменных; локально экспортируйте необходимые значения в терминале.
+Не задавайте параметры ML-индекса/артефактов для облегчённого запуска.
+
+## Полный профиль и разработка
+
+Общее окружение проекта описано в `pyproject.toml`, версии и хеши — в `uv.lock`:
 
 ```sh
-PYTHONPATH=. python scripts/train_classifier.py
+uv sync --locked --extra frontend --dev
+uv run python -m scripts.train_classifier
+uv run python -m scripts.search_chunks --model bge build
 ```
 
-Подключается через `CLASSIFIER_ARTIFACT`; без артефакта используется `keyword_stub`.
+Для полного запуска нужны доверенный `artifacts/classifier.pkl`, индекс BGE-M3,
+закреплённые веса safety, кэш энкодера/реранкера и доступ к каталогу моделей
+OpenAI-совместимого HTTPS API. Подготовка и запуск:
+[ML-профиль](docs/gpb95-ml-profile.md), [веса безопасности](docs/ml-safety.md).
+Используйте `env.gpb95.example` для параметров ML и локальных секретов.
 
-Проверки перед PR:
+```sh
+docker compose -f docker-compose.yml -f compose.ml.yml up --build --wait --wait-timeout 900
+```
+
+Рабочий профиль — `production`, safety — `required`; отсутствие обязательных
+артефактов останавливает запуск. `/healthz` должен показывать `sklearn`,
+`retrieval_model=bge`, `grounding=true`, `llm_status=active`.
+Модели и ключи не включены в Git. Проверка внешнего LLM запрашивает каталог
+моделей; ответы клиенту собираются из допущенных FAQ-источников.
+
+Проверки в активированном окружении (процесс описан в [CONTRIBUTING.md](CONTRIBUTING.md)):
 
 ```sh
 python -m pytest -q
 ruff check pipeline tests
 ruff format --check pipeline tests
 ty check
-python -m unittest discover -s frontend/tests -v   # фронтенд
+python -m unittest discover -s frontend/tests -v
 ```
 
-ML-бенчмарки: `scripts/run_release_benchmark.py` и `scripts/run_natural_flow_benchmark.py`; подробности — в `docs/release-benchmark.md` и `docs/natural-flow-metrics.md`. Процесс разработки, ветки и оформление PR — в `CONTRIBUTING.md`.
-
-## Деплой
-
-`docker compose up --build --wait` собирает и поднимает два сервиса:
-
-| Сервис | Порт (по умолчанию) | Переменные |
-| --- | --- | --- |
-| `assistant-api` | `127.0.0.1:8000` | `API_PORT`, `API_BIND_HOST`, `CLASSIFIER_CONFIDENCE_THRESHOLD` (0.5) |
-| `assistant-ui` | `127.0.0.1:8501` | `UI_PORT`, `UI_BIND_HOST`, `AGENT_API_URL` (`http://assistant-api:8000/v1/messages`) |
-
-Данные SQLite хранятся в томе `assistant-data` (`/app/data/agent.sqlite3`) и сохраняются после `docker compose down`. UI стартует после healthcheck API. В Docker-образ API входят только лёгкие зависимости (`requirements-api.txt`): для обученного классификатора и RAG нужен локальный запуск с полным окружением. Для мок-CRM и встроенного классификатора ключи не требуются; используйте синтетические обращения в демонстрационной среде.
+Бенчмарки: [release](docs/release-benchmark.md),
+[естественный поток](docs/natural-flow-metrics.md), [калибровка](docs/threshold-calibration.md).
+Генерация поставляемых HTML-документов: `pip install -r requirements-documents.txt`,
+затем `python -m scripts.build_faq_document`.
 
 ## API
 
-Базовый адрес — `http://127.0.0.1:8000`; документация — `/docs`, проверка — `GET /healthz`.
-
 | Метод и путь | Назначение |
 | --- | --- |
-| `POST /v1/messages` | Принять обращение: вернуть `request_id`, `thread_id`, `decision`, `reasons`, тикет и очередь |
-| `POST /v1/channels/{channel}/messages` | То же через маршрут канала (`app_chat`, `web_chat`, `email`, `web_form`, `messenger`) |
-| `POST /v1/batch` | Пакетная обработка CSV/JSONL, до 500 строк |
-| `GET /v1/requests/{request_id}/trace` | Трасса прохождения графа, длительности, вызовы инструментов и источники |
-| `PUT /v1/requests/{request_id}/feedback` | Оценка ответа 1–5 |
+| `GET /healthz`, `GET /readyz` | Профиль и готовность зависимостей |
+| `POST /v1/messages` | Сообщение: `request_id`, `thread_id`, решение, причины, ответ и источники |
+| `POST /v1/channels/{channel}/messages` | Нормализация канала; дополнительно ID и очередь тикета |
+| `POST /v1/batch` | CSV/JSONL: до 500 строк и 1 000 000 символов на пакет |
+| `GET /v1/requests/{request_id}/trace` | Узлы, длительности, причины, обезличенный вход и телеметрия |
+| `PUT /v1/requests/{request_id}/feedback` | Оценка ответа от 1 до 5 |
 | `GET /v1/tickets/{request_id}` | Тикет по обращению |
-| `POST /v1/tickets`, `POST /v1/tickets/{request_id}/route`, `POST /v1/tickets/{request_id}/escalate` | Идемпотентное создание, маршрутизация и эскалация тикета |
+| `POST /v1/tickets` | Идемпотентное создание тикета |
+| `POST /v1/tickets/{request_id}/route`, `POST /v1/tickets/{request_id}/escalate` | Маршрутизация и передача человеку |
 | `GET /v1/crm/{client_id}` | Контекст mock-CRM |
+| `GET /v1/documents/{key}?version=1.0` | Семь учебных HTML-документов |
 
-Поля запроса: `text`, `channel`, `client_id`, `attachments_meta`, `timestamp` (с часовым поясом), а также `thread_id`/`request_id` для продолжения диалога. Повтор с тем же `request_id` восстанавливает обработку после перезапуска; изменённое тело с тем же UUID получает HTTP 409. В трейс не записываются текст клиента, содержимое вложений, значения масок и аргументы вызовов.
+Запрос сообщения содержит `text`, `channel`, `client_id`, `attachments_meta`,
+`timestamp` с часовым поясом; `thread_id` продолжает диалог, `request_id`
+обеспечивает безопасный повтор. Повтор с тем же UUID и изменённым телом получает
+HTTP 409. Полный контракт и примеры доступны в Swagger.
 
+## Ограничения MVP
 
-## FIX-03: контракт живого интерфейса
-
-`POST /v1/messages` возвращает `reply` и `sources`. Интерфейс показывает текст
-ответа, название документа, раздел, версию, дату вступления в силу и ссылку.
-Дата берётся из уже существующего объекта источника при сериализации API.
-Кнопки оценки отправляют `PUT /v1/requests/{request_id}/feedback`.
-UUID и timestamp создаются в UI до POST и сохраняются для безопасного повтора.
-Семь документов открываются через `GET /v1/documents/{key}?version=1.0` в едином
-оформлении Газпромбанка. Для генерации HTML: `requirements-documents.txt` и
-`python -m scripts.build_faq_document`; исходные документы не изменяются.
-
-В этом PR отсутствуют изменения датасета, моделей, safety, retrieval, оценочных
-скриптов, CI бенчмарка и порогов качества. Соответствующие пункты исходной задачи
-FIX-03 требуют работы ответственного за ML и этим PR не закрываются.
+- CRM и доставка ответов локальные; реальный банковский контур и каналы не подключены.
+- API не реализует роли и аутентификацию. Демонстрация рассчитана на локальную
+  изолированную среду; тестовых учётных записей нет. Развёрнутый публичный стенд не заявлен.
+- Источники учебные; ставки и лимиты в них не являются актуальными условиями банка.
+- Трассы содержат обезличенный снимок входа, но SQLite и текстовые выгрузки
+  требуют контроля доступа. Используйте синтетические обращения для демо.
+- Сохранённый ML-отчёт S4-05 относится к ревизии `9cce174`, другому окружению
+  и полному внешнему CSV. Его результаты не подтверждают качество текущего `stub`.
+- Малое число независимых текстовых групп и повторы ограничивают выводы о качестве;
+  подробные оговорки, знаменатели и поклассовые результаты приведены в отчёте.
