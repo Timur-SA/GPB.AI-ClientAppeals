@@ -101,6 +101,24 @@ def test_auto_sends_verified_faq_and_marks_ticket_auto_resolved(tmp_path: Path) 
     assert all(call["status"] == "ok" for call in auto["details"]["tool_calls"])
 
 
+def test_batch_exposes_confirmed_auto_delivery(tmp_path):
+    import json
+
+    with TestClient(app_with_faq(tmp_path)) as client:
+        payload = message("Какая комиссия взимается в рамках лимита СБП?")
+        payload["created_at"] = payload.pop("timestamp")
+        payload["request_id"] = "REQ-100001"
+        response = client.post(
+            "/v1/batch", json={"format": "jsonl", "content": json.dumps(payload)}
+        )
+        item = response.json()["items"][0]
+        assert (item["decision"], item["delivery_status"], item["ticket_status"]) == (
+            "auto",
+            "sent",
+            "auto-resolved",
+        )
+
+
 def test_auto_requires_verified_answer_and_sent_reply() -> None:
     state = AgentState(
         request_id=str(uuid4()),

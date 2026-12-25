@@ -43,6 +43,8 @@ class BatchItemResult(BaseModel):
     escalation_reason: str | None = None
     thread_id: UUID | None = None
     decision: str | None = None
+    ticket_status: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    delivery_status: str | None = Field(default=None, exclude_if=lambda value: value is None)
     reasons: list[str] = Field(default_factory=list)
     error: str | None = None
     clarification: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -203,6 +205,8 @@ class BatchProcessor:
             escalation_reason=cause,
             thread_id=state.thread_id,
             decision=state.decision,
+            ticket_status=state.ticket_status,
+            delivery_status="sent" if state.reply_sent else "not_sent",
             reasons=state.reasons,
             clarification=state.clarification,
         )

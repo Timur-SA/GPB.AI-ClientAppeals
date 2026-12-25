@@ -37,6 +37,7 @@ from sklearn.metrics import precision_recall_fscore_support
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_IDS = frozenset(f"REQ-{number}" for number in range(100001, 102001))
 CLASS_COLUMNS = ("slice", "target", "class", "precision", "recall", "f1", "support")
+DELIVERY_COLUMNS = ("request_id", "delivery_status", "ticket_status")
 TRAIN_FILES = ("template_train_unique.csv", "synthetic_train.csv")
 
 
@@ -44,10 +45,19 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def evaluate(dataset: Path, predictions: Path) -> tuple[dict, list[dict]]:
+def evaluate(
+    dataset: Path, predictions: Path, *, delivery: Path | None = None
+) -> tuple[dict, list[dict]]:
     """Keep missing classifications as errors; never silently drop unmatched IDs."""
     source = pd.read_csv(dataset, keep_default_na=False)
     predicted = pd.read_csv(predictions, keep_default_na=False)
+    if delivery is not None:
+        evidence = pd.read_csv(delivery, keep_default_na=False)
+        if set(evidence.columns) != set(DELIVERY_COLUMNS) or set(evidence.request_id) != set(
+            predicted.request_id
+        ):
+            raise ValueError("Delivery evidence must match the prediction IDs")
+        predicted = predicted.merge(evidence, on="request_id", validate="one_to_one")
     required_source = {
         "request_id",
         "label_source",
@@ -72,6 +82,13 @@ def evaluate(dataset: Path, predictions: Path) -> tuple[dict, list[dict]]:
         raise ValueError("Input and predictions must have exactly the same request IDs")
     if not set(predicted.decision) <= {"auto", "l2", "escalated", "clarify"}:
         raise ValueError("Unexpected decision in predictions")
+    # Never treat fields from the reference dataset as delivery evidence.
+    evidence_fields = [
+        field for field in ("delivery_status", "ticket_status", "job_status") if field in predicted
+    ]
+    source = source.drop(
+        columns=["delivery_status", "ticket_status", "job_status"], errors="ignore"
+    )
     merged = source.merge(
         predicted, on="request_id", suffixes=("_true", "_pred"), validate="one_to_one"
     )
@@ -122,7 +139,27 @@ def evaluate(dataset: Path, predictions: Path) -> tuple[dict, list[dict]]:
         reference = frame.rename(
             columns={"priority_true": "priority", "resolution_type_true": "resolution_type"}
         )
-        report["routing"] = routing_metrics(reference, frame[["decision"]].to_dict("records"))
+        outcomes = frame[["decision", *evidence_fields]].to_dict("records")
+        routing = routing_metrics(reference, outcomes)
+        if not {"ticket_status", "delivery_status"}.issubset(evidence_fields) or any(
+            row["decision"] == "auto"
+            and (not row.get("delivery_status") or not row.get("ticket_status"))
+            for row in outcomes
+        ):
+            # Older prediction files did not record delivery. Unknown is not
+            # evidence of zero containment or zero false resolutions.
+            routing["delivery_evidence"] = "unavailable"
+            routing["unconfirmed_or_failed"] = None
+            routing["containment"].update(numerator_auto_decisions=None, rate=None)
+            routing["false_resolve"].update(
+                numerator_false_auto_decisions=None,
+                denominator_candidate_auto_decisions=None,
+                rate_among_auto_decisions=None,
+                rate_of_all_labeled_flow_requests=None,
+            )
+        else:
+            routing["delivery_evidence"] = "complete"
+        report["routing"] = routing
         report["routing"]["population"] = name
         metrics[name] = report
     ids = set(source.request_id)
@@ -229,11 +266,14 @@ def build(dataset: Path, output: Path, allow_incomplete: bool) -> None:
                         raise RuntimeError("Development API did not become ready")
                     time.sleep(0.2)
                 predictions = output / "predictions.csv"
-                write_csv(predictions, OUTPUT_COLUMNS, run_batch(rows, base, 1800))
+                delivery = output / "delivery.csv"
+                batch_results = list(run_batch(rows, base, 1800))
+                write_csv(predictions, OUTPUT_COLUMNS, batch_results)
+                write_csv(delivery, DELIVERY_COLUMNS, batch_results)
             finally:
                 process.terminate()
                 process.wait(timeout=15)
-        summary, classes = evaluate(dataset, predictions)
+        summary, classes = evaluate(dataset, predictions, delivery=delivery)
         summary.update(
             {
                 "schema": "gpb-s4-07-submission-v1",
@@ -268,7 +308,12 @@ def build(dataset: Path, output: Path, allow_incomplete: bool) -> None:
                         )
                     },
                 },
-                "files": {"per_class": "per-class.csv", "predictions": "predictions.csv"},
+                "files": {
+                    "per_class": "per-class.csv",
+                    "predictions": "predictions.csv",
+                    "delivery": delivery.name,
+                    "delivery_sha256": sha256(delivery),
+                },
             }
         )
         with (output / "per-class.csv").open("w", encoding="utf-8", newline="") as stream:

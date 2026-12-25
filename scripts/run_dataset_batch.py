@@ -109,6 +109,8 @@ def run_batch(rows: list[dict[str, str]], api_url: str, timeout: float) -> Itera
                 "priority": item.get("priority") or "",
                 "resolution_type": "l2" if decision == "clarify" else decision,
                 "decision": decision,
+                "ticket_status": item.get("ticket_status") or "",
+                "delivery_status": item.get("delivery_status") or "",
                 "escalation_reason": item.get("escalation_reason") or "",
                 "operator_reply": item.get("reply") or "",
             }

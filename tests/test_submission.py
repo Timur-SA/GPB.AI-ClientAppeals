@@ -2,7 +2,8 @@ import csv
 from pathlib import Path
 
 import pytest
-from scripts.build_submission import build, evaluate
+from scripts.build_submission import DELIVERY_COLUMNS, build, evaluate
+from scripts.run_dataset_batch import OUTPUT_COLUMNS, write_csv
 
 
 def write_rows(path: Path, rows: list[dict]) -> None:
@@ -106,3 +107,40 @@ def test_missing_official_ids_stop_build_before_starting_api(tmp_path):
     with pytest.raises(ValueError, match="Expected 2000 official IDs"):
         build(dataset, tmp_path / "output", allow_incomplete=False)
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("mode", ["legacy", "sidecar", "extended", "pending"])
+def test_route_metrics_require_delivery_without_changing_submission_schema(tmp_path, mode):
+    source, prediction = sample()
+    dataset, predictions = tmp_path / "input.csv", tmp_path / "predictions.csv"
+    write_rows(dataset, [source])
+    prediction.update(
+        decision="auto",
+        resolution_type="auto",
+        delivery_status="sent",
+        ticket_status="auto-resolved",
+    )
+    if mode == "pending":
+        prediction.update(ticket_status="queued", delivery_status="not_sent")
+    delivery = None
+    if mode in {"sidecar", "legacy"}:
+        write_csv(predictions, OUTPUT_COLUMNS, [prediction])
+        assert "ticket_status" not in predictions.read_text(encoding="utf8")
+        if mode == "sidecar":
+            delivery = tmp_path / "delivery.csv"
+            write_csv(delivery, DELIVERY_COLUMNS, [prediction])
+    else:
+        write_rows(predictions, [prediction])
+    summary, _ = evaluate(dataset, predictions, delivery=delivery)
+    routing = summary["slices"]["human_rows"]["routing"]
+    if mode == "legacy":
+        assert routing["delivery_evidence"] == "unavailable"
+        assert routing["containment"]["rate"] is None
+        assert routing["false_resolve"]["rate_of_all_labeled_flow_requests"] is None
+    elif mode == "pending":
+        assert routing["containment"]["rate"] == 0
+        assert routing["unconfirmed_or_failed"] == 1
+    else:
+        assert routing["containment"]["rate"] == 1
+        assert routing["false_resolve"]["rate_among_auto_decisions"] == 1
+    assert routing["critical_escalation_recall"]["rate"] == 0
