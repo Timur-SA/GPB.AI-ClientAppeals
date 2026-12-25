@@ -374,17 +374,17 @@ GLOBAL_RULE_NAMES = frozenset(
 )
 
 
-def global_escalation_cause(state: AgentState) -> EscalationReason | None:
-    """Клиентские проверки, которые эскалируют обращение целиком до декомпозиции."""
+def global_decision(state: AgentState) -> RoutingDecision | None:
+    """Client-level gates evaluated before decomposition or local routing."""
     for rule in RULES:
-        if rule.name not in GLOBAL_RULE_NAMES:
-            continue
-        reason = rule.decide(state)
-        if reason is not None:
-            if rule.name == "invalid_taxonomy" and (amount := _large_amount(state)) is not None:
-                return amount
-            return reason
+        if rule.name in GLOBAL_RULE_NAMES and (reason := rule.decide(state)) is not None:
+            return RoutingDecision(rule.name, reason)
     return None
+
+
+def global_escalation_cause(state: AgentState) -> EscalationReason | None:
+    decision = global_decision(state)
+    return decision.reason if decision else None
 
 
 def is_multi_intent_request(state: AgentState, splitter: Splitter | None = None) -> bool:

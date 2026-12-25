@@ -50,3 +50,21 @@ def test_legacy_trusted_retry_and_live_batch_conflict(tmp_path: Path):
         service.accept(live)
         with pytest.raises(RequestConflict):
             service.accept(live, inline=True)
+
+
+def test_vip_gate_precedes_local_financial_action(tmp_path: Path):
+    app = create_app(tmp_path / "api.db")
+    with TestClient(app):
+        msg = IncomingMessage(
+            request_id=uuid4(),
+            client_id="test",
+            channel=Channel.WEB_CHAT,
+            timestamp=datetime.now(UTC),
+            attachments_meta=[],
+            text="Разблокируйте мою карту",
+        )
+        profile = CRMClientContext(client_id="test", client_segment=ClientSegment.PRIVATE)
+        state = app.state.intake_service.accept(msg, inline=True, batch_profile=profile)
+        diagnostic = state.trace[-1].details["faq_diagnostic"]
+        assert diagnostic["first_blocking_gate"] == "vip_segment"
+        assert "financial_action" in diagnostic["all_blocking_flags"]

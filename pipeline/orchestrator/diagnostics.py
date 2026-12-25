@@ -7,6 +7,7 @@ from pipeline.orchestrator.policy import (
     PERSONAL_REVIEW_PATTERN,
     RULES,
     escalation_rule,
+    global_decision,
     is_individual_calculation,
     requires_l2,
 )
@@ -66,7 +67,17 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
     if state.ticket_status == "queued":
         flags.append("pending_delivery")
     if state.decision == "escalated":
-        reason = escalation_rule(state)
+        # Reproduce the graph's stage order. Global rules take precedence at
+        # classification, while a safety block can finish before classification.
+        previous = state.trace[-1] if state.trace else None
+        early = (
+            global_decision(state) if previous and previous.node == Stage.CLASSIFICATION else None
+        )
+        reason = (
+            early.rule
+            if early and previous and previous.status is TraceStatus.OK
+            else escalation_rule(state)
+        )
         if reason == "insufficient_evidence":
             reason = next(
                 (
