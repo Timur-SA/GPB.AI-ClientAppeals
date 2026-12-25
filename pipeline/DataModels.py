@@ -205,6 +205,7 @@ class AgentState(BaseModel):
     attachments_meta: list[AttachmentMeta] = Field(repr=False)
     timestamp: AwareDatetime
     history: list[HistoryMessage] = Field(repr=False)
+    is_followup: bool = Field(default=False, exclude=True)
     text_raw: str = Field(repr=False)
     text_model: str = Field(repr=False)
     text_l2: str | None = Field(default=None, repr=False)

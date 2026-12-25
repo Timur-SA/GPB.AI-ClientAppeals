@@ -25,6 +25,7 @@ class IntakeNode:
         {
             "thread_id",
             "history",
+            "is_followup",
             "text_model",
             "text_l2",
             "mask_map",
@@ -82,6 +83,8 @@ class IntakeNode:
             update={
                 "thread_id": thread_id,
                 "history": history,
+                # Escalated and pending messages are excluded from model history.
+                "is_followup": state.thread_id is not None,
                 "text_model": prepared.text_model,
                 "text_l2": prepared.text_l2,
                 "mask_map": prepared.mask_map,

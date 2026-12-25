@@ -140,7 +140,7 @@ class RetrievalNode:
             )
             else None
         )
-        if check_grounding:
+        if check_grounding and classifier_allows_auto(state):
             assert products is not None
             cached = self.faq_cache.lookup_exact(
                 query,
@@ -215,7 +215,7 @@ class RetrievalNode:
             and hit.chunk.version == self.version
             and (chunks is None or hit.chunk.chunk_id in chunks)
         ]
-        if check_grounding:
+        if check_grounding and classifier_allows_auto(state):
             assert products is not None
             cached = self.faq_cache.lookup_semantic(
                 result.query_vector,

@@ -250,7 +250,11 @@ def _vip_segment(state: AgentState) -> EscalationReason | None:
 
 
 def _crm_unavailable(state: AgentState) -> EscalationReason | None:
-    return EscalationReason.SYSTEM_FALLBACK if state.crm_degraded else None
+    if state.crm_degraded or (
+        state.crm_context and state.crm_context.client_segment is ClientSegment.UNKNOWN
+    ):
+        return EscalationReason.SYSTEM_FALLBACK
+    return None
 
 
 def _large_amount(state: AgentState) -> EscalationReason | None:
@@ -341,6 +345,11 @@ def classifier_allows_auto(state: AgentState) -> bool:
         and classification.confidence >= CONFIDENCE_THRESHOLD
         and not state.attachments_meta
         and not state.has_sensitive_data
+        # The thread may concern theft or a bank-imposed block. We cannot
+        # establish that a follow-up refers to an independent temporary block.
+        and not (
+            (state.is_followup or state.history) and classification.subcategory == "card_blocked"
+        )
     )
 
 
@@ -436,7 +445,9 @@ def resolve(
         if any(i.decision == ResolutionType.L2.value for i in state.intents):
             return Stage.L2
         if any(i.decision == ResolutionType.CLARIFY.value for i in state.intents):
-            return Stage.CLARIFY if clarify_enabled else Stage.L2
+            # Only a standalone limit question can be resumed on the next turn.
+            # Keep the whole compound request in one specialist ticket.
+            return Stage.L2
         if all(i.decision == ResolutionType.AUTO.value for i in state.intents):
             return Stage.AUTO if auto_enabled and classifier_allows_auto(state) else Stage.L2
         return Stage.L2

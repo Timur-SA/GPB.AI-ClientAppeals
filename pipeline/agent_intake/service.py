@@ -137,6 +137,7 @@ class IntakeService:
                 "stage": next_stage or checkpoint.trace[-1].node,
                 "text_model": text_model,
                 "history": history,
+                "is_followup": original.thread_id is not None,
                 "text_l2": stored.text_l2,
                 "mask_map": stored.mask_map,
                 "crm_context": context,

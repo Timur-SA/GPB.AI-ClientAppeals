@@ -28,13 +28,14 @@ class CrmNode:
             self.tools.invoke("enrich_client_context", {"client_id": state.client_id}),
         )
         reasons = list(state.reasons)
-        if result.degraded and "crm_degraded" not in reasons:
+        degraded = result.degraded or result.context.client_segment is ClientSegment.UNKNOWN
+        if degraded and "crm_degraded" not in reasons:
             reasons.append("crm_degraded")
 
         return state.model_copy(
             update={
                 "crm_context": result.context,
-                "crm_degraded": result.degraded,
+                "crm_degraded": degraded,
                 "reasons": reasons,
             }
         )
