@@ -276,13 +276,13 @@ def test_repeated_and_similar_questions_use_cache_and_keep_metrics(tmp_path: Pat
         assert retrieval["cache_hit"] is True
         assert retrieval["cache_layer"] == "exact"
         third = client.post("/v1/messages", json=message("Условия бесплатного лимита СБП?")).json()
-        assert third["decision"] == "auto"
+        assert third["decision"] == "l2"
         assert search.search_with_vector.call_count == 2
         third_trace = client.get(f"/v1/requests/{third['request_id']}/trace").json()["trace"]
         retrieval = next(event["details"] for event in third_trace if event["node"] == "retrieval")
         assert retrieval["cache_hit"] is True
         assert retrieval["cache_layer"] == "semantic"
-        assert reranker.score.call_count == 1
+        assert reranker.score.call_count == 2
         assert retrieval["cache_stats"]["exact_hits"] == 1
         assert retrieval["cache_stats"]["semantic_hits"] == 1
         assert retrieval["cache_stats"]["hit_rate"] == pytest.approx(2 / 3)

@@ -1,0 +1,78 @@
+"""Reviewed exact questions. Neither similarity nor a high logit establishes coverage."""
+
+import hashlib
+import re
+from datetime import UTC, date, datetime
+from pathlib import Path
+from unicodedata import normalize
+
+from pipeline.answers import faq_body
+from pipeline.DataModels import Classification
+from pipeline.retrieval.chunks import Chunk
+from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+
+
+def normalize_question(text: str) -> str:
+    folded = normalize("NFKC", text).casefold().replace("ё", "е")
+    return " ".join(folded.split()).strip(" ?!.")
+
+
+class FAQCard(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    faq_id: str
+    intent: str
+    category: str
+    approved_questions: tuple[str, ...]
+    product: str
+    required_slots: tuple[str, ...]
+    forbidden_contexts: tuple[str, ...]
+    source_chunk_id: str
+    version: str
+    valid_from: date
+    valid_to: date | None
+    answer: str
+    evidence: str
+    source_sha256: str
+
+    def applicable(self, query: str, classification: Classification, today: date) -> bool:
+        text = normalize_question(query)
+        return (
+            self.valid_from <= today
+            and (self.valid_to is None or today <= self.valid_to)
+            and (classification.category, classification.subcategory)
+            == (self.category, self.intent)
+            and classification.taxonomy_valid
+            and any(text == normalize_question(q) for q in self.approved_questions)
+            and all(re.search(pattern, text) for pattern in self.required_slots)
+            and not any(re.search(pattern, text) for pattern in self.forbidden_contexts)
+        )
+
+    def supports(self, query: str, source: Chunk) -> bool:
+        return (
+            (source.chunk_id, source.product, source.version)
+            == (self.source_chunk_id, self.product, self.version)
+            and source.date <= self.valid_from
+            and hashlib.sha256(source.model_dump_json().encode()).hexdigest() == self.source_sha256
+            and self.answer == self.evidence == faq_body(source)
+            and covers_quantitative_constraints(query, source)
+        )
+
+
+_RULES = Path(__file__).with_name("approved_faq.json").read_bytes()
+RULE_REVISION = "exact-v1:" + hashlib.sha256(_RULES).hexdigest()
+CARDS = TypeAdapter(tuple[FAQCard, ...]).validate_json(_RULES)
+_INDEX: dict[str, FAQCard] = {}
+for card in CARDS:
+    for question in card.approved_questions:
+        key = normalize_question(question)
+        if not key or key in _INDEX:
+            raise ValueError("Empty or ambiguous reviewed question")
+        _INDEX[key] = card
+
+
+def match_card(query: str, classification: Classification | None) -> FAQCard | None:
+    card = _INDEX.get(normalize_question(query))
+    if card and classification and card.applicable(query, classification, datetime.now(UTC).date()):
+        return card
+    return None

@@ -47,7 +47,7 @@ def _intent_excerpt(intent: IntentResult, limit: int = 240) -> str:
 
 def _intent_status(intent: IntentResult) -> str:
     if intent.decision == ResolutionType.AUTO.value:
-        return "автоответ отправлен"
+        return "ответ подготовлен"
     if intent.decision == ResolutionType.L2.value:
         return "передан специалисту L2"
     if intent.decision == ResolutionType.ESCALATED.value:
@@ -68,7 +68,7 @@ def _intent_draft_lines(state: AgentState) -> list[str]:
     for index, intent in enumerate(state.intents, start=1):
         excerpt = _intent_excerpt(intent)
         if intent.decision == ResolutionType.AUTO.value:
-            lines.append(f"{index}. «{excerpt}» — клиенту отправлен проверенный FAQ-ответ.")
+            lines.append(f"{index}. «{excerpt}» — подготовлен проверенный FAQ-ответ.")
         elif intent.decision == ResolutionType.ESCALATED.value:
             reason = intent.reasons[0] if intent.reasons else "ручная проверка"
             lines.append(f"{index}. «{excerpt}» — передано специалисту: {reason}.")
@@ -279,7 +279,12 @@ class AutoNode(_TicketNode):
             if len(intent.retrieved_chunks) != 1:
                 raise RuntimeError("multi-intent auto requires exactly one source per intent")
             chunk = intent.retrieved_chunks[0].chunk
-            verdict = check_verified_answer(intent.answer, chunk, intent.classification)
+            verdict = check_verified_answer(
+                intent.answer,
+                chunk,
+                intent.classification,
+                sensitive_values=tuple(state.mask_map.values()),
+            )
             if not verdict.allowed:
                 raise RuntimeError(f"output guardrail rejected the reply: {verdict.reason}")
             answers.append(intent.answer.text)
@@ -326,6 +331,7 @@ class AutoNode(_TicketNode):
         if (
             self.jobs is not None
             and not state.inline
+            and not auto_answer_ready(state)
             and state.grounding == "supported"
             and state.retrieved_chunks
         ):
@@ -333,7 +339,12 @@ class AutoNode(_TicketNode):
         if not auto_answer_ready(state) or state.answer is None:
             raise RuntimeError("auto requires a verified FAQ answer with an admitted source")
         chunk = state.retrieved_chunks[0].chunk
-        verdict = check_verified_answer(state.answer, chunk, state.classification)
+        verdict = check_verified_answer(
+            state.answer,
+            chunk,
+            state.classification,
+            sensitive_values=tuple(state.mask_map.values()),
+        )
         if not verdict.allowed:
             raise RuntimeError(f"output guardrail rejected the reply: {verdict.reason}")
         ticket = self._create_ticket(state)

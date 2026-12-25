@@ -45,7 +45,7 @@ def test_f37_reply_and_source_contract(tmp_path: Path, endpoint: str) -> None:
             )
         ),
     ):
-        app = create_app(tmp_path / "agent.sqlite3")
+        app = create_app(tmp_path / "agent.sqlite3", allow_demo_auto=True)
     payload = {
         "text": "Какая комиссия взимается в рамках бесплатного месячного лимита СБП?",
         "client_id": "contract-client",

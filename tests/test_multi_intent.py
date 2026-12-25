@@ -189,16 +189,16 @@ def test_mixed_faq_and_escalated_intents_are_handled_separately(tmp_path: Path) 
     assert final.reasons[0] == "financial_action"
 
     reply = client_reply(final)
-    assert "Бесплатно" in reply
+    assert "Бесплатно" not in reply
     assert "переданы специалисту" in reply
     sources = reply_sources(final)
-    assert sources and sources[0].chunk_id == "faq-v1.0-2-1"
+    assert not sources and not final.reply_sent
 
     ticket = tickets.get(UUID(final.request_id))
     assert final.ticket_queue == "human_review"
     assert ticket.escalation_reason == "financial_action"
     assert "Разбор по вопросам" in ticket.summary
-    assert "автоответ отправлен" in ticket.summary
+    assert "ответ подготовлен" in ticket.summary
     assert "эскалация специалисту" in ticket.summary
     intent_entities = ticket.entities["intents"]
     assert isinstance(intent_entities, list)
@@ -217,7 +217,7 @@ def test_mixed_faq_and_l2_intents_return_l2_summary(tmp_path: Path) -> None:
     assert final.decision == "l2"
     assert [intent.decision for intent in final.intents] == ["auto", "l2"]
     reply = client_reply(final)
-    assert "Бесплатно" in reply
+    assert "Бесплатно" not in reply
     assert "дополнительной проверки" in reply
 
     ticket = tickets.get(UUID(final.request_id))

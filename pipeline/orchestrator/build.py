@@ -119,6 +119,8 @@ def build_graph(
             retrieval_version,
             reranker,
             answerability,
+            corpus=getattr(retrieval, "chunks", None),
+            model_revision=str(getattr(getattr(retrieval, "encoder", None), "identity", "")),
             multi_source=llm_jobs is not None,
         )
         nodes[Stage.RETRIEVAL] = retrieval_node

@@ -10,7 +10,7 @@ def _failed_to_escalation(state: AgentState) -> bool:
 
 
 def reply_sources(state: AgentState) -> list[ReplySource]:
-    if state.intents and _failed_to_escalation(state):
+    if state.intents and not state.reply_sent:
         return []
     return [
         ReplySource(
@@ -42,7 +42,11 @@ AUTO_REPLIES = {
 def _multi_intent_reply(state: AgentState) -> str:
     answers: list[str] = []
     for intent in state.intents:
-        if intent.decision == ResolutionType.AUTO and intent.answer is not None:
+        if (
+            state.reply_sent
+            and intent.decision == ResolutionType.AUTO
+            and intent.answer is not None
+        ):
             answers.append(intent.answer.text)
         elif intent.decision == ResolutionType.CLARIFY:
             answers.append(intent.clarification or "Уточните, пожалуйста, подробности обращения.")
@@ -54,6 +58,12 @@ def _multi_intent_reply(state: AgentState) -> str:
         note = "Вопросы, требующие дополнительной проверки, переданы специалисту."
     else:
         note = ""
+    if (
+        not state.reply_sent
+        and state.decision in {ResolutionType.L2, ResolutionType.ESCALATED}
+        and not note
+    ):
+        return "Обращение принято и передано специалисту для проверки."
     if answers:
         return "\n\n".join([*answers, note] if note else answers)
     if note:

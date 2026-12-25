@@ -10,17 +10,11 @@ from threading import Lock
 from pipeline.answers import VerifiedAnswer, check_verified_answer
 from pipeline.DataModels import Classification
 from pipeline.retrieval.chunks import Chunk
-from pipeline.retrieval.constraints import (
-    covers_quantitative_constraints,
-    quantitative_constraints_enabled,
-)
+from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.verified_faq import RULE_REVISION, match_card, normalize_question
 
 DEFAULT_SIMILARITY_THRESHOLD = float(os.environ.get("AGENT_FAQ_CACHE_THRESHOLD", "0.95"))
 DEFAULT_MAX_ENTRIES = 1024
-
-
-def normalize_question(text: str) -> str:
-    return " ".join(text.casefold().replace("ё", "е").split()).strip(" ?!.")
 
 
 @dataclass(frozen=True)
@@ -40,12 +34,14 @@ class FAQCache:
     def __init__(
         self,
         *,
+        namespace: str = "local",
         similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
         max_entries: int = DEFAULT_MAX_ENTRIES,
     ) -> None:
+        self.namespace = (namespace, RULE_REVISION)
         self.similarity_threshold = similarity_threshold
         self.max_entries = max_entries
-        self._exact: dict[tuple[str, str, str], FAQCacheEntry] = {}
+        self._exact: dict[tuple[object, ...], FAQCacheEntry] = {}
         self._semantic: dict[tuple[str, str], list[FAQCacheEntry]] = {}
         self._lock = Lock()
         self.exact_lookups = 0
@@ -88,9 +84,14 @@ class FAQCache:
             return False
         if chunk_ids is not None and chunk.chunk_id not in chunk_ids:
             return False
-        if quantitative_constraints_enabled() and not covers_quantitative_constraints(query, chunk):
+        if not covers_quantitative_constraints(query, chunk):
             return False
-        return check_verified_answer(entry.answer, chunk, entry.classification).allowed
+        card = match_card(entry.question, entry.classification)
+        return bool(
+            card
+            and card.supports(entry.question, chunk)
+            and check_verified_answer(entry.answer, chunk, entry.classification).allowed
+        )
 
     def lookup_exact(
         self,
@@ -101,10 +102,18 @@ class FAQCache:
         version: str,
         chunk_ids: frozenset[str] | None = None,
     ) -> FAQCacheEntry | None:
-        key = (category, normalize_question(query), version)
+        normalized = normalize_question(query)
         with self._lock:
             self.exact_lookups += 1
-            entry = self._exact.get(key)
+            entry = next(
+                (
+                    self._exact[k]
+                    for product in products
+                    if (k := (self.namespace, category, product, normalized, version))
+                    in self._exact
+                ),
+                None,
+            )
             if entry is not None and self._acceptable(
                 entry,
                 products=products,
@@ -178,6 +187,14 @@ class FAQCache:
         encoder_identity: str | None = None,
     ) -> None:
         normalized = normalize_question(query)
+        card = match_card(query, classification)
+        if (
+            card is None
+            or card.category != category
+            or not card.supports(query, chunk)
+            or not check_verified_answer(answer, chunk, classification).allowed
+        ):
+            return
         entry = FAQCacheEntry(
             chunk=chunk,
             answer=answer,
@@ -187,7 +204,7 @@ class FAQCache:
             encoder_identity=encoder_identity,
             classification=classification,
         )
-        key = (category, normalized, chunk.version)
+        key = (self.namespace, category, chunk.product, normalized, chunk.version)
         with self._lock:
             if key not in self._exact and len(self._exact) >= self.max_entries:
                 return

@@ -347,7 +347,7 @@ def test_late_draft_does_not_touch_answered_ticket(l2: Bench) -> None:
 
 
 def test_batch_mode_does_not_use_queues(bench: Bench, tmp_path: Path) -> None:
-    state = bench.send(inline=True)
+    state = bench.send("Какой лимит на переводы по СБП?", inline=True)
     assert (state.ticket_status, state.reply_sent) == ("auto-resolved", True)
     complex_bench = Bench(tmp_path / "complex.sqlite3", complexity=Complexity.COMPLEX)
     ticket = complex_bench.ticket(complex_bench.send(inline=True))

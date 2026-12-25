@@ -7,16 +7,14 @@ from pipeline.answers import build_faq_answer, check_verified_answer
 from pipeline.DataModels import AgentState, Complexity
 from pipeline.l2.entities import redact_residual_numbers
 from pipeline.orchestrator.clarification import is_card_limit_question
-from pipeline.orchestrator.policy import requires_l2
+from pipeline.orchestrator.policy import classifier_allows_auto, requires_l2
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
 from pipeline.retrieval.answerability import Answerability
-from pipeline.retrieval.chunks import SearchResult
-from pipeline.retrieval.constraints import (
-    covers_quantitative_constraints,
-    quantitative_constraints_enabled,
-)
+from pipeline.retrieval.chunks import Chunk, SearchResult
+from pipeline.retrieval.constraints import covers_quantitative_constraints
 from pipeline.retrieval.faq_cache import FAQCache
 from pipeline.retrieval.reranker import Reranker
+from pipeline.retrieval.verified_faq import match_card, normalize_question
 from pydantic import JsonValue
 
 # В GPB-45 отдельные документы уточняют продукт внутри категории классификатора.
@@ -94,11 +92,17 @@ class RetrievalNode:
         faq_cache: FAQCache | None = None,
         *,
         multi_source: bool = False,
+        corpus: list[Chunk] | None = None,
+        model_revision: str = "",
     ) -> None:
         self.tools = tools
         self.reranker = reranker
         self.answerability = answerability
-        self.faq_cache = faq_cache or FAQCache()
+        self.corpus = {c.chunk_id: c for c in corpus} if isinstance(corpus, list) else {}
+        # Cache lifetime is one immutable graph/index. The card digest binds product,
+        # slots and corpus bytes. Also separate model revisions and thresholds.
+        namespace = f"{model_revision}:{getattr(reranker, 'revision', '')}:{getattr(answerability, 'threshold', None)}"
+        self.faq_cache = faq_cache or FAQCache(namespace=namespace)
         self.multi_source = multi_source
         self.version = version.strip()
         if not self.version:
@@ -127,6 +131,15 @@ class RetrievalNode:
             state, self.version, explicit_products=self.answerability is not None
         )
         assert state.classification is not None
+        card = (
+            match_card(query, state.classification)
+            if (
+                check_grounding
+                and classifier_allows_auto(state)
+                and normalize_question(query) == normalize_question(state.text_raw)
+            )
+            else None
+        )
         if check_grounding:
             assert products is not None
             cached = self.faq_cache.lookup_exact(
@@ -136,26 +149,53 @@ class RetrievalNode:
                 version=self.version,
                 chunk_ids=chunks,
             )
-            if cached is not None:
-                hit = SearchResult(
-                    chunk=cached.chunk,
-                    score=1.0,
-                    bm25_score=0.0,
-                    dense_score=1.0,
-                    answerability_score=1.0,
-                    constraints_satisfied=True,
-                )
-                return state.model_copy(
-                    update={
-                        "grounding": "supported",
-                        "retrieved_chunks": [hit],
-                        "evidence_excerpt": cached.chunk.text,
-                        "answer": cached.answer,
-                        "reply_verified": True,
-                        "cache_hit": True,
-                        "cache_layer": "exact",
-                    }
-                )
+            if (
+                card
+                and card.product in products
+                and card.version == self.version
+                and (chunks is None or card.source_chunk_id in chunks)
+            ):
+                source = self.corpus.get(card.source_chunk_id)
+                if not self.corpus and cached:
+                    source = cached.chunk
+                if source and card.supports(query, source):
+                    exact = bool(cached and cached.chunk == source)
+                    answer = cached.answer if cached and exact else build_faq_answer(source)
+                    if (
+                        answer
+                        and check_verified_answer(
+                            answer,
+                            source,
+                            state.classification,
+                            sensitive_values=tuple(state.mask_map.values()),
+                        ).allowed
+                    ):
+                        if not exact:
+                            self.faq_cache.store(
+                                query,
+                                category=state.classification.category,
+                                chunk=source,
+                                answer=answer,
+                                classification=state.classification,
+                            )
+                        hit = SearchResult(
+                            chunk=source,
+                            score=1,
+                            bm25_score=0,
+                            dense_score=0,
+                            constraints_satisfied=True,
+                        )
+                        return state.model_copy(
+                            update={
+                                "grounding": "supported",
+                                "retrieved_chunks": [hit],
+                                "evidence_excerpt": source.text,
+                                "answer": answer,
+                                "reply_verified": True,
+                                "cache_hit": exact,
+                                "cache_layer": "exact" if exact else None,
+                            }
+                        )
         result = cast(
             SearchResponse,
             self.tools.invoke(
@@ -186,26 +226,9 @@ class RetrievalNode:
                 version=self.version,
                 chunk_ids=chunks,
             )
-            if cached is not None:
-                hit = SearchResult(
-                    chunk=cached.chunk,
-                    score=1.0,
-                    bm25_score=0.0,
-                    dense_score=1.0,
-                    answerability_score=1.0,
-                    constraints_satisfied=True,
-                )
-                return state.model_copy(
-                    update={
-                        "grounding": "supported",
-                        "retrieved_chunks": [hit],
-                        "evidence_excerpt": cached.chunk.text,
-                        "answer": cached.answer,
-                        "reply_verified": True,
-                        "cache_hit": True,
-                        "cache_layer": "semantic",
-                    }
-                )
+            if cached is not None and any(hit.chunk == cached.chunk for hit in hits):
+                # Candidate only. Do not reorder the calibrated input or skip any check.
+                state = state.model_copy(update={"cache_hit": True, "cache_layer": "semantic"})
         # L2 keeps the curated GPB-55 document order. Other L2 requests may
         # benefit from reranking, but model failure must not block their handoff.
         if (
@@ -241,11 +264,7 @@ class RetrievalNode:
             )
             if not isfinite(score) or not 0 <= score <= 1:
                 raise ValueError("Некорректная вероятность опоры")
-            constraints_satisfied = (
-                covers_quantitative_constraints(query, candidate.chunk)
-                if quantitative_constraints_enabled()
-                else True
-            )
+            constraints_satisfied = covers_quantitative_constraints(query, candidate.chunk)
             candidate = candidate.model_copy(
                 update={
                     "answerability_score": score,
@@ -254,10 +273,26 @@ class RetrievalNode:
             )
             hits[0] = candidate
             if score >= self.answerability.threshold and constraints_satisfied:
-                answer = build_faq_answer(candidate.chunk)
+                answer = (
+                    build_faq_answer(candidate.chunk)
+                    if (
+                        card
+                        and card.supports(query, candidate.chunk)
+                        and (
+                            not self.corpus
+                            or self.corpus.get(card.source_chunk_id) == candidate.chunk
+                        )
+                    )
+                    else None
+                )
                 if answer is not None:
                     assert state.classification is not None
-                    verdict = check_verified_answer(answer, candidate.chunk, state.classification)
+                    verdict = check_verified_answer(
+                        answer,
+                        candidate.chunk,
+                        state.classification,
+                        sensitive_values=tuple(state.mask_map.values()),
+                    )
                     if not verdict.allowed:
                         return state.model_copy(
                             update={
@@ -292,8 +327,8 @@ class RetrievalNode:
                 return state.model_copy(
                     update={
                         "grounding": "supported",
-                        # Генератору можно передать несколько лучших источников.
-                        "retrieved_chunks": hits[:3] if self.multi_source else [candidate],
+                        # Only the first source was scored by the calibrated head.
+                        "retrieved_chunks": [candidate],
                         "evidence_excerpt": candidate.chunk.text,
                         "answer": None,
                         "reply_verified": False,

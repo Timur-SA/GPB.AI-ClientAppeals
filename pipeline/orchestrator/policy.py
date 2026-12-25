@@ -18,6 +18,7 @@ from pipeline.DataModels import (
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 from pipeline.orchestrator.splitting import RuleSplitter, Splitter
+from pipeline.retrieval.verified_faq import match_card
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -159,7 +160,13 @@ def requires_l2(state: AgentState) -> bool:
         and classification.subcategory == "multi_intent"
     )
     return (
-        has_multiple_intents("\n".join(_source_texts(state)))
+        (
+            has_multiple_intents("\n".join(_source_texts(state)))
+            and (
+                not classifier_allows_auto(state)
+                or match_card(state.text_raw, classification) is None
+            )
+        )
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
         or is_individual_calculation(state.text_model)
@@ -382,6 +389,9 @@ def global_escalation_cause(state: AgentState) -> EscalationReason | None:
 
 def is_multi_intent_request(state: AgentState, splitter: Splitter | None = None) -> bool:
     if not state.text_model.strip():
+        return False
+    if classifier_allows_auto(state) and match_card(state.text_raw, state.classification):
+        # An approved utterance can ask for several inseparable facts from one source.
         return False
     return (splitter or RuleSplitter()).split(state.text_model).is_multi
 
