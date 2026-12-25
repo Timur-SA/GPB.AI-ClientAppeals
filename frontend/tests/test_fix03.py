@@ -78,6 +78,39 @@ class LiveModeTests(unittest.TestCase):
                             with closing(sqlite3.connect(db)) as connection:
                                 self.assertEqual(connection.execute("SELECT rating FROM message_feedback").fetchall(), [(5,)])
 
+    def test_live_retries_keep_each_request_after_switching_scenarios(self):
+        for hitl_timeout in (False, True):
+            with self.subTest(hitl_timeout=hitl_timeout), TemporaryDirectory() as directory:
+                db = Path(directory) / "agent.sqlite3"
+                sent = []
+
+                def post(url, **kwargs):
+                    sent.append(dict(kwargs["json"]))
+                    response = client.post(urlsplit(url).path, json=kwargs["json"])
+                    self.assertEqual(response.status_code, 201)
+                    if len(sent) == 1 or (hitl_timeout and len(sent) == 2):
+                        raise requests.Timeout("confirmation lost after commit")
+                    return response
+
+                with (TestClient(create_app(db)) as client,
+                      patch("api_client.health", return_value=True),
+                      patch("api_client.requests.post", side_effect=post),
+                      patch("api_client.requests.get", side_effect=lambda url, **kw: client.get(urlsplit(url).path))):
+                    at = self.app()
+                    at.button(key="live_l2").click().run()
+                    at.button(key="live_escalated").click().run()
+                    at.button(key="live_l2").click().run()
+                    self.assertEqual(sent[2], sent[0])
+                    self.assertEqual(at.session_state.saved_result["result"]["decision"], "l2")
+                    if hitl_timeout:
+                        at.button(key="live_escalated").click().run()
+                        self.assertEqual(sent[3], sent[1])
+                    self.assertFalse(at.session_state.failed_live_demos)
+                    self.assertFalse(at.exception)
+                    with closing(sqlite3.connect(db)) as connection:
+                        self.assertEqual(connection.execute("SELECT count(*) FROM messages").fetchone()[0], 2)
+                        self.assertEqual(connection.execute("SELECT count(*) FROM tickets").fetchone()[0], 2)
+
     def test_lost_confirmation_retries_same_uuid_and_timestamp(self):
         with TemporaryDirectory() as directory:
             db = Path(directory) / "agent.sqlite3"

@@ -3,22 +3,79 @@
 (() => {
     const main = document.querySelector('[data-testid="stMain"]');
     if (!main) return;
-    const revision = 'stable-workspace-2';
+    const revision = 'stable-workspace-7';
+    const minimumSendingMs = 1500;
     if (window.gpbWorkspaceOwner === main && window.gpbWorkspaceRevision === revision) {
         window.gpbWorkspaceSync?.();
         return;
     }
     window.gpbWorkspaceCleanup?.();
     let lastOutcome = '', lastHistory = '';
+    let card = 'compose', showingResult = false, touchStart = null;
+    const showCard = (name, manual = false) => {
+        const grid = main.querySelector('.st-key-editor_grid');
+        if (!grid) return;
+        const changed = card !== name;
+        card = name;
+        if (grid.dataset.card !== name) grid.dataset.card = name;
+        for (const control of grid.querySelectorAll('.card-nav button')) {
+            const pressed = String(control.dataset.card === name);
+            if (control.getAttribute('aria-pressed') !== pressed) control.setAttribute('aria-pressed', pressed);
+        }
+        if (manual && changed && grid.getBoundingClientRect().top < 0) {
+            grid.scrollIntoView({block: 'start', behavior: 'instant'});
+        }
+    };
+    const startSwipe = event => {
+        const target = event.target;
+        if (event.touches.length !== 1 || !target.closest('.st-key-editor_grid') ||
+                target.closest('input,textarea,button,a,summary,[role="combobox"]')) {
+            touchStart = null;
+            return;
+        }
+        const point = event.touches[0];
+        touchStart = {x: point.clientX, y: point.clientY};
+    };
+    const finishSwipe = event => {
+        if (!touchStart) return;
+        const point = event.changedTouches[0];
+        const dx = point.clientX - touchStart.x;
+        const dy = point.clientY - touchStart.y;
+        touchStart = null;
+        if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+            showCard(dx < 0 ? 'result' : 'compose', true);
+        }
+    };
+    const settleDisclosure = event => {
+        const details = event.target.closest('details');
+        if (!details) return;
+        // Streamlit animates the height of details with the Web Animations API.
+        // Finish that animation before the user can click a moving control.
+        requestAnimationFrame(() => {
+            for (const animation of details.getAnimations()) {
+                if (animation.playState === 'running') animation.finish();
+            }
+        });
+    };
     let queued = null, timer, intentTimer, visualTimer;
     let pressVisualUntil = 0, submitStartedAt = 0, phaseTimer;
     const setPhase = value => {
         const workbench = main.querySelector('.st-key-workbench');
         if (!workbench) return;
-        if (value) workbench.dataset.submitPhase = value;
-        else delete workbench.dataset.submitPhase;
-        const step = workbench.querySelector('.appeal-steps li:nth-child(2)');
-        step?.setAttribute('aria-busy', String(value === 'sending'));
+        if (value) {
+            const result = workbench.querySelector('.st-key-result_card');
+            if (result && !result.style.minHeight) result.style.minHeight = result.offsetHeight + 'px';
+            workbench.dataset.submitPhase = value;
+        } else {
+            delete workbench.dataset.submitPhase;
+            workbench.querySelector('.st-key-result_card')?.style.removeProperty('min-height');
+        }
+        const steps = workbench.querySelectorAll('.appeal-steps li');
+        const active = value ? steps[1] : workbench.querySelector('.appeal-steps li.current');
+        for (const step of steps) {
+            step.setAttribute('aria-current', step === active ? 'step' : 'false');
+        }
+        steps[1]?.setAttribute('aria-busy', String(value === 'sending'));
     };
     let submissionIntent = false;
     let forwarding = false, scheduled = false, disposed = false;
@@ -27,7 +84,6 @@
         state: main.querySelector('.compose-state'),
         button: main.querySelector('.st-key-send_message button'),
     });
-    const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     const forward = resolve => {
         const target = resolve();
         if (!target || disposed) return;
@@ -37,11 +93,6 @@
     const focusPanel = selector => requestAnimationFrame(() => requestAnimationFrame(() => {
         const panel = main.querySelector(selector);
         if (!panel || disposed || !panel.getClientRects().length) return;
-        const top = panel.getBoundingClientRect().top;
-        const header = main.querySelector('.st-key-site_header')?.getBoundingClientRect().bottom || 64;
-        if (top < header || top > innerHeight * .75) {
-            panel.scrollIntoView({block: 'start', behavior: reduced() ? 'instant' : 'smooth'});
-        }
         const heading = panel.querySelector('h2');
         heading?.setAttribute('tabindex', '-1');
         heading?.focus({preventScroll: true});
@@ -51,6 +102,7 @@
         submitStartedAt = Date.now();
         clearTimeout(phaseTimer);
         setPhase('sending');
+        showCard('result');
         clearTimeout(intentTimer);
         const {button} = elements();
         if (button) {
@@ -61,27 +113,12 @@
         // state keeps the same visual treatment after this short bridge expires.
         intentTimer = setTimeout(() => { submissionIntent = false; sync(); }, 2000);
     };
-    const revealed = new WeakSet();
-    const revealObserver = reduced() ? null : new IntersectionObserver(entries => {
-        for (const entry of entries) {
-            if (entry.isIntersecting) {
-                entry.target.classList.add('neon-visible');
-                revealObserver.unobserve(entry.target);
-            }
-        }
-    }, {threshold: .1});
-    const observeSections = () => {
-        if (!revealObserver) return;
-        for (const block of main.querySelectorAll('.facts,.escalation-note,.missing-answer')) {
-            if (!revealed.has(block)) {
-                revealed.add(block);
-                block.classList.add('neon-rise');
-                revealObserver.observe(block);
-            }
-        }
-    };
     const sync = () => {
         if (disposed) return;
+        const hasResult = Boolean(main.querySelector('.screen-result'));
+        if (hasResult !== showingResult && !submitStartedAt) card = hasResult ? 'result' : 'compose';
+        showingResult = hasResult;
+        showCard(card);
         const {field, state, button} = elements();
         if (field && state && button) {
             const pending = state.dataset.pending === 'true';
@@ -116,24 +153,20 @@
         if (outcome !== lastOutcome) {
             lastOutcome = outcome;
             if (outcome) {
-                // Keep the loading screen until step two completes. The request
-                // itself is never delayed or sent again for this transition.
+                // Keep the sending step visible for fast API responses.
                 clearTimeout(phaseTimer);
                 if (submitStartedAt) {
                     setPhase('sending');
-                    const remaining = Math.max(0, 900 - (Date.now() - submitStartedAt));
+                    const remaining = Math.max(0, minimumSendingMs - (Date.now() - submitStartedAt));
                     phaseTimer = setTimeout(() => {
-                        setPhase('handoff');
-                        phaseTimer = setTimeout(() => {
-                            setPhase('');
-                            submitStartedAt = 0;
-                            focusPanel('.st-key-result_card');
-                        }, 250);
+                        setPhase('');
+                        submitStartedAt = 0;
+                        showCard('result');
                     }, remaining);
                 } else {
                     setPhase('');
                     submitStartedAt = 0;
-                    focusPanel('.st-key-result_card');
+                    showCard('result');
                 }
                 submissionIntent = false;
                 pressVisualUntil = 0;
@@ -155,7 +188,6 @@
             lastHistory = history;
             if (history) focusPanel('.st-key-history_panel');
         }
-        observeSections();
         const settings = main.querySelector('.st-key-site_header [data-testid="stPopover"] button');
         if (settings?.getAttribute('aria-label') !== 'Настройки подключения') settings?.setAttribute('aria-label', 'Настройки подключения');
     };
@@ -202,6 +234,12 @@
         }
     };
     const keydown = e => {
+        if (e.target.closest('.card-nav') && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            e.preventDefault();
+            showCard(e.key === 'ArrowLeft' ? 'compose' : 'result', true);
+            main.querySelector('.card-nav button[aria-pressed="true"]')?.focus({preventScroll: true});
+            return;
+        }
         if (e.target.matches('.st-key-compose_card textarea') && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -212,6 +250,11 @@
         }
     };
     const click = async e => {
+        const navigation = e.target.closest('.card-nav button');
+        if (navigation) {
+            showCard(navigation.dataset.card, true);
+            return;
+        }
         const copy = e.target.closest('[data-copy-text]');
         if (copy) {
             const status = copy.parentElement.querySelector('.copy-status');
@@ -224,6 +267,16 @@
             return;
         }
         if (forwarding) return;
+        const demo = e.target.closest('.st-key-live_panel [data-testid="stButton"] button');
+        const retry = e.target.closest('.st-key-retry_submission button');
+        if (demo || retry) {
+            if (submissionIntent || elements().state?.dataset.sending === 'true') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return;
+            }
+            markSendIntent();
+        }
         const send = e.target.closest('.st-key-send_message button');
         if (send && submissionIntent) {
             e.preventDefault();
@@ -241,6 +294,9 @@
         }
     };
     document.addEventListener('pointerdown', press, true);
+    main.addEventListener('touchstart', startSwipe, {passive: true});
+    main.addEventListener('touchend', finishSwipe, {passive: true});
+    main.addEventListener('toggle', settleDisclosure, true);
     document.addEventListener('input', input, true);
     document.addEventListener('keydown', keydown, true);
     document.addEventListener('click', click, true);
@@ -259,8 +315,10 @@
         clearTimeout(phaseTimer);
         setPhase('');
         observer.disconnect();
-        revealObserver?.disconnect();
         document.removeEventListener('pointerdown', press, true);
+        main.removeEventListener('touchstart', startSwipe);
+        main.removeEventListener('touchend', finishSwipe);
+        main.removeEventListener('toggle', settleDisclosure, true);
         document.removeEventListener('input', input, true);
         document.removeEventListener('keydown', keydown, true);
         document.removeEventListener('click', click, true);
