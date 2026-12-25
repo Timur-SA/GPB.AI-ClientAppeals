@@ -16,7 +16,7 @@ test('statistics errors are shown only with metrics and preserve the last succes
   }
   const metrics = get('#metrics');
   metrics.hidden = true;
-  let html = '', metricRenders = 0, adaptations = 0;
+  let html = '', metricRenders = 0, adaptations = 0, listSerializations = 0;
   Object.defineProperty(metrics, 'innerHTML', {
     get: () => html,
     set(value) {
@@ -30,7 +30,8 @@ test('statistics errors are shown only with metrics and preserve the last succes
   const listeners = {};
   let navClick;
   get('.nav').addEventListener = (_, handler) => { navClick = handler; };
-  const parent = { postMessage: noop };
+  const messages = [];
+  const parent = { postMessage: message => messages.push(message) };
   const source = fs.readFileSync(path.join(__dirname, '../assets/cabinet.js'), 'utf8');
   vm.runInNewContext(source, {
     document: {
@@ -41,19 +42,26 @@ test('statistics errors are shown only with metrics and preserve the last succes
     location: { hash: '#tickets' },
     history: { pushState: noop },
     parent, scrollTo: noop, clearTimeout: noop, setInterval: noop,
+    JSON: {
+      stringify(value) {
+        if (typeof value?.[0] === 'boolean' && Array.isArray(value[3])) listSerializations++;
+        return JSON.stringify(value);
+      },
+    },
     ResizeObserver: class { observe() {} },
     addEventListener: (type, handler) => { listeners[type] = handler; },
   });
 
-  function render(stats, version, error) {
+  function render(stats, version, error, sendQueue = true) {
     listeners.message({
       source: parent,
       data: {
         type: 'streamlit:render',
         args: {
           role: 'operator', results: [], clients: {}, error: null, evaluation: null,
-          data: { tickets: [], open_total: 0, archive_total: 0 }, data_version: 'queue-ok',
-          stats, stats_version: version, stats_error: error,
+          data_version: 'queue-ok', stats_version: version, stats_error: error,
+          ...(sendQueue ? { data: { tickets: [], open_total: 0, archive_total: 0 } } : {}),
+          ...(stats === undefined ? {} : { stats }),
         },
       },
     });
@@ -65,7 +73,11 @@ test('statistics errors are shown only with metrics and preserve the last succes
     });
   }
 
+  render(undefined, 'old-iframe-version', null, false);
+  assert.equal(messages.at(-1).value.versions.data, null);
+  assert.equal(messages.at(-1).value.versions.stats, null);
   render(null, null, 'HTTP 503');
+  assert.equal(messages.at(-1).value.versions.data, 'queue-ok');
   assert.equal(get('#note').hidden, true);
   assert.equal(metricRenders, 0);
   openMetrics();
@@ -82,11 +94,19 @@ test('statistics errors are shown only with metrics and preserve the last succes
   assert.match(html, /Всего обращений<\/dt><dd>1<\/dd>/);
   const rendersAfterSuccess = metricRenders;
 
-  render(stats, 'nonempty-stats', 'HTTP 503');
+  render(undefined, 'nonempty-stats', 'HTTP 503', false);
   assert.match(get('#metrics-status').textContent, /Показаны последние полученные данные/);
   assert.match(html, /Всего обращений<\/dt><dd>1<\/dd>/);
-  render(stats, 'nonempty-stats', null);
+  render(undefined, 'nonempty-stats', null, false);
   assert.equal(get('#metrics-status').hidden, true);
   assert.equal(adaptations, 1);
   assert.equal(metricRenders, rendersAfterSuccess);
+  navClick({
+    preventDefault: noop,
+    target: { closest: () => ({ getAttribute: () => '#tickets' }) },
+  });
+  const before = listSerializations;
+  assert.ok(before > 0);
+  render(undefined, 'nonempty-stats', null, false);
+  assert.equal(listSerializations, before);
 });

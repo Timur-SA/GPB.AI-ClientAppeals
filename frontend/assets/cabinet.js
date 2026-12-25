@@ -23,7 +23,7 @@ const mini = r => { const Y = { auto: 9, l2: 28, hitl: 47 };
 /* ---------- очередь ---------- */
 const S = { view: 'tickets', tab: 'all', q: '', id: null, period: 'week' };
 let TICKETS = [], STATS = [], EVAL = null, CLIENTS = {}, TOTAL = { tickets: 0, archive: 0 }, OFFLINE = null, READY = false;
-let listKey, tabsKey, searchTimer, ticketVersion;
+let listKey, listDay, tabsKey, searchTimer, ticketVersion = null, clientTickets = [];
 const ANS = {}, SENT = new Map(); // тексты ответов и действия, которые ждут подтверждения API
 // Решённые обращения остаются в списке 5 секунд, затем уходят в архив
 const PAUSE = 5000;
@@ -87,6 +87,7 @@ function drawList(tickets, empty) {
 }
 function updateList() {
   if ($('#desk').hidden) return;
+  listDay = day(new Date());
   const arc = S.view === 'archive', all = pool(), a = visible(all);
   $('#qtitle').textContent = arc ? 'Архив' : 'Обращения'; $('#arcn').textContent = TOTAL.archive ? fmt(Math.max(0, TOTAL.archive - LEAVE.size)) : '';
   const tabs = Object.entries(TABS).map(([k, [n, f]]) => [k, n, all.filter(f).length]);
@@ -97,7 +98,7 @@ function updateList() {
   }
   const empty = a.length ? '' : !READY ? (OFFLINE ? '<b>Обращения не загрузились</b>Повторим сами через несколько секунд.' : '<b>Загружаем обращения</b>') : all.length ? '<b>Ничего не нашлось</b>Измените запрос или выберите другой маршрут.' : arc ? '<b>В архиве пусто</b>Решённые обращения переходят сюда через 5 секунд.' : '<b>Все обращения разобраны</b>Новые появятся здесь сами, решённые лежат в архиве.';
   // Таймеры обновляют свой текст отдельно, поэтому в сравнении важен только тип строки.
-  const nextList = JSON.stringify([arc, day(new Date()), empty, a.map(t => [
+  const nextList = JSON.stringify([arc, listDay, empty, a.map(t => [
     t.id, t.vip, t.name, t.src, t.text, t.att, arc ? t.done || t.at : t.at,
     t.route, stat(t), HOLD.has(t.id), LEAVE.has(t.id),
   ])]);
@@ -249,9 +250,10 @@ function logout() {
 }
 function enter(role) {
   ROLE = role; document.body.dataset.role = role || 'guest';
-  TICKETS = []; STATS = []; CLIENTS = {}; READY = false; S.id = null; GONE.clear(); LEAVE.clear(); Object.keys(ANS).forEach(k => delete ANS[k]);
-  listKey = tabsKey = ticketVersion = metricsKey = statsVersion = adaptedStatsVersion = undefined;
-  rawStats = statsError = EVAL = null; points = []; clearTimeout(searchTimer);
+  TICKETS = []; STATS = []; CLIENTS = {}; TOTAL = { tickets: 0, archive: 0 }; READY = false; S.id = null; GONE.clear(); LEAVE.clear(); Object.keys(ANS).forEach(k => delete ANS[k]);
+  listKey = listDay = tabsKey = metricsKey = adaptedStatsVersion = undefined;
+  ticketVersion = statsVersion = rawStats = statsError = EVAL = null;
+  clientTickets = []; points = []; clearTimeout(searchTimer);
   Object.assign(DEMO, { text: '', files: [], thread: '', result: null, error: '', busy: false }); Object.assign(MINE, { text: '', files: [], thread: '', ask: '', error: '', busy: false });
   document.querySelectorAll('dialog[open]').forEach(d => d.close()); $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').value = '';
   if (role !== 'operator') { document.body.classList.remove('tickets'); history.replaceState(null, '', location.pathname + location.search); }
@@ -285,7 +287,7 @@ function drawMine(a, error) {
 }
 
 /* ---------- метрики ---------- */
-let rawStats = null, statsError = null, points = [], statsVersion, adaptedStatsVersion, metricsKey;
+let rawStats = null, statsError = null, points = [], statsVersion = null, adaptedStatsVersion, metricsKey;
 const RC = [['hitl', 'Оператор (HITL)'], ['l2', 'Специалист L2'], ['auto', 'Автоответ']];
 const tbl = (h, rows) => `<div class="tw" hidden tabindex="0"><table><thead><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const chart = (w, title, sub, body, table) => `<section class="panel chart ${w}"><header><h3>${title}</h3><button class="link" data-table="1">Таблица</button></header><p>${sub}</p><div class="view">${body}</div>${table}</section>`;
@@ -388,8 +390,12 @@ document.querySelector('.nav').addEventListener('click', e => { const h = e.targ
 
 /* ---------- связь со Streamlit ---------- */
 const post = (type, x) => parent.postMessage({ isStreamlitMessage: true, type, ...x }, '*');
-// Передаём все неподтверждённые действия сразу, чтобы быстрые клики не затирали друг друга
-function flush() { post('streamlit:setComponentValue', { dataType: 'json', value: [...SENT.values()].sort((x, y) => (y.type === 'session') - (x.type === 'session')).map(({ done, ...x }) => x) }); }
+// Подтверждение снимка передаём вместе с действиями, которые ещё ждут результата.
+function flush() {
+  const actions = [...SENT.values()].sort((x, y) => (y.type === 'session') - (x.type === 'session')).map(({ done, ...x }) => x);
+  const versions = { data: ticketVersion, stats: statsVersion };
+  post('streamlit:setComponentValue', { dataType: 'json', value: { actions, versions } });
+}
 function ask(action, done) {
   if (action.type === 'client' && [...SENT.values()].some(x => x.type === 'client' && x.client_id === action.client_id)) return;
   const id = Date.now() + '-' + Math.random().toString(36).slice(2); SENT.set(id, { ...action, id, done }); flush();
@@ -399,7 +405,8 @@ let mine = '';
 const face = () => { const t = cur(); return JSON.stringify([t, t && CLIENTS[t.name], t && [stat(t), sending(t.id)]]); };
 addEventListener('message', e => {
   if (e.source !== parent || e.data?.type !== 'streamlit:render') return;
-  const { data, data_version, stats, stats_version, stats_error, clients, results, error, evaluation, role } = e.data.args; let secret = false;
+  const args = e.data.args;
+  const { data, data_version, stats, stats_version, stats_error, clients, results, error, evaluation, role } = args; let secret = false;
   for (const r of results) {
     const a = SENT.get(r.id); if (!['login', 'session', 'logout'].includes(a?.type)) continue; SENT.delete(r.id); secret = true;
     if (a.type === 'login') { if (r.error) { $('#lerr').textContent = r.error; $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').select(); } else keep(r.token); } else if (r.error || a.type === 'logout') keep();
@@ -409,28 +416,59 @@ addEventListener('message', e => {
   if (!role && TOKEN) { if (!asked('session')) ask({ type: 'session', token: TOKEN }); return; }
   const fresh = (role || null) !== ROLE; if (fresh) enter(role || null);
   if (!role) return;
+  const queueChanged = data_version !== ticketVersion, statsChanged = stats_version !== statsVersion;
+  const gotQueue = queueChanged && Object.hasOwn(args, 'data');
+  if (gotQueue) ticketVersion = data_version;
+  if (statsChanged && Object.hasOwn(args, 'stats')) {
+    rawStats = stats;
+    statsVersion = stats_version;
+  }
+  // Перезагруженный iframe может получить сообщение только с версиями старого iframe.
+  const sync = queueChanged || statsChanged;
   if (role === 'client') {
     for (const r of results) if (SENT.has(r.id)) { SENT.delete(r.id); written(r); }
-    const m = JSON.stringify([data, error]); if (fresh || m !== mine) { mine = m; drawMine(data?.tickets || [], error); } return;
+    if (gotQueue) clientTickets = data?.tickets || [];
+    const m = JSON.stringify([ticketVersion, error]); if (fresh || m !== mine) { mine = m; drawMine(clientTickets, error); }
+    if (sync) flush();
+    return;
   }
+  let listChanged = gotQueue || OFFLINE !== error || listDay !== day(new Date());
   const shown = face(); CLIENTS = { ...LOST, ...clients }; EVAL = evaluation; OFFLINE = error;
-  rawStats = stats ?? null; statsVersion = stats_version; statsError = stats_error;
-  if (data && data_version !== ticketVersion) {
-    ticketVersion = data_version;
-    TOTAL = { tickets: data.open_total, archive: data.archive_total }; TICKETS = data.tickets.map(adapt);
+  statsError = stats_error;
+  if (gotQueue) {
+    TOTAL = { tickets: data?.open_total ?? 0, archive: data?.archive_total ?? 0 };
+    TICKETS = data?.tickets.map(adapt) || [];
+    if (!data) READY = false;
   }
-  if (data) {
+  if (READY || (gotQueue && data)) {
     for (const t of TICKETS) {
       if (t.status === 'need') { GONE.delete(t.id); LEAVE.delete(t.id); continue; }
       if (GONE.has(t.id) || LEAVE.has(t.id)) continue;
       // Старые обращения, которые впервые попали в выборку, сразу относим к архиву
-      if (READY && Date.now() - (t.done || t.at || 0) < 36e5) LEAVE.set(t.id, PAUSE); else GONE.add(t.id);
+      if (READY && Date.now() - (t.done || t.at || 0) < 36e5) { LEAVE.set(t.id, PAUSE); listChanged = true; } else GONE.add(t.id);
     }
     READY = true;
   }
-  for (const r of results) { const a = SENT.get(r.id); if (!a) continue; SENT.delete(r.id); if (a.type === 'client') { if (r.error) CLIENTS[a.client_id] = LOST[a.client_id] = { active_products: [] }; } else if (a.type === 'demo') { Object.assign(DEMO, { busy: false, result: r.demo || null, error: r.error || '' }); drawDemo(); if (!$('#demo').open) toast(r.error || 'Агент обработал демо-обращение'); } else { if (r.error) GONE.delete(a.request_id); else if (a.type === 'reply') delete ANS[a.request_id]; toast(r.error || a.done); } }
+  for (const r of results) {
+    const a = SENT.get(r.id);
+    if (!a) continue;
+    SENT.delete(r.id);
+    if (a.type === 'client') {
+      if (r.error) CLIENTS[a.client_id] = LOST[a.client_id] = { active_products: [] };
+    } else if (a.type === 'demo') {
+      Object.assign(DEMO, { busy: false, result: r.demo || null, error: r.error || '' });
+      drawDemo();
+      if (!$('#demo').open) toast(r.error || 'Агент обработал демо-обращение');
+    } else {
+      listChanged = true;
+      if (r.error) GONE.delete(a.request_id);
+      else if (a.type === 'reply') delete ANS[a.request_id];
+      toast(r.error || a.done);
+    }
+  }
+  if (sync) flush();
   if (S.id && !cur()) { S.id = null; history.replaceState(null, '', '#' + S.view); }
-  if (fresh) fromUrl(); else { updateList(); drawMetrics(); }
+  if (fresh) fromUrl(); else { if (listChanged) updateList(); drawMetrics(); }
   if (!fresh && face() !== shown) { const a = document.activeElement, at = a?.id === 'answer' && [a.selectionStart, a.selectionEnd]; drawCard(); if (at && $('#answer')) { $('#answer').focus({ preventScroll: true }); $('#answer').setSelectionRange(...at); } }
 });
 let last = Date.now();

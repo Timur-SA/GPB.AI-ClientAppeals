@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import Future
 from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,18 @@ class CabinetTests(unittest.TestCase):
         transport = patch.object(api_client.requests, 'request', side_effect=AssertionError('Unexpected HTTP request'))
         transport.start()
         self.addCleanup(transport.stop)
+        executor = self.enterContext(patch.object(cabinet, 'stats_executor')).return_value
+
+        def finish(load, endpoint):
+            future = Future()
+            try:
+                future.set_result(load(endpoint))
+            except Exception as error:
+                future.set_exception(error)
+            return future
+
+        self.submit_stats = executor.submit
+        self.submit_stats.side_effect = finish
 
     def test_reply_and_error_are_reported(self):
         action = {'id': '1', 'type': 'reply', 'request_id': 'r', 'text': 'Ответ'}
@@ -126,6 +139,59 @@ class CabinetTests(unittest.TestCase):
             self.assertEqual((args['error'], args['stats'], args['stats_version'], args['stats_error']),
                              (None, [], version, 'HTTP 503'))
 
+    def test_queue_and_reply_are_published_while_stats_are_pending(self):
+        state = {'cabinet_state': {'role': 'operator', 'results': [], 'clients': {}, 'data': None}}
+        action = {'id': '1', 'type': 'reply', 'request_id': 'r', 'text': 'Ответ'}
+        pending = Future()
+        self.submit_stats.side_effect = None
+        self.submit_stats.return_value = pending
+        initial = {'tickets': [{'request_id': 'r'}]}
+        with (patch.object(cabinet.st, 'session_state', state), patch.object(cabinet, 'view') as view,
+              patch.object(api_client, 'operator_tickets', side_effect=[initial, {'tickets': []}]),
+              patch.object(api_client, 'reply') as reply):
+            run = cabinet.workspace.__wrapped__
+            run()
+            self.assertEqual(view.call_args.kwargs['data'], initial)
+            self.assertIsNone(view.call_args.kwargs['stats'])
+            self.assertIsNone(view.call_args.kwargs['stats_error'])
+            state['cabinet'] = {'actions': [action], 'versions': {}}
+            run()
+            self.assertFalse(pending.done())
+            self.assertEqual(view.call_args.kwargs['data'], {'tickets': []})
+            self.assertEqual(view.call_args.kwargs['results'], [{'id': '1', 'error': None}])
+            self.submit_stats.assert_called_once_with(api_client.operator_stats, cabinet.API_URL)
+            pending.set_result([])
+            run()
+            self.assertEqual(view.call_args.kwargs['stats'], [])
+        reply.assert_called_once()
+
+    def test_acknowledged_snapshots_are_not_serialized_again(self):
+        state = {'cabinet_state': {'role': 'operator', 'results': [], 'clients': {}, 'data': None}}
+        tickets = {'tickets': [{'request_id': 'r', 'text': 'Длинное обращение' * 200}]}
+        stats = [{'created_at': '2026-12-26T00:00:00Z'}]
+        with (patch.object(cabinet.st, 'session_state', state), patch.object(cabinet, 'view') as view,
+              patch.object(api_client, 'operator_tickets', return_value=tickets),
+              patch.object(api_client, 'operator_stats', return_value=stats),
+              patch.object(api_client, 'reply') as reply):
+            run = cabinet.workspace.__wrapped__
+            run()
+            first = view.call_args.kwargs
+            self.assertEqual((first['data'], first['stats']), (tickets, stats))
+            versions = {key: first[f'{key}_version'] for key in ('data', 'stats')}
+            action = {'id': '1', 'type': 'reply', 'request_id': 'r', 'text': 'Ответ'}
+            state['cabinet'] = {'actions': [action], 'versions': versions}
+            run()
+            lean = view.call_args.kwargs
+            self.assertNotIn('data', lean)
+            self.assertNotIn('stats', lean)
+            self.assertEqual((lean['data_version'], lean['stats_version']), tuple(versions.values()))
+            self.assertEqual(lean['results'], [{'id': '1', 'error': None}])
+            state['cabinet'] = {'actions': [], 'versions': {'stats': versions['stats']}}
+            run()
+            self.assertEqual(view.call_args.kwargs['data'], tickets)
+            self.assertNotIn('stats', view.call_args.kwargs)
+        reply.assert_called_once()
+
     def test_submit_paths_preserve_request_contract(self):
         self.assertEqual(list(signature(api_client.submit).parameters), ['endpoint', 'payload'])
         accepted = {'request_id': str(uuid4()), 'thread_id': str(uuid4()), 'decision': 'l2', 'reasons': []}
@@ -212,9 +278,11 @@ class CabinetTests(unittest.TestCase):
         fresh = {}
         cabinet.perform({'id': '2', 'type': 'session', 'token': token}, fresh)
         self.assertEqual(fresh['role'], 'operator')
-        state.update(data={'tickets': []}, results=[{'id': '2', 'error': None, 'demo': {}}])
+        pending = Future()
+        state.update(data={'tickets': []}, stats_future=pending, results=[{'id': '2', 'error': None, 'demo': {}}])
         cabinet.perform({'id': '3', 'type': 'logout', 'token': token}, state)
         self.assertEqual((state['role'], state['data'], state['results']), (None, None, [{'id': '2', 'error': None}]))
+        self.assertTrue(pending.cancelled())
         self.assertEqual(cabinet.perform({'id': '4', 'type': 'session', 'token': token}, {})['error'], 'Войдите ещё раз')
 
     def test_saved_accounts_have_only_hashes(self):

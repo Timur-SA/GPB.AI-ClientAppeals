@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -26,6 +27,11 @@ STATS_TTL = 60
 # Проверяем срок кэша чаще, чем обновляем очередь, в том числе после мутаций.
 REFRESH_CHECK_INTERVAL = 3
 view = components.declare_component('operator_cabinet', path=str(HERE / 'assets'))
+
+
+@st.cache_resource
+def stats_executor():
+    return ThreadPoolExecutor(max_workers=8)
 
 
 @st.cache_data
@@ -70,6 +76,9 @@ def enter(action, state):
     else:
         role = auth.logout(action['token'])
     # Данные прежнего аккаунта не должны попасть к следующему.
+    pending = state.get('stats_future')
+    if pending is not None:
+        pending.cancel()
     results = [{'id': item['id'], 'error': None} for item in state.get('results', [])]
     state.clear()
     state.update(role=role, data=None, clients={}, results=results)
@@ -126,12 +135,28 @@ def refresh(state, key, ttl, load):
     return error
 
 
+def refresh_stats(state):
+    expires, error = state.get('stats_refresh', (0, None))
+    pending = state.get('stats_future')
+    if pending is None and time.monotonic() >= expires:
+        pending = state['stats_future'] = stats_executor().submit(api_client.operator_stats, API_URL)
+    if pending is not None and pending.done():
+        state.pop('stats_future')
+        return refresh(state, 'stats', STATS_TTL, pending.result)
+    return error
+
+
 @st.fragment(run_every=REFRESH_CHECK_INTERVAL)
 def workspace():
     state = st.session_state.setdefault('cabinet_state', {'role': None, 'results': [], 'clients': {}, 'data': None})
+    incoming = st.session_state.get('cabinet')
+    if isinstance(incoming, dict):
+        actions, versions = incoming.get('actions', []), incoming.get('versions', {})
+    else:
+        actions, versions = incoming or [], {}
     # Значение компонента сохраняется между запусками, поэтому выполненные действия пропускаем.
     done = {item['id'] for item in state['results']}
-    for action in st.session_state.get('cabinet') or []:
+    for action in actions:
         if action['id'] not in done:
             result = perform(action, state)
             state['results'] = (state['results'] + [result])[-50:]
@@ -143,9 +168,14 @@ def workspace():
 
         error = refresh(state, 'data', TICKETS_TTL, load_tickets)
         if role == 'operator':
-            stats_error = refresh(state, 'stats', STATS_TTL, lambda: api_client.operator_stats(API_URL))
-    view(role=role, data=state['data'], data_version=state.get('data_version'),
-         stats=state.get('stats'), stats_version=state.get('stats_version'), stats_error=stats_error,
+            stats_error = refresh_stats(state)
+    # Без подтверждения браузера отправляем полную версию, в том числе после перезагрузки iframe.
+    snapshots = {}
+    for key in ('data', 'stats'):
+        version = snapshots[f'{key}_version'] = state.get(f'{key}_version')
+        if version is None or versions.get(key) != version:
+            snapshots[key] = state.get(key)
+    view(role=role, **snapshots, stats_error=stats_error,
          clients=state['clients'], results=state['results'], error=error,
          evaluation=evaluation() if role == 'operator' else None, key='cabinet', default=None)
 
