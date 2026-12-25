@@ -284,3 +284,22 @@ def test_full_profile_reports_required_components(
         TestClient(create_app(tmp_path / "failed.sqlite3", profile="production")),
     ):
         pytest.fail("Production must fail startup when safety models are unavailable")
+
+
+def test_production_api_and_workers_share_one_persistent_budget():
+    yaml = pytest.importorskip("yaml")
+    root = Path(__file__).resolve().parents[1]
+    ml = yaml.safe_load((root / "compose.ml.yml").read_text(encoding="utf-8"))
+    queue = yaml.safe_load((root / "compose.queue.yml").read_text(encoding="utf-8"))
+    assert "faq-budget" in ml["volumes"] and "faq-budget" in queue["volumes"]
+    for service in (
+        ml["services"]["assistant-api"],
+        queue["services"]["assistant-api"],
+        queue["services"]["llm-generator"],
+        queue["services"]["llm-verifier"],
+    ):
+        assert "faq-budget:/app/budget" in service["volumes"]
+        env = service["environment"]
+        assert env["OPENROUTER_BUDGET_DB"] == "/app/budget/openrouter.sqlite3"
+        for key in ("OPENROUTER_BUDGET_MICROUSD", "OPENROUTER_MAX_CALL_MICROUSD"):
+            assert env[key] == "${" + key + ":-0}"

@@ -19,7 +19,11 @@ services:
       LLM_BASE_URL: "${LLM_BASE_URL:?Set LLM_BASE_URL in .env}"
       LLM_MODEL: "${LLM_MODEL:?Set LLM_MODEL in .env}"
       LLM_TIMEOUT_SEC: "${LLM_TIMEOUT_SEC:-10}"
+      OPENROUTER_BUDGET_DB: /app/budget/openrouter.sqlite3
+      OPENROUTER_BUDGET_MICROUSD: "${OPENROUTER_BUDGET_MICROUSD:-0}"
+      OPENROUTER_MAX_CALL_MICROUSD: "${OPENROUTER_MAX_CALL_MICROUSD:-0}"
     volumes:
+      - faq-budget:/app/budget
       - assistant-ml-data:/app/data
       - assistant-hf-cache:/app/hf-cache
       - type: bind
@@ -38,5 +42,6 @@ services:
       start_period: 10m
 
 volumes:
+  faq-budget:
   assistant-ml-data:
   assistant-hf-cache:
