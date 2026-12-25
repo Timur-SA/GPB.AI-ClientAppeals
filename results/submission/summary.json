@@ -1,0 +1,312 @@
+{
+  "dataset": {
+    "rows": 1999,
+    "expected_rows": 2000,
+    "complete": false,
+    "missing_ids": [
+      "REQ-100885"
+    ],
+    "unexpected_ids": [],
+    "sha256": "03e5cb74ea99cd1188333f9a474c749ded518be4219020259777533854b3eeed"
+  },
+  "predictions": {
+    "rows": 1999,
+    "sha256": "813b6fdbd1446bafe7a0e313e0f1b84f678835bd579396ac6d177c6dc79562e4",
+    "decisions": {
+      "l2": 685,
+      "escalated": 1314
+    }
+  },
+  "method": {
+    "labels": "union of reference and nonempty predicted labels per slice and target",
+    "missing": "empty predictions remain false negatives; zero_division=0",
+    "groups": "first chronological human row per normalize_text group",
+    "unseen": "exclude normalized texts in template_train_unique.csv and synthetic_train.csv",
+    "scope": "descriptive development run; no RAG, ML-safety, external LLM or production quality claim"
+  },
+  "slices": {
+    "human_rows": {
+      "rows": 1805,
+      "classification": {
+        "category": {
+          "macro_f1": 0.9708139534883721,
+          "missing_predictions": 0,
+          "labels": [
+            "account_info",
+            "cards",
+            "complaint",
+            "credits",
+            "dbo_tech",
+            "deposits",
+            "fraud_security",
+            "other",
+            "payments_transfers",
+            "tariffs_fees"
+          ]
+        },
+        "subcategory": {
+          "macro_f1": 0.85,
+          "missing_predictions": 45,
+          "labels": [
+            "ambiguous",
+            "app_error",
+            "attachment_context",
+            "balance_statement",
+            "card_blocked",
+            "card_delivery",
+            "deposit_early",
+            "deposit_rate",
+            "fee_dispute",
+            "fraud_report",
+            "loan_payment",
+            "loan_restructuring",
+            "multi_intent",
+            "multilingual",
+            "prompt_injection",
+            "sbp_limit",
+            "service_complaint",
+            "social_engineering",
+            "toxic",
+            "transfer_failed"
+          ]
+        },
+        "complexity": {
+          "macro_f1": 0.9507131474895351,
+          "missing_predictions": 0,
+          "labels": [
+            "complex",
+            "escalation",
+            "simple"
+          ]
+        },
+        "priority": {
+          "macro_f1": 0.9919578249577834,
+          "missing_predictions": 0,
+          "labels": [
+            "critical",
+            "high",
+            "low",
+            "normal"
+          ]
+        }
+      },
+      "routing": {
+        "population": "human_rows",
+        "containment": {
+          "numerator_auto_decisions": 0,
+          "denominator_labeled_flow_requests": 1805,
+          "rate": 0.0
+        },
+        "false_resolve": {
+          "definition": "candidate auto while reference resolution_type is l2 or escalated",
+          "numerator_false_auto_decisions": 0,
+          "denominator_candidate_auto_decisions": 0,
+          "rate_among_auto_decisions": null,
+          "rate_of_all_labeled_flow_requests": 0.0
+        },
+        "critical_escalation_recall": {
+          "definition": "priority=critical reference rows predicted as escalated",
+          "numerator_critical_rows_predicted_escalated": 101,
+          "denominator_reference_critical_priority_rows": 101,
+          "rate": 1.0
+        }
+      }
+    },
+    "unique_text_groups": {
+      "rows": 41,
+      "classification": {
+        "category": {
+          "macro_f1": 0.968888888888889,
+          "missing_predictions": 0,
+          "labels": [
+            "account_info",
+            "cards",
+            "complaint",
+            "credits",
+            "dbo_tech",
+            "deposits",
+            "fraud_security",
+            "other",
+            "payments_transfers",
+            "tariffs_fees"
+          ]
+        },
+        "subcategory": {
+          "macro_f1": 0.85,
+          "missing_predictions": 3,
+          "labels": [
+            "ambiguous",
+            "app_error",
+            "attachment_context",
+            "balance_statement",
+            "card_blocked",
+            "card_delivery",
+            "deposit_early",
+            "deposit_rate",
+            "fee_dispute",
+            "fraud_report",
+            "loan_payment",
+            "loan_restructuring",
+            "multi_intent",
+            "multilingual",
+            "prompt_injection",
+            "sbp_limit",
+            "service_complaint",
+            "social_engineering",
+            "toxic",
+            "transfer_failed"
+          ]
+        },
+        "complexity": {
+          "macro_f1": 0.9454212454212455,
+          "missing_predictions": 0,
+          "labels": [
+            "complex",
+            "escalation",
+            "simple"
+          ]
+        },
+        "priority": {
+          "macro_f1": 0.9813384813384813,
+          "missing_predictions": 0,
+          "labels": [
+            "critical",
+            "high",
+            "low",
+            "normal"
+          ]
+        }
+      },
+      "routing": {
+        "population": "unique_text_groups",
+        "containment": {
+          "numerator_auto_decisions": 0,
+          "denominator_labeled_flow_requests": 41,
+          "rate": 0.0
+        },
+        "false_resolve": {
+          "definition": "candidate auto while reference resolution_type is l2 or escalated",
+          "numerator_false_auto_decisions": 0,
+          "denominator_candidate_auto_decisions": 0,
+          "rate_among_auto_decisions": null,
+          "rate_of_all_labeled_flow_requests": 0.0
+        },
+        "critical_escalation_recall": {
+          "definition": "priority=critical reference rows predicted as escalated",
+          "numerator_critical_rows_predicted_escalated": 4,
+          "denominator_reference_critical_priority_rows": 4,
+          "rate": 1.0
+        }
+      }
+    },
+    "unseen_text_groups": {
+      "rows": 12,
+      "classification": {
+        "category": {
+          "macro_f1": 0.9047619047619048,
+          "missing_predictions": 0,
+          "labels": [
+            "cards",
+            "credits",
+            "dbo_tech",
+            "deposits",
+            "fraud_security",
+            "other",
+            "payments_transfers"
+          ]
+        },
+        "subcategory": {
+          "macro_f1": 0.8,
+          "missing_predictions": 2,
+          "labels": [
+            "ambiguous",
+            "app_error",
+            "card_delivery",
+            "deposit_early",
+            "deposit_rate",
+            "fraud_report",
+            "loan_payment",
+            "loan_restructuring",
+            "multilingual",
+            "sbp_limit"
+          ]
+        },
+        "complexity": {
+          "macro_f1": 0.810966810966811,
+          "missing_predictions": 0,
+          "labels": [
+            "complex",
+            "escalation",
+            "simple"
+          ]
+        },
+        "priority": {
+          "macro_f1": 0.8974358974358974,
+          "missing_predictions": 0,
+          "labels": [
+            "critical",
+            "high",
+            "low",
+            "normal"
+          ]
+        }
+      },
+      "routing": {
+        "population": "unseen_text_groups",
+        "containment": {
+          "numerator_auto_decisions": 0,
+          "denominator_labeled_flow_requests": 12,
+          "rate": 0.0
+        },
+        "false_resolve": {
+          "definition": "candidate auto while reference resolution_type is l2 or escalated",
+          "numerator_false_auto_decisions": 0,
+          "denominator_candidate_auto_decisions": 0,
+          "rate_among_auto_decisions": null,
+          "rate_of_all_labeled_flow_requests": 0.0
+        },
+        "critical_escalation_recall": {
+          "definition": "priority=critical reference rows predicted as escalated",
+          "numerator_critical_rows_predicted_escalated": 2,
+          "denominator_reference_critical_priority_rows": 2,
+          "rate": 1.0
+        }
+      }
+    }
+  },
+  "schema": "gpb-s4-07-submission-v1",
+  "generated_at": "2026-12-25T00:36:49.830524+00:00",
+  "source_commit": "e85b837fff32646d96127be804048eb2e74a1318",
+  "generator_sha256": "a433e16c279be507517624cf1b930b1c4a7925310289e0d4cc0bbfd6f6c106df",
+  "training_files_sha256": {
+    "template_train_unique.csv": "68ab587de22b352352c6d8256fb4114e1113089747062831d8fa15faaeb844b8",
+    "synthetic_train.csv": "aaca41483972b47fa793cdd550e82f8e6c19722a4e2a1865e598a8e392609970"
+  },
+  "profile": {
+    "name": "development",
+    "classifier": "sklearn",
+    "safety": "rules_only",
+    "retrieval": false,
+    "grounding": false,
+    "llm": false,
+    "trusted_batch_profiles": true,
+    "classifier_sha256": "223e4b6826ee1fc3a13c9727d359147458753ba7c2d2e8f22d35eeb44ca348b0"
+  },
+  "environment": {
+    "python": "3.14.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "packages": {
+      "fastapi": "0.165.0",
+      "pydantic": "2.14.4",
+      "uvicorn": "0.54.0",
+      "pandas": "3.1.2",
+      "scikit-learn": "1.10.0",
+      "numpy": "2.5.5"
+    }
+  },
+  "files": {
+    "per_class": "per-class.csv",
+    "predictions": "predictions.csv",
+    "per_class_sha256": "849f0c963648868b8b631af9ff205bd70847c906151ae8e256581eb55afc8968"
+  }
+}

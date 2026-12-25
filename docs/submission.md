@@ -50,6 +50,11 @@ python -m scripts.build_submission --allow-incomplete --output-dir results/submi
 - `per-class.csv`: `slice,target,class,precision,recall,f1,support`.
 - `summary.json`: ревизия кода, настройки, версии, SHA-256, комплект ID и метрики.
 
+У сохранённого проверочного запуска исходники сборщика и train-файлы имели
+Windows CRLF. Их фактические хеши остаются в summary; соответствующие LF-хеши
+после фиксации `.gitattributes` приведены в `results/submission/source-checksums.json`.
+Содержимое файлов совпадает с указанной Git-ревизией после нормализации окончаний строк.
+
 Оценка сопоставляет predictions строго один к одному по ID. Берутся только строки
 `label_source=human` с четырьмя эталонными метками. Срезы: все размеченные строки,
 первое по времени обращение каждой нормализованной текстовой группы и группы,
