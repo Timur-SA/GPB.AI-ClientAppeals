@@ -58,7 +58,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertFalse(at.exception)
 
     @patch.dict("os.environ", {"AGENT_PROFILE": "development", "AGENT_SAFETY_MODE": "rules_only"})
-    def test_api_sources_reach_the_workspace_with_their_actual_links(self):
+    def test_rejected_api_sources_stay_in_operator_trace_only(self):
         # Exercise the real HTTP endpoints and retrieval trace serializer.
         # The lightweight frontend suite has no safety model weights. Use the
         # explicit development profile; mandatory ML is tested separately.
@@ -102,25 +102,19 @@ class ReviewRegressionTests(unittest.TestCase):
                     for document, source in zip(documents, result["sources"], strict=True):
                         for key, value in source.items():
                             self.assertEqual(document[key], value)
-                    self.assertEqual(len(result["sources"]), len(event["details"]["sources"]))
-                    if hits:
-                        markup = "\n".join(item.value for item in at.markdown)
-                        self.assertIn(
-                            result["sources"][0]["document_name"], [item.label for item in at.expander]
-                        )
-                        self.assertIn(chunk.version, markup)
-                        self.assertIn(f"<dt>ID фрагмента</dt><dd>{chunk.chunk_id}</dd>", markup)
-                        links = at.get("link_button")
-                        self.assertEqual(len(links), 1)
-                        self.assertIn("/v1/documents/deposits?version=1.0#", links[0].proto.url)
-                        reader_url = urlsplit(links[0].proto.url)
-                        reader = client.get(reader_url.path + "?" + reader_url.query)
-                        self.assertEqual(reader.status_code, 200)
-                        self.assertIn(chunk.section, reader.text)
-                    else:
-                        markup = "\n".join(item.value for item in at.markdown)
-                        self.assertIn("Не указан агентом", markup)
-                        self.assertEqual(len(at.get("link_button")), 0)
+                    self.assertEqual(len(event["details"]["sources"]), len(hits))
+                    self.assertEqual(documents, [])
+                    self.assertEqual(len(at.get("link_button")), 0)
+                    self.assertNotIn("draft", result["ticket"])
+                    self.assertNotIn("summary", result["ticket"])
+
+    def test_unapproved_trace_source_is_never_rendered(self):
+        source = {"chunk_id":"faq-v1.0-2-1", "excerpt":"100 000 ₽ в месяц"}
+        for decision in ("escalated","l2","clarify","auto"):
+            result={"decision":decision,"sources":[],"trace":[{"details":{"sources":[source]}}]}
+            self.assertEqual(workspace.documents_for(result),[])
+            result.update(status="queued",sources=[source])
+            self.assertEqual(workspace.documents_for(result),[])
 
     def test_sources_do_not_hide_distinct_trace_quotes_links_or_documents(self):
         first = {
@@ -195,7 +189,7 @@ class ReviewRegressionTests(unittest.TestCase):
         second = {"source_url": "https://example.test/unknown", "version": "1.0", "section": "4"}
         self.assertEqual(workspace.documents_for({"sources": [first, second]}), [first, second])
 
-    def test_workspace_renders_trace_only_document_with_nonempty_api_sources(self):
+    def test_workspace_hides_trace_only_document_with_nonempty_api_sources(self):
         accepted = {
             "request_id": str(uuid4()), "thread_id": str(uuid4()), "decision": "auto",
             "reasons": [], "reply": "Ответ банка",
@@ -207,9 +201,9 @@ class ReviewRegressionTests(unittest.TestCase):
         with patch("api_client.submit", return_value=accepted):
             at.button(key="send_message").click().run()
         self.assertFalse(at.exception)
-        self.assertIn("Документ из трейса", [item.label for item in at.expander])
-        self.assertIn("Цитата из трейса", [item.value for item in at.text])
-        self.assertEqual({item.proto.url for item in at.get("link_button")}, {"https://example.test/a", "https://example.test/b"})
+        self.assertNotIn("Документ из трейса", [item.label for item in at.expander])
+        self.assertNotIn("Цитата из трейса", [item.value for item in at.text])
+        self.assertEqual({item.proto.url for item in at.get("link_button")}, {"https://example.test/a"})
 
     def test_url_only_source_and_metadata_only_source_are_not_hidden(self):
         for document in (

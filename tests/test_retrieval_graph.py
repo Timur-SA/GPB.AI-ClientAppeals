@@ -421,6 +421,8 @@ def test_default_rag_admission_uses_answerability_threshold(
         assert all(hit["reranker_score"] == score for hit in details["sources"])
         if decision == "escalated":
             assert payload["reasons"] == ["insufficient_evidence"]
+        assert payload["sources"] == []
+        assert "100 000" not in payload["reply"]
 
 
 @pytest.fixture
@@ -446,6 +448,7 @@ def high_grounding(encoder: RecordingEncoder, monkeypatch: pytest.MonkeyPatch) -
     "question",
     [
         "Какой срок перевода по СБП?",
+        "Какой суточный лимит СБП?",
         "Какой недельный лимит на переводы по СБП?",
         "Какой лимит на переводы по СБП в долларах?",
         "Какой лимит на переводы по СБП за два месяца?",
@@ -477,6 +480,8 @@ def test_missing_evidence_overrides_high_model_score(
         payload = response.json()
         assert payload["decision"] == "escalated"
         assert payload["reasons"] == ["insufficient_evidence"]
+        assert payload["sources"] == []
+        assert "100 000" not in payload["reply"]
         trace = client.get(f"/v1/requests/{payload['request_id']}/trace").json()["trace"]
         retrieval = next(step["details"] for step in trace if step["node"] == "retrieval")
         assert retrieval["grounding"] == "unsupported"

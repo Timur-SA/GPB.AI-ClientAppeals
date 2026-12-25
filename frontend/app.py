@@ -362,6 +362,14 @@ def _same_document(first, second):
 
 
 def documents_for(result):
+    # Only the response carries approved citations. Retrieval traces also
+    # contain rejected documents and must never supply client-facing sources.
+    if 'decision' in result:
+        if result.get('decision') != 'auto' or result.get('status') in {'queued','rejected','failed'}:
+            return []
+        if (result.get('ticket') or {}).get('status') not in (None, 'auto-resolved'):
+            return []
+        result = {'sources': result.get('sources', result.get('documents', []))}
     candidates = []
     for key in ('documents', 'sources', 'citations', 'source', 'references', 'retrieved_documents'):
         candidates.extend(_document_items(result.get(key)))

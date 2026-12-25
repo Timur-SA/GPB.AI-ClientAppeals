@@ -102,6 +102,14 @@ def enrich(endpoint, accepted):
         safety = next((e for e in events if isinstance(e, dict) and e.get("node") == "safety" and e.get("status") == "ok" and isinstance(e.get("details"), dict) and e["details"].get("blocks")), None)
         if safety:
             result["source"] = {"code": "safety", "label": "Проверка безопасности", "is_stub": bool(safety.get("is_stub"))}
+    if result.get("decision") != "auto" or result.get("status") in {"queued","failed","rejected"}:
+        result["sources"] = []
+        # The operator desk keeps the full briefing. Do not surface unapproved
+        # retrieval excerpts through the ticket summary or draft here.
+        if any(isinstance(e,dict) and e.get("node") in {"retrieval","multi_intent"} for e in events):
+            if isinstance(result.get("ticket"),dict):
+                result["ticket"] = {k:v for k,v in result["ticket"].items()
+                                    if k not in {"summary","draft","draft_reply"}}
     result["read_notes"] = notes
     return result
 

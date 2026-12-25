@@ -10,7 +10,12 @@ def _failed_to_escalation(state: AgentState) -> bool:
 
 
 def reply_sources(state: AgentState) -> list[ReplySource]:
-    if state.intents and not state.reply_sent:
+    if not (
+        state.decision == ResolutionType.AUTO
+        and state.reply_verified
+        and state.reply_sent
+        and state.ticket_status == "auto-resolved"
+    ):
         return []
     return [
         ReplySource(
