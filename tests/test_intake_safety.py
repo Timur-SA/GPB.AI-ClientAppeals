@@ -2,11 +2,15 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from pipeline.agent_intake import safety
+from pipeline.agent_intake import safety, service
 from pipeline.agent_intake.main import create_app
+from pipeline.agent_intake.replies import client_reply
+from pipeline.agent_intake.schemas import IncomingMessage
 
 MESSAGE_FIELDS = {
     "channel": "web_chat",
@@ -82,6 +86,50 @@ def test_message_text_length_limit(client: TestClient, endpoint: str) -> None:
     assert over_limit.status_code == 422
     error = over_limit.json()["detail"][0]
     assert (error["loc"], error["type"]) == (["body", "text"], "string_too_long")
+
+
+@pytest.mark.parametrize("endpoint", ["/v1/messages", "/v1/channels/web_chat/messages"])
+def test_long_replay_requires_an_existing_matching_request(tmp_path: Path, endpoint: str) -> None:
+    database = tmp_path / "intake.sqlite3"
+    payload = {**MESSAGE_FIELDS, "text": "а" * 10_001, "request_id": str(uuid4())}
+    old_app = create_app(database)
+    with TestClient(old_app), patch.object(service, "MAX_MESSAGE_LENGTH", len(payload["text"])):
+        # Simulate the intake service before the limit, using the original message fields.
+        original = IncomingMessage.model_validate({**payload, "text": ""})
+        stored = old_app.state.intake_service.accept(
+            original.model_copy(update={"text": payload["text"]})
+        )
+
+    app = create_app(database)
+    with (
+        TestClient(app) as upgraded,
+        patch.object(type(app.state.intake_service.graph), "run", side_effect=AssertionError),
+    ):
+        response = upgraded.post(endpoint, json=payload)
+        assert response.status_code == 201
+        accepted = response.json()
+        assert accepted["request_id"] == payload["request_id"]
+        assert accepted["thread_id"] == str(stored.thread_id)
+        assert accepted["reply"] == client_reply(stored)
+        assert accepted["decision"] == stored.decision
+
+        for change in (
+            {"request_id": str(uuid4())},
+            {"request_id": None},
+            {"client_id": "another-client"},
+            {"text": "б" + payload["text"][1:]},
+            {"timestamp": "2026-12-03T11:01:00+03:00"},
+        ):
+            rejected = upgraded.post(endpoint, json={**payload, **change})
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"][0]["type"] == "string_too_long"
+        assert (
+            upgraded.post(endpoint, json={**payload, "text": "короткий текст"}).status_code == 409
+        )
+
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM intake_sessions").fetchone() == (1,)
+        assert connection.execute("SELECT COUNT(*) FROM messages").fetchone() == (1,)
 
 
 @pytest.mark.parametrize(

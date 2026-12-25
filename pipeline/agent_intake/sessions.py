@@ -114,8 +114,17 @@ class Sessions:
             finally:
                 connection.rollback()
 
+    def exists(self, request_id: UUID) -> bool:
+        with closing(connect_database(self.path)) as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM intake_sessions WHERE request_id = ?", (str(request_id),)
+                ).fetchone()
+                is not None
+            )
+
     def open(
-        self, request_id: UUID, client_id: str, fingerprint: str
+        self, request_id: UUID, client_id: str, fingerprint: str, *, existing_only: bool = False
     ) -> tuple[Checkpoint | None, bool]:
         key = (str(request_id),)
         with closing(connect_database(self.path)) as connection, connection:
@@ -138,6 +147,8 @@ class Sessions:
             if ticket is not None and ticket[0] != client_id:
                 raise RequestConflict
             if session is None:
+                if existing_only:
+                    raise RequestConflict
                 connection.execute(
                     "INSERT INTO intake_sessions (request_id, fingerprint) VALUES (?, ?)",
                     (str(request_id), fingerprint),
