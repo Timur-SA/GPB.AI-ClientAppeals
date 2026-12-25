@@ -1,0 +1,57 @@
+# Облегчённый профиль с USER2-small как эмбеддером.
+# Отдельный образ ML (torch CPU + transformers): базовый API-образ не может
+# загрузить embedding-модель. Safety — только правила (rules_only), без весов.
+# Запуск: docker compose -f compose.user2.yml up --build --wait --wait-timeout 900
+# Первый запуск скачивает USER2-small и MiniLM — HF_HUB_OFFLINE должен быть 0.
+# После заполнения тома assistant-user2-hf-cache выставьте HF_HUB_OFFLINE=1
+# в .env и повторите запуск.
+
+services:
+  assistant-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.ml
+    ports:
+      - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
+    environment:
+      AGENT_PROFILE: development
+      AGENT_SAFETY_MODE: rules_only
+      AGENT_RETRIEVAL_MODEL: user2
+      AGENT_RETRIEVAL_INDEX: /app/artifacts/retrieval/user2-small.npz
+      AGENT_GROUNDING: "1"
+      HF_HOME: /app/hf-cache
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
+    volumes:
+      - type: volume
+        source: assistant-user2-data
+        target: /app/data
+      - type: volume
+        source: assistant-user2-hf-cache
+        target: /app/hf-cache
+      - type: bind
+        source: "${ML_ARTIFACTS_DIR:-./artifacts}"
+        target: /app/artifacts
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/rag
+        target: /app/corpus
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10m
+
+volumes:
+  assistant-user2-data:
+  assistant-user2-hf-cache:
