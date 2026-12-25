@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Body, FastAPI, HTTPException, Request, Response, status
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,6 +17,13 @@ from pipeline.orchestrator.traces import TraceRepository
 
 from .batch import BatchProcessor, BatchRequest, BatchResponse, BatchTooLarge
 from .batch_profiles import BatchProfiles
+from .cabinet import (
+    OperatorDesk,
+    OperatorReplyRequest,
+    OperatorStat,
+    OperatorTickets,
+    ReplyConflict,
+)
 from .crm import MockCRM
 from .gateways import CHANNEL_GATEWAYS
 from .history import SQLiteHistory, ThreadNotFound
@@ -144,6 +151,7 @@ def create_app(
     sessions = Sessions(database_path)
     service = IntakeService(history, crm, graph=graph, traces=traces, sessions=sessions)
     ticket_tools = TicketTools(tickets)
+    desk = OperatorDesk(database_path)
     profile_path = os.environ.get("AGENT_BATCH_PROFILE_CSV")
     profiles = BatchProfiles.load(Path(profile_path)) if profile_path else None
     batch = BatchProcessor(service, profiles)
@@ -161,6 +169,7 @@ def create_app(
         tickets.initialize()
         traces.initialize()
         sessions.initialize()
+        desk.initialize()
         yield
 
     app = FastAPI(title="Assistant Message Intake", version="0.1.1", lifespan=lifespan)
@@ -366,6 +375,40 @@ def create_app(
             return tickets.get(request_id)
         except TicketNotFound as error:
             raise HTTPException(status_code=404, detail="Ticket not found") from error
+
+    @app.post(
+        "/v1/tickets/{request_id}/reply",
+        response_model=TicketRecord,
+        summary="Сохранить ответ оператора и закрыть тикет",
+        responses={
+            404: {"model": ErrorResponse, "description": "Тикет не найден"},
+            409: {"model": ErrorResponse, "description": "На тикет уже ответили"},
+        },
+    )
+    def reply_ticket(request_id: UUID, payload: OperatorReplyRequest) -> TicketRecord:
+        try:
+            desk.reply(request_id, payload.text)
+        except TicketNotFound as error:
+            raise HTTPException(status_code=404, detail="Ticket not found") from error
+        except ReplyConflict as error:
+            raise HTTPException(status_code=409, detail="Ticket is already answered") from error
+        return tickets.get(request_id)
+
+    @app.get(
+        "/v1/operator/tickets",
+        response_model=OperatorTickets,
+        summary="Очередь обращений для кабинета оператора",
+    )
+    def operator_tickets(limit: Annotated[int, Query(ge=1, le=1000)] = 300) -> OperatorTickets:
+        return desk.tickets(limit)
+
+    @app.get(
+        "/v1/operator/stats",
+        response_model=list[OperatorStat],
+        summary="Обращения за период для метрик кабинета",
+    )
+    def operator_stats(days: Annotated[int, Query(ge=1, le=90)] = 30) -> list[OperatorStat]:
+        return desk.stats(days)
 
     @app.get(
         "/v1/requests/{request_id}/trace",

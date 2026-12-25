@@ -1,0 +1,12 @@
+{
+  "operator": {
+    "role": "operator",
+    "salt": "20e370859f9e2bc21889add5b0355aee",
+    "hash": "2ece3a91061eb155997240e089fe25354d862e9ef184344721390698bb722b0e"
+  },
+  "client": {
+    "role": "client",
+    "salt": "0803def829ad0a02b1d1a9611f743124",
+    "hash": "d4ce1e0cc42f80a0d795a7a63e504c01215f6587444500bb6155f44ca65c3289"
+  }
+}
