@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from math import isfinite
@@ -10,6 +11,8 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pipeline.l2.briefing import DraftContext, DraftGenerator
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_APP_TITLE = "GPB AI Client Appeals"
@@ -33,6 +36,22 @@ SYSTEM_PROMPT = """Ты — ассистент специалиста второ
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _error_body_snippet(error: BaseException, limit: int = 500) -> str | None:
+    """Read and truncate an HTTP error body without raising."""
+    reader = getattr(error, "read", None)
+    if not callable(reader):
+        return None
+    try:
+        raw = reader(limit)
+    except Exception:
+        return None
+    if not raw:
+        return None
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")[:limit]
+    return str(raw)[:limit]
 
 
 @dataclass(frozen=True)
@@ -140,8 +159,9 @@ class OpenRouterDraftGenerator:
             headers["HTTP-Referer"] = self.config.http_referer
         if self.config.app_title:
             headers["X-Title"] = self.config.app_title
+        url = f"{self.config.base_url}/chat/completions"
         request = Request(
-            f"{self.config.base_url}/chat/completions",
+            url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers=headers,
             method="POST",
@@ -151,20 +171,57 @@ class OpenRouterDraftGenerator:
                 request, timeout=self.config.timeout_seconds
             ) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
-        except OSError, ValueError:
+        except (OSError, ValueError) as error:
+            status = getattr(error, "code", None)
+            reason = getattr(error, "reason", None) or getattr(error, "msg", None)
+            body_snippet = _error_body_snippet(error)
+            logger.warning(
+                "OpenRouter request failed: url=%s model=%s timeout=%ss status=%s "
+                "reason=%s error=%s%s",
+                url,
+                self.config.model,
+                self.config.timeout_seconds,
+                status,
+                reason,
+                f"{type(error).__name__}: {error}",
+                f" body={body_snippet!r}" if body_snippet else "",
+            )
             raise RuntimeError("OpenRouter request failed") from None
         if len(body) > MAX_RESPONSE_BYTES:
+            logger.warning(
+                "OpenRouter response too large: url=%s model=%s bytes=%s limit=%s",
+                url,
+                self.config.model,
+                len(body),
+                MAX_RESPONSE_BYTES,
+            )
             raise RuntimeError("OpenRouter response too large")
         try:
             data = json.loads(body)
             content = data["choices"][0]["message"]["content"]
-        except KeyError, IndexError, TypeError, ValueError:
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            logger.warning(
+                "OpenRouter returned malformed response: url=%s model=%s error=%s body=%r",
+                url,
+                self.config.model,
+                f"{type(error).__name__}: {error}",
+                body[:500].decode("utf-8", errors="replace"),
+            )
             raise RuntimeError("OpenRouter returned malformed response") from None
         if not isinstance(content, str) or not content.strip():
+            logger.warning(
+                "OpenRouter returned empty draft: url=%s model=%s content=%r",
+                url,
+                self.config.model,
+                content if isinstance(content, str) else type(content).__name__,
+            )
             raise RuntimeError("OpenRouter returned empty draft")
         text = content.strip()
         if len(text) > MAX_DRAFT_CHARS:
             text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
+        logger.info(
+            "OpenRouter draft generated: model=%s chars=%d", self.config.model, len(text)
+        )
         return text
 
 

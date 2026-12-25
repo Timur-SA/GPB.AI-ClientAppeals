@@ -371,8 +371,9 @@ def build_l2_briefing(
             generated = draft_generator(context).strip()
         except Exception as error:  # Внешний API не должен ронять передачу в L2.
             logger.warning(
-                "L2 draft generation failed (%s); fallback to rules draft",
+                "L2 draft generation failed (%s: %s); fallback to rules draft",
                 type(error).__name__,
+                error,
             )
             generated = ""
         draft = generated or _rules_draft(scenario, reference, source_excerpt)
