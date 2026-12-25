@@ -15,6 +15,7 @@ class Chunk:
     version: str = "1.0"
     section: str = "4. Возврат и розыск перевода"
     source_url: HttpUrl = HttpUrl("https://example.test/guide")
+    text: str = "4. Возврат и розыск перевода\n\nЕсли перевод не дошёл, специалист проверяет статус операции."
 
 
 @pytest.mark.parametrize(
@@ -101,111 +102,32 @@ def test_customer_example_uses_real_mask_and_cautious_description() -> None:
     assert "3 500 RUB" in result.summary
     assert "12 декабря" in result.summary
     assert "**** 1234" in result.summary
-    assert "проверить его статус" in result.draft
+    assert "проверяет статус операции" in result.draft
     assert result.reference is not None
 
 
-@pytest.mark.parametrize(
-    "candidate",
-    [
-        Chunk(chunk_id="transfers-v1.0-3"),
-        Chunk(product="cards"),
-        Chunk(version="0.9"),
-        Chunk(section=" "),
-        Chunk(section="Сторонний раздел"),
-    ],
-)
-def test_irrelevant_candidate_is_not_cited(candidate: Chunk) -> None:
-    result = build_l2_briefing("Перевод не дошёл.", {}, [candidate])
+def test_without_retrieved_regulation_draft_is_neutral() -> None:
+    result = build_l2_briefing("Перевод не дошёл.", {})
     assert result.reference is None
     for text in (result.summary, result.draft):
         assert "Регламент нужно уточнить" in text
         assert "https://" not in text
-
-
-def test_only_actual_candidate_can_be_linked() -> None:
-    older = Chunk(version="0.9")
-    current = Chunk(
-        chunk_id="faq-v1.0-2-2",
-        section="Переводы и платежи / Деньги списались, но перевод не дошёл. Что делать?",
-        source_url=HttpUrl("https://example.test/faq"),
-    )
-    result = build_l2_briefing("Перевод не дошёл.", {}, [older, current])
-    assert result.reference is not None
-    assert result.reference.chunk_id == current.chunk_id
-    assert "https://example.test/faq" in result.draft
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Спасибо за перевод.",
-        "Перевод не дошёл. В итоге деньги пришли.",
-        "Перевод не дошёл. Приложение вылетает.",
-    ],
-)
-def test_unconfirmed_or_ambiguous_intent_has_neutral_draft(text: str) -> None:
-    result = build_l2_briefing(text, {}, [Chunk()])
-    assert result.reference is None
     assert "Для ответа необходимо уточнить детали" in result.draft
 
 
-def test_sms_for_payment_does_not_cite_login_instructions() -> None:
-    login_guide = Chunk(
-        chunk_id="faq-v1.0-5-2",
-        product="dbo_tech",
-        section="ДБО и техподдержка / Не приходит код из SMS. Как войти?",
+def test_retrieval_order_selects_the_cited_regulation() -> None:
+    first = Chunk(
+        chunk_id="faq-v1.0-2-2",
+        section="Переводы и платежи / Деньги списались, но перевод не дошёл. Что делать?",
+        source_url=HttpUrl("https://example.test/faq"),
+        text="Переводы и платежи\n\nДеньги списались, но перевод не дошёл. Что делать?\n\nПроверьте статус перевода.",
     )
-    assert build_l2_briefing("Для перевода не приходит SMS.", {}, [login_guide]).reference is None
-    assert build_l2_briefing("Для входа не приходит SMS.", {}, [login_guide]).reference is not None
-
-
-@pytest.mark.parametrize(
-    ("text", "chunk", "topic"),
-    [
-        (
-            "Хочу досрочно погасить кредит",
-            Chunk(
-                chunk_id="faq-v1.0-4-2",
-                product="credits",
-                section="Кредиты / Можно ли погасить кредит досрочно?",
-            ),
-            "погасить кредит",
-        ),
-        (
-            "Можно закрыть вклад раньше срока?",
-            Chunk(
-                chunk_id="deposits-v1.0-5", product="deposits", section="5. Досрочное расторжение"
-            ),
-            "закрыть вклад",
-        ),
-        (
-            "У меня открыт вклад. Нужно снять часть суммы досрочно. Потеряю ли проценты?",
-            Chunk(
-                chunk_id="deposits-v1.0-4",
-                product="deposits",
-                section="4. Пополнение, частичное снятие, неснижаемый остаток",
-            ),
-            "снять часть суммы",
-        ),
-        (
-            "Приложение не запускается",
-            Chunk(
-                chunk_id="faq-v1.0-5-1",
-                product="dbo_tech",
-                section="ДБО и техподдержка / Приложение не работает / не запускается. Что делать?",
-            ),
-            "Приложение не запускается",
-        ),
-    ],
-)
-def test_known_scenarios_choose_only_matching_regulation(
-    text: str, chunk: Chunk, topic: str
-) -> None:
-    result = build_l2_briefing(text, {}, [Chunk(), chunk])
+    second = Chunk(version="0.9")
+    result = build_l2_briefing("Перевод не дошёл.", {}, [first, second])
     assert result.reference is not None
-    assert result.reference.chunk_id == chunk.chunk_id
-    assert topic in result.summary
+    assert result.reference.chunk_id == first.chunk_id
+    assert "https://example.test/faq" in result.draft
+    assert "Проверьте статус перевода." in result.draft
 
 
 def test_does_not_pair_amounts_dates_and_cards_without_evidence() -> None:
@@ -229,8 +151,6 @@ def test_summary_preserves_conditions_corrections_and_unrecognized_topics(text: 
     result = build_l2_briefing(text, {}, [Chunk()])
     assert result.summary.startswith(f"Со слов клиента — «{text}»")
     assert "получатель пока не увидел" not in result.draft
-    if "сейчас дошёл" in text:
-        assert result.reference is None
 
 
 def test_long_summary_marks_omission_and_preserves_latest_clarification() -> None:
@@ -342,51 +262,18 @@ def test_user_markup_is_quoted_without_embedded_links() -> None:
     assert "https://example.test/a.png" not in result.summary
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Перевод не дошёл. Сейчас деньги зачислены.",
-        "Перевод не дошёл. Потом дошёл.",
-        "Перевод не дошёл. Получатель говорит, что перевод уже поступил.",
-        "Перевод сделали, но получатель не увидел SMS.",
-        "Перевод прошёл, получателю не пришло SMS.",
-    ],
-)
-def test_draft_does_not_link_resolved_transfer_or_unrelated_sms(text: str) -> None:
-    result = build_l2_briefing(text, {}, [Chunk()])
-    assert text in result.summary
-    assert result.reference is None
-
-
-def test_documents_arriving_do_not_resolve_missing_transfer() -> None:
-    result = build_l2_briefing(
-        "Перевод не дошёл. Потом пришли документы по переводу.", {}, [Chunk()]
-    )
-    assert result.reference is not None
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Не хочу закрывать вклад досрочно, хочу только пополнить его.",
-        "Хочу закрыть вклад досрочно? Точнее, закрывать не хочу, хочу пополнить.",
-    ],
-)
-def test_deposit_closure_negation_blocks_reference(text: str) -> None:
-    candidate = Chunk(
-        chunk_id="deposits-v1.0-5", product="deposits", section="5. Досрочное расторжение"
-    )
-    assert build_l2_briefing(text, {}, [candidate]).reference is None
-
-
-def test_statement_request_uses_reviewed_faq_reference() -> None:
+def test_statement_request_quotes_retrieved_faq_answer() -> None:
     candidate = Chunk(
         chunk_id="faq-v1.0-5-3",
         product="dbo_tech",
         section="ДБО и техподдержка / Как заказать выписку по счёту?",
+        text=(
+            "ДБО и техподдержка\n\nКак заказать выписку по счёту?\n\n"
+            "В приложении: раздел «Счета» → «Выписки и справки» → выберите период и формат."
+        ),
     )
     result = build_l2_briefing("Где взять выписку по счёту?", {}, [candidate])
     assert result.reference is not None
     assert result.reference.chunk_id == "faq-v1.0-5-3"
-    assert "Выписку по счёту можно заказать" in result.draft
+    assert "В приложении: раздел «Счета»" in result.draft
     assert "Регламент — [" in result.draft

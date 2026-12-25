@@ -88,8 +88,6 @@ def test_openrouter_generator_posts_chat_completion_and_returns_content(
     context = DraftContext(
         client_text="Перевод не дошёл, списали 3 500 RUB.",
         facts="Суммы — 3 500 RUB.",
-        scenario_key="missing_transfer",
-        scenario_hint="Проверить статус перевода.",
         reference=None,
         regulation_excerpt=None,
     )
@@ -108,7 +106,6 @@ def test_openrouter_generator_posts_chat_completion_and_returns_content(
     user_prompt = payload["messages"][1]["content"]
     assert "Перевод не дошёл" in user_prompt
     assert "Извлечённые факты" in user_prompt
-    assert "missing_transfer" in user_prompt
     assert "Проверенный регламент" in user_prompt
 
 
@@ -134,7 +131,6 @@ def test_build_l2_briefing_reuses_entities_and_reference_for_generated_draft() -
     assert "Справка для сотрудника." in result.draft
     assert "https://example.test/guide" in result.draft
     (context,) = received
-    assert context.scenario_key == "missing_transfer"
     assert context.reference is not None and context.reference.chunk_id == "transfers-v1.0-4"
     assert "проверяет статус операции" in (context.regulation_excerpt or "")
     assert "3 500 RUB" in context.facts
@@ -151,7 +147,6 @@ def test_generated_draft_falls_back_to_rules_on_provider_failure() -> None:
         draft_generator=fail,
     )
 
-    assert "проверить его статус" in result.draft
     assert "проверяет статус операции" in result.draft
     assert result.reference is not None
 
@@ -233,8 +228,6 @@ def test_openrouter_generator_joins_content_parts(monkeypatch: pytest.MonkeyPatc
     context = DraftContext(
         client_text="Перевод не дошёл.",
         facts="",
-        scenario_key=None,
-        scenario_hint=None,
         reference=None,
         regulation_excerpt=None,
     )
@@ -264,8 +257,6 @@ def test_openrouter_generator_logs_empty_content_with_reasoning(
     context = DraftContext(
         client_text="Перевод не дошёл.",
         facts="",
-        scenario_key=None,
-        scenario_hint=None,
         reference=None,
         regulation_excerpt=None,
     )

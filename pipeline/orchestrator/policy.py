@@ -15,7 +15,6 @@ from pipeline.DataModels import (
     Stage,
     TraceStatus,
 )
-from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 from pipeline.orchestrator.splitting import RuleSplitter, Splitter
@@ -153,10 +152,7 @@ def requires_l2(state: AgentState) -> bool:
         or has_unreadable_attachment_context(state)
         or classified_multi_intent
         or is_individual_calculation(state.text_model)
-        or (
-            PERSONAL_REVIEW_PATTERN.search(state.text_model) is not None
-            and has_reviewed_scenario(state.text_l2 or state.text_model)
-        )
+        or PERSONAL_REVIEW_PATTERN.search(state.text_model) is not None
     )
 
 

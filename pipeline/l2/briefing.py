@@ -3,13 +3,11 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from functools import cache
-from pathlib import Path
 from typing import Protocol
 
 from pipeline.agent_intake.tools import PREPARE_TEXT
 from pipeline.DataModels import EscalationReason
-from pydantic import BaseModel, HttpUrl, TypeAdapter
+from pydantic import BaseModel, HttpUrl
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
 
@@ -52,8 +50,6 @@ class DraftContext:
 
     client_text: str
     facts: str
-    scenario_key: str | None
-    scenario_hint: str | None
     reference: RegulationReference | None
     regulation_excerpt: str | None
 
@@ -62,99 +58,6 @@ class DraftGenerator(Protocol):
     def __call__(self, context: DraftContext) -> str: ...
 
 
-class _ReviewedSection(BaseModel):
-    chunk_id: str
-    product: str
-    version: str
-    section: str
-
-
-@cache
-def _catalog() -> dict[str, tuple[_ReviewedSection, ...]]:
-    source = Path(__file__).with_name("regulations.json").read_bytes()
-    return TypeAdapter(dict[str, tuple[_ReviewedSection, ...]]).validate_json(source)
-
-
-@dataclass(frozen=True)
-class _Scenario:
-    key: str
-    signal: re.Pattern[str]
-    draft: str
-    context: re.Pattern[str] | None = None
-    correction: re.Pattern[str] | None = None
-    negation: re.Pattern[str] | None = None
-
-
-_SCENARIOS = (
-    _Scenario(
-        "missing_transfer",
-        re.compile(
-            r"\bперевод\w*[^.!?\n]{0,80}\bне\s+(?:дош[её]л|приш[её]л|зачислился)"
-            r"|\bполучател\w*\s+(?:их|его|ничего)\s+не\s+(?:получил|увидел)[аи]?\b"
-            r"|\bполучател\w*[^.!?\n]{0,40}\bне\s+(?:получил|увидел)[аи]?\s+(?:деньги|перевод)\b"
-            r"|\bполучател\w*[^.!?\n]{0,30}\bне\s+(?:пришл[ои]|поступил[ои])\b"
-            r"(?=\s*(?:$|[.!?,;]|(?:денег|деньги|средства|средств|перевод)\b))"
-        ),
-        "По вопросу о переводе можно проверить его статус по данным операции.",
-        context=re.compile(r"\b(?:перевод\w*|перев[её]л\w*|отправил\w*)\b"),
-        correction=re.compile(
-            r"\b(?:(?:в итоге|позже|затем|потом|сейчас|теперь|уже)\s+"
-            r"(?:(?:перевод|деньги|средства)\s+)?|(?:перевод|деньги|средства)\s+(?:уже\s+)?)"
-            r"(?:дош[её]л|дошли|приш[её]л|пришли|поступил[аи]?|зачислил(?:ся|ись)|зачислен[аы]?)"
-            r"(?=\s*(?:$|[.!?,;]|но\b|на\b|к\b|получателю\b))"
-        ),
-    ),
-    _Scenario(
-        "early_loan_repayment",
-        re.compile(
-            r"\bдосрочн\w*[^.!?\n]{0,45}\bпога[сш]\w*[^.!?\n]{0,35}\b(?:кредит\w*|за[её]м\w*|займ\w*)"
-            r"|\bпога[сш]\w*[^.!?\n]{0,35}\bкредит\w*[^.!?\n]{0,40}\bдосрочн\w*"
-        ),
-        "Сверить по условиям кредита порядок досрочного погашения.",
-    ),
-    _Scenario(
-        "early_deposit_closure",
-        re.compile(
-            r"\bдосрочн\w*[^.!?\n]{0,40}\b(?:закры\w*|расторг\w*)[^.!?\n]{0,35}\b(?:вклад\w*|депозит\w*)"
-            r"|\bзакры\w*[^.!?\n]{0,25}\b(?:вклад\w*|депозит\w*)[^.!?\n]{0,40}\b(?:досрочн\w*|раньше срока)"
-        ),
-        "Проверить условия досрочного закрытия вклада и порядок пересчёта процентов.",
-        negation=re.compile(
-            r"\bне\s+(?:хочу|планирую|буду|собираюсь)\s+(?:закры\w*|расторг\w*)"
-            r"|\b(?:закры\w*|расторг\w*)[^.!?\n]{0,40}\bне\s+(?:хочу|планирую|буду|собираюсь)\b"
-        ),
-    ),
-    _Scenario(
-        "partial_deposit_withdrawal",
-        re.compile(
-            r"\b(?:снять|снима\w*)\s+(?:только\s+)?часть\s+(?:суммы|денег|вклада|средств)\b"
-            r"|\bчастичн\w*\s+сняти\w*\b"
-        ),
-        "Проверить, допускает ли вклад частичное снятие, какой действует неснижаемый "
-        "остаток и как снятие повлияет на начисленные проценты.",
-        context=re.compile(r"\b(?:вклад\w*|депозит\w*)\b"),
-    ),
-    _Scenario(
-        "login_sms",
-        re.compile(
-            r"\b(?:смс|sms)[^.!?\n]{0,40}\bне\s+приход\w*"
-            r"|\bне\s+приход\w*[^.!?\n]{0,35}\b(?:смс|sms)\b"
-        ),
-        "Подскажите, пожалуйста, на каком этапе входа возникает проблема с SMS.",
-        context=re.compile(r"\b(?:вход\w*|войти|зайти|авторизац\w*)\b"),
-    ),
-    _Scenario(
-        "app_start",
-        re.compile(r"\bприложени\w*[^.!?\n]{0,35}\b(?:вылета\w*|не запуска\w*|не открыва\w*)"),
-        "Для проверки запуска приложения пригодятся модель устройства и версия приложения.",
-    ),
-    _Scenario(
-        "statement_request",
-        re.compile(r"\bвыписк\w*"),
-        "Выписку по счёту можно заказать в приложении: раздел «Счета» → «Выписки и справки», "
-        "затем выберите период и формат.",
-    ),
-)
 _PRODUCT_NAMES = {
     "cards": "карты",
     "credits": "кредиты",
@@ -165,69 +68,21 @@ _PRODUCT_NAMES = {
 }
 
 
-def _find_scenario(safe_text: str) -> _Scenario | None:
-    text = safe_text.casefold()
-    matches = [
-        scenario
-        for scenario in _SCENARIOS
-        if (signal := next(reversed(list(scenario.signal.finditer(text))), None)) is not None
-        and (scenario.context is None or scenario.context.search(text))
-        and (scenario.negation is None or not scenario.negation.search(text))
-        and (scenario.correction is None or not scenario.correction.search(text, signal.end()))
-    ]
-    return matches[0] if len(matches) == 1 else None
-
-
-def _reviewed_sections(scenario: _Scenario) -> tuple[_ReviewedSection, ...]:
-    return _catalog().get(scenario.key, ())
-
-
-def has_reviewed_scenario(safe_text: str) -> bool:
-    """Whether the request matches a reviewed operator-handoff scenario."""
-    return _find_scenario(safe_text) is not None
-
-
-def regulation_filters(safe_text: str, version: str) -> tuple[frozenset[str], frozenset[str]]:
-    """Return reviewed products and chunks for a single recognized L2 scenario."""
-    scenario = _find_scenario(safe_text)
-    if scenario is None:
-        return frozenset(), frozenset()
-    sections = [section for section in _reviewed_sections(scenario) if section.version == version]
-    return (
-        frozenset(section.product for section in sections),
-        frozenset(section.chunk_id for section in sections),
-    )
-
-
-def _find_reference_with_text(
-    scenario: _Scenario | None, candidates: Iterable[RegulationCandidate]
+def _pick_reference(
+    candidates: Iterable[RegulationCandidate],
 ) -> tuple[RegulationReference | None, str | None]:
-    if scenario is None:
-        return None, None
-    reviewed = {
-        (section.chunk_id, section.product, section.version, section.section)
-        for section in _reviewed_sections(scenario)
-    }
+    """Возвращает первый найденный поиском регламент как источник карточки L2."""
     for candidate in candidates:
-        key = (candidate.chunk_id, candidate.product, candidate.version, candidate.section)
-        if key in reviewed:
-            reference = RegulationReference(
-                chunk_id=candidate.chunk_id,
-                product=candidate.product,
-                version=candidate.version,
-                section=candidate.section,
-                source_url=candidate.source_url,
-            )
-            text = getattr(candidate, "text", None)
-            return reference, text if isinstance(text, str) and text.strip() else None
+        reference = RegulationReference(
+            chunk_id=candidate.chunk_id,
+            product=candidate.product,
+            version=candidate.version,
+            section=candidate.section,
+            source_url=candidate.source_url,
+        )
+        text = getattr(candidate, "text", None)
+        return reference, text if isinstance(text, str) and text.strip() else None
     return None, None
-
-
-def _find_reference(
-    scenario: _Scenario | None, candidates: Iterable[RegulationCandidate]
-) -> RegulationReference | None:
-    reference, _ = _find_reference_with_text(scenario, candidates)
-    return reference
 
 
 def _source_draft(chunk_id: str, text: str, limit: int = 1200) -> str:
@@ -316,15 +171,11 @@ def _excerpt(text: str, limit: int = 720) -> str:
 
 
 def _rules_draft(
-    scenario: _Scenario | None,
     reference: RegulationReference | None,
     source_excerpt: str | None,
 ) -> str:
-    if scenario and reference:
-        draft = scenario.draft
-        if source_excerpt:
-            draft = f"{draft}\n\n{source_excerpt}"
-        return draft
+    if reference is not None and source_excerpt:
+        return source_excerpt
     return "Спасибо за обращение. Для ответа необходимо уточнить детали."
 
 
@@ -338,13 +189,14 @@ def build_l2_briefing(
 ) -> L2Briefing:
     """Собирает поля тикета до маршрутизации, без сетевых вызовов.
 
+    candidates — результаты поиска по регламентам, упорядоченные от лучшего
+    совпадения (эмбеддер и реранкер). Первый найденный чанк цитируется в карточке.
     draft_generator используется для тестовой генерации черновика через внешний
-    API; без него черновик собирается по проверенным шаблонам.
+    API; без него черновик содержит цитату из найденного регламента.
     """
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
     entities = extract_prepared_entities(safe, mask_map)
-    scenario = _find_scenario(safe)
-    reference, source_text = _find_reference_with_text(scenario, candidates)
+    reference, source_text = _pick_reference(candidates)
     source_excerpt = (
         _source_draft(reference.chunk_id, source_text)
         if reference is not None and source_text
@@ -368,8 +220,6 @@ def build_l2_briefing(
         context = DraftContext(
             client_text=excerpt,
             facts=fact_lines,
-            scenario_key=scenario.key if scenario else None,
-            scenario_hint=scenario.draft if scenario else None,
             reference=reference,
             regulation_excerpt=source_excerpt,
         )
@@ -382,9 +232,9 @@ def build_l2_briefing(
                 error,
             )
             generated = ""
-        draft = generated or _rules_draft(scenario, reference, source_excerpt)
+        draft = generated or _rules_draft(reference, source_excerpt)
     else:
-        draft = _rules_draft(scenario, reference, source_excerpt)
+        draft = _rules_draft(reference, source_excerpt)
 
     return L2Briefing(
         entities=entities,

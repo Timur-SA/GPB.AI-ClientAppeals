@@ -148,10 +148,6 @@ def _prompt(context: DraftContext) -> str:
     ]
     if context.facts:
         parts.append(f"\nИзвлечённые факты:\n{context.facts}")
-    if context.scenario_key:
-        parts.append(f"\nРаспознанный сценарий: {context.scenario_key}.")
-    if context.scenario_hint:
-        parts.append(f"Ориентир для черновика: {context.scenario_hint}")
     if context.reference and context.regulation_excerpt:
         parts.append(
             f"\nФрагмент проверенного регламента ({context.reference.section}):\n"
