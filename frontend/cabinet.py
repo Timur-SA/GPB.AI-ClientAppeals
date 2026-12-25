@@ -4,6 +4,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -20,6 +21,8 @@ FULLSCREEN = ('<style>header[data-testid="stHeader"]{display:none}.stApp{backgro
               'iframe{position:fixed;inset:0;width:100vw!important;height:100vh!important;border:0;z-index:10}</style>')
 CLIENT_ID = 'demo-standard'  # от чьего имени пишет аккаунт клиента
 ALLOWED = {'operator': {'demo', 'client', 'reply', 'escalate'}, 'client': {'demo'}}
+TICKETS_TTL = 15
+STATS_TTL = 60
 view = components.declare_component('operator_cabinet', path=str(HERE / 'assets'))
 
 
@@ -47,7 +50,7 @@ def submit_demo(action):
                                           action['attachments'], action.get('thread_id') or '')
     except ValueError as error:
         raise api_client.ApiError(str(error)) from error
-    result = api_client.submit(API_URL, payload)
+    result = api_client.submit(API_URL, payload, include_details=False)
     return {**{key: result.get(key) for key in ('request_id', 'thread_id', 'decision', 'reasons', 'reply')},
             'documents': [source['document_name'] for source in result.get('sources') or []],
             'seconds': time.monotonic() - started}
@@ -65,8 +68,9 @@ def enter(action, state):
     else:
         role = auth.logout(action['token'])
     # Данные прежнего аккаунта не должны попасть к следующему.
-    state.update(role=role, data=None, clients={}, results=[{'id': item['id'], 'error': None}
-                                                            for item in state.get('results', [])])
+    results = [{'id': item['id'], 'error': None} for item in state.get('results', [])]
+    state.clear()
+    state.update(role=role, data=None, clients={}, results=results)
     return result
 
 
@@ -86,6 +90,9 @@ def perform(action, state):
         return {'id': action['id'], 'error': 'Войдите ещё раз'}
     if role == 'client':
         action = {**action, 'client_id': CLIENT_ID}
+    if kind in ('demo', 'reply', 'escalate'):
+        # A failed response can still mean the API applied the change.
+        state.pop('data_refresh', None)
     try:
         if kind == 'demo':
             return {'id': action['id'], 'error': None, 'demo': submit_demo(action)}
@@ -100,7 +107,25 @@ def perform(action, state):
     return {'id': action['id'], 'error': None}
 
 
-@st.fragment(run_every=15)
+def refresh(state, key, ttl, load):
+    """Обновляет часть данных сеанса и сохраняет последний ответ при сбое API."""
+    refresh_key = f'{key}_refresh'
+    expires, error = state.get(refresh_key, (0, None))
+    now = time.monotonic()
+    if now >= expires:
+        try:
+            data = load()
+            if not state.get(f'{key}_version') or data != state.get(key):
+                state[key] = data
+                state[f'{key}_version'] = uuid4().hex
+            error = None
+        except api_client.ApiError as failure:
+            error = str(failure)
+        state[refresh_key] = now + ttl, error
+    return error
+
+
+@st.fragment(run_every=TICKETS_TTL)
 def workspace():
     state = st.session_state.setdefault('cabinet_state', {'role': None, 'results': [], 'clients': {}, 'data': None})
     # Значение компонента сохраняется между запусками, поэтому выполненные действия пропускаем.
@@ -111,12 +136,17 @@ def workspace():
             state['results'] = (state['results'] + [result])[-50:]
     error, role = None, state['role']
     if role:
-        try:
-            data = api_client.operator_data(API_URL)
-            state['data'] = client_data(data) if role == 'client' else data
-        except api_client.ApiError as failure:
-            error = str(failure)
-    view(role=role, data=state['data'], clients=state['clients'], results=state['results'], error=error,
+        def load_tickets():
+            data = api_client.operator_tickets(API_URL)
+            return client_data(data) if role == 'client' else data
+
+        error = refresh(state, 'data', TICKETS_TTL, load_tickets)
+        if role == 'operator':
+            stats_error = refresh(state, 'stats', STATS_TTL, lambda: api_client.operator_stats(API_URL))
+            error = error or stats_error
+    view(role=role, data=state['data'], data_version=state.get('data_version'),
+         stats=state.get('stats'), stats_version=state.get('stats_version'),
+         clients=state['clients'], results=state['results'], error=error,
          evaluation=evaluation() if role == 'operator' else None, key='cabinet', default=None)
 
 

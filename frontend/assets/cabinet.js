@@ -23,6 +23,7 @@ const mini = r => { const Y = { auto: 9, l2: 28, hitl: 47 };
 /* ---------- очередь ---------- */
 const S = { view: 'tickets', tab: 'all', q: '', id: null, period: 'week' };
 let TICKETS = [], STATS = [], EVAL = null, CLIENTS = {}, TOTAL = { tickets: 0, archive: 0 }, OFFLINE = null, READY = false;
+let listKey, tabsKey, searchTimer, ticketVersion;
 const ANS = {}, SENT = new Map(); // тексты ответов и действия, которые ждут подтверждения API
 // Решённые обращения остаются в списке 5 секунд, затем уходят в архив
 const PAUSE = 5000;
@@ -40,6 +41,7 @@ const left = id => `<small data-left="${id}">${secs(id)} с</small>`;
 const files = n => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'файл' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'файла' : 'файлов'}`;
 const MSK = o => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', ...o });
 const DAY = MSK({ day: 'numeric', month: 'short' }), TIME = MSK({ hour: '2-digit', minute: '2-digit' });
+const HOUR = MSK({ hour: '2-digit', hourCycle: 'h23' });
 const day = d => DAY.format(d).replace('.', ''), when = d => !d ? '' : day(d) === day(new Date()) ? TIME.format(d) : `${day(d)}, ${TIME.format(d)}`;
 
 /* ---------- данные API ---------- */
@@ -73,17 +75,33 @@ function row(t) {
     : t.status === 'autosent' ? `<button class="btn esc" data-act="escalate" data-for="${t.id}">Эскалация ${left(t.id)}</button>` : `<span class="btn">В архив ${left(t.id)}</span>`;
   return `<div class="slot">${line}${late}</div>`;
 }
-function visible() {
+function visible(all) {
   const q = S.q.trim().toLowerCase();
-  const a = pool().filter(t => TABS[S.tab][1](t) && (!q || [t.name, t.text, t.no, t.cat, t.why].join(' ').toLowerCase().includes(q)));
+  const a = all.filter(t => TABS[S.tab][1](t) && (!q || [t.name, t.text, t.no, t.cat, t.why].join(' ').toLowerCase().includes(q)));
   return S.view === 'archive' ? a.sort((x, y) => (y.done || y.at || 0) - (x.done || x.at || 0)) : ordered(a);
 }
-function drawList() {
-  const arc = S.view === 'archive', all = pool(), top = $('#list').scrollTop, a = visible(), focus = document.activeElement?.closest?.('.row')?.dataset.id;
+function drawList(tickets, empty) {
+  const list = $('#list'), top = list.scrollTop, focus = document.activeElement?.closest?.('.row')?.dataset.id;
+  list.innerHTML = tickets.map(row).join('') || `<p class="none">${empty}</p>`;
+  list.scrollTop = top; if (focus) $(`.row[data-id="${focus}"]`)?.focus({ preventScroll: true });
+}
+function updateList() {
+  if ($('#desk').hidden) return;
+  const arc = S.view === 'archive', all = pool(), a = visible(all);
   $('#qtitle').textContent = arc ? 'Архив' : 'Обращения'; $('#arcn').textContent = TOTAL.archive ? fmt(Math.max(0, TOTAL.archive - LEAVE.size)) : '';
-  $('#tabs').innerHTML = Object.entries(TABS).map(([k, [n, f]]) => `<button data-tab="${k}" aria-pressed="${k === S.tab}">${n} <span>${all.filter(f).length}</span></button>`).join('');
-  $('#list').innerHTML = a.map(row).join('') || `<p class="none">${!READY ? (OFFLINE ? '<b>Обращения не загрузились</b>Повторим сами через несколько секунд.' : '<b>Загружаем обращения</b>') : all.length ? '<b>Ничего не нашлось</b>Измените запрос или выберите другой маршрут.' : arc ? '<b>В архиве пусто</b>Решённые обращения переходят сюда через 5 секунд.' : '<b>Все обращения разобраны</b>Новые появятся здесь сами, решённые лежат в архиве.'}</p>`;
-  $('#list').scrollTop = top; if (focus) $(`.row[data-id="${focus}"]`)?.focus({ preventScroll: true });
+  const tabs = Object.entries(TABS).map(([k, [n, f]]) => [k, n, all.filter(f).length]);
+  const nextTabs = JSON.stringify([S.tab, tabs]);
+  if (nextTabs !== tabsKey) {
+    tabsKey = nextTabs;
+    $('#tabs').innerHTML = tabs.map(([k, n, count]) => `<button data-tab="${k}" aria-pressed="${k === S.tab}">${n} <span>${count}</span></button>`).join('');
+  }
+  const empty = a.length ? '' : !READY ? (OFFLINE ? '<b>Обращения не загрузились</b>Повторим сами через несколько секунд.' : '<b>Загружаем обращения</b>') : all.length ? '<b>Ничего не нашлось</b>Измените запрос или выберите другой маршрут.' : arc ? '<b>В архиве пусто</b>Решённые обращения переходят сюда через 5 секунд.' : '<b>Все обращения разобраны</b>Новые появятся здесь сами, решённые лежат в архиве.';
+  // Таймеры обновляют свой текст отдельно, поэтому в сравнении важен только тип строки.
+  const nextList = JSON.stringify([arc, day(new Date()), empty, a.map(t => [
+    t.id, t.vip, t.name, t.src, t.text, t.att, arc ? t.done || t.at : t.at,
+    t.route, stat(t), HOLD.has(t.id), LEAVE.has(t.id),
+  ])]);
+  if (nextList !== listKey) { listKey = nextList; drawList(a, empty); }
   $('#note').classList.toggle('bad', !!OFFLINE); const n = TICKETS.filter(t => arc === (t.status !== 'need')).length, total = TOTAL[S.view]; $('#note').hidden = !OFFLINE && total <= n;
   $('#note').textContent = OFFLINE || `Показаны последние ${fmt(n)} из ${fmt(total)}`;
 }
@@ -146,9 +164,9 @@ function act(a, id) {
   if (a === 'pvclose') $('#preview').close();
   if (a === 'insert') { const e = $('#answer'), old = e.value; e.value = ANS[t.id] = t.draft; e.focus(); if (old.trim() && old !== t.draft) toast('Черновик заменил ваш текст', () => { ANS[t.id] = old; drawCard(); }); }
   if (a === 'preview') text() ? preview(t, text()) : toast('Сначала напишите ответ');
-  if (a === 'send') { if (!text()) { toast('Сначала напишите ответ'); return $('#answer').focus(); } if ($('#preview').open) $('#preview').close(); if (waits(t)) { ANS[t.id] = text(); HOLD.set(t.id, { text: text(), until: Date.now() + PAUSE }); drawList(); drawCard(); } }
-  if (a === 'cancel' && HOLD.delete(t.id)) { drawList(); if (S.id === t.id) drawCard(); else go(t.id); $('#answer').focus(); toast('Отправка отменена, текст сохранён'); }
-  if (a === 'escalate' && !sending(t.id)) { LEAVE.delete(t.id); ask({ type: 'escalate', request_id: t.id }, 'Обращение передано оператору'); drawList(); drawCard(); }
+  if (a === 'send') { if (!text()) { toast('Сначала напишите ответ'); return $('#answer').focus(); } if ($('#preview').open) $('#preview').close(); if (waits(t)) { ANS[t.id] = text(); HOLD.set(t.id, { text: text(), until: Date.now() + PAUSE }); updateList(); drawCard(); } }
+  if (a === 'cancel' && HOLD.delete(t.id)) { updateList(); if (S.id === t.id) drawCard(); else go(t.id); $('#answer').focus(); toast('Отправка отменена, текст сохранён'); }
+  if (a === 'escalate' && !sending(t.id)) { LEAVE.delete(t.id); ask({ type: 'escalate', request_id: t.id }, 'Обращение передано оператору'); updateList(); drawCard(); }
   if (a === 'logout') logout();
   if (a === 'demo') { if (DEMO.result && DEMO.result.decision !== 'clarify') Object.assign(DEMO, { text: '', files: [], thread: '', result: null }); drawDemo(); $('#demo').showModal(); }
   if (a === 'dmclose') $('#demo').close();
@@ -160,14 +178,17 @@ function act(a, id) {
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.id) go(d.id);
-  else if (d.tab) { S.tab = d.tab; drawList(); $(`[data-tab=${d.tab}]`).focus(); }
+  else if (d.tab) { S.tab = d.tab; updateList(); $(`[data-tab=${d.tab}]`).focus(); }
   else if (d.period) { S.period = d.period; drawMetrics(); $(`[data-period=${d.period}]`).focus(); }
   else if (d.table) { const c = b.closest('.chart'), v = c.querySelector('.view'), t = c.querySelector('.tw'); t.hidden = !t.hidden; v.hidden = !t.hidden; b.textContent = t.hidden ? 'Таблица' : 'График'; if (t.hidden) plots(); }
   else if (d.example) { const [, text, client, channel] = EXAMPLES[d.example]; Object.assign(DEMO, { text, client, channel, error: '' }); drawDemo(); $(`[data-example="${d.example}"]`).focus(); }
   else if (d.act) act(d.act, d.for);
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { S.q = e.target.value; drawList(); }
+  if (e.target.id === 'q') {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { S.q = e.target.value; updateList(); }, 180);
+  }
   if (e.target.id === 'answer') ANS[S.id] = e.target.value;
   if (e.target.dataset.demo) { DEMO[e.target.dataset.demo] = e.target.value; if (e.target.id === 'dclient') $('#down').hidden = e.target.value !== 'own'; }
   const box = { dfiles: DEMO, cfiles: MINE }[e.target.id];
@@ -229,6 +250,8 @@ function logout() {
 function enter(role) {
   ROLE = role; document.body.dataset.role = role || 'guest';
   TICKETS = []; STATS = []; CLIENTS = {}; READY = false; S.id = null; GONE.clear(); LEAVE.clear(); Object.keys(ANS).forEach(k => delete ANS[k]);
+  listKey = tabsKey = ticketVersion = metricsKey = statsVersion = adaptedStatsVersion = undefined;
+  rawStats = points = []; EVAL = null; clearTimeout(searchTimer);
   Object.assign(DEMO, { text: '', files: [], thread: '', result: null, error: '', busy: false }); Object.assign(MINE, { text: '', files: [], thread: '', ask: '', error: '', busy: false });
   document.querySelectorAll('dialog[open]').forEach(d => d.close()); $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').value = '';
   if (role !== 'operator') { document.body.classList.remove('tickets'); history.replaceState(null, '', location.pathname + location.search); }
@@ -262,22 +285,36 @@ function drawMine(a, error) {
 }
 
 /* ---------- метрики ---------- */
+let rawStats = [], points = [], statsVersion, adaptedStatsVersion, metricsKey;
 const RC = [['hitl', 'Оператор (HITL)'], ['l2', 'Специалист L2'], ['auto', 'Автоответ']];
 const tbl = (h, rows) => `<div class="tw" hidden tabindex="0"><table><thead><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const chart = (w, title, sub, body, table) => `<section class="panel chart ${w}"><header><h3>${title}</h3><button class="link" data-table="1">Таблица</button></header><p>${sub}</p><div class="view">${body}</div>${table}</section>`;
 const hbars = (a, total) => { const m = a[0][1]; return `<div class="hb">${a.map(([n, v]) => `<span>${n}</span><div data-tip="${n}\n${fmt(v)} (${Math.round(v / total * 100)}%)"><i style="width:${v / m * 82}%"></i><b>${fmt(v)}</b></div>`).join('')}</div>`; };
 const PERIOD = { day: ['Сегодня', 1], week: ['7 дней', 7], month: ['30 дней', 30] };
 // Точки графика: часы сегодняшнего дня либо календарные дни по Москве
-function series() {
-  const n = PERIOD[S.period][1], now = new Date(), H = MSK({ hour: '2-digit', hourCycle: 'h23' });
-  const keys = n === 1 ? Array.from({ length: +H.format(now) + 1 }, (_, i) => `${i}:00`) : Array.from({ length: n }, (_, i) => day(new Date(now - (n - 1 - i) * 864e5)));
+function series(now) {
+  const n = PERIOD[S.period][1];
+  const keys = n === 1 ? Array.from({ length: +HOUR.format(now) + 1 }, (_, i) => `${i}:00`) : Array.from({ length: n }, (_, i) => day(new Date(now - (n - 1 - i) * 864e5)));
   const days = new Set(n === 1 ? [day(now)] : keys), rows = STATS.filter(x => days.has(day(x.at)));
-  const key = x => n === 1 ? `${+H.format(x.at)}:00` : day(x.at), mean = a => a.length ? a.reduce((s, x) => s + x.wait, 0) / a.length : null;
+  const key = x => n === 1 ? `${+HOUR.format(x.at)}:00` : day(x.at), mean = a => a.length ? a.reduce((s, x) => s + x.wait, 0) / a.length : null;
   return { rows, mean, pts: keys.map(k => { const a = rows.filter(x => x.wait != null && key(x) === k); return { key: k, tL: mean(a.filter(x => x.route === 'l2')), tH: mean(a.filter(x => x.route === 'hitl')) }; }) };
 }
 const mins = v => v == null ? 'нет' : v < 1 ? 'меньше 1 мин' : v < 120 ? fmt(v) + ' мин' : fmt(v / 60) + ' ч';
 function drawMetrics() {
-  const { rows, pts, mean } = series(), dec = v => v.toFixed(2).replace('.', ','), answered = rows.filter(x => x.wait != null), kept = rows.filter(x => x.kept != null), by = {};
+  if ($('#metrics').hidden) return;
+  const now = new Date(), nextKey = JSON.stringify([statsVersion, EVAL, S.period, day(now), S.period === 'day' ? HOUR.format(now) : null]);
+  if (nextKey === metricsKey) return;
+  metricsKey = nextKey;
+  if (statsVersion !== adaptedStatsVersion) {
+    adaptedStatsVersion = statsVersion;
+    STATS = rawStats.map(x => {
+      const at = new Date(x.created_at);
+      return { at, route: x.route, open: x.open, reason: x.escalation_reason, kept: x.draft_kept,
+        wait: x.answered_at ? Math.max(0, (new Date(x.answered_at) - at) / 6e4) : null };
+    });
+  }
+  const { rows, pts, mean } = series(now), dec = v => v.toFixed(2).replace('.', ','), answered = rows.filter(x => x.wait != null), kept = rows.filter(x => x.kept != null), by = {};
+  points = pts;
   rows.filter(x => x.route === 'hitl').forEach(x => { const k = WHY[x.reason] || x.reason || 'Ручная проверка'; by[k] = (by[k] || 0) + 1; });
   const why = Object.entries(by).sort((x, y) => y[1] - x[1]), people = why.reduce((s, x) => s + x[1], 0), E = EVAL?.routes, tot = E ? E.hitl + E.l2 + E.auto : 0, pct = v => Math.round(v / tot * 100);
   const none = s => `<p class="empty">${s}</p>`;
@@ -302,8 +339,9 @@ function axes(svg, max, keys, L, R, unit) {
   return { W, H, y, x, bw, L, R, html: ticks.map(t => `<path d="M${L} ${y(t)}H${W - R}" stroke="#a9cfe6"/><text x="${L - 8}" y="${y(t) + 5}" text-anchor="end">${(+t.toFixed(2)).toLocaleString('ru-RU')}${unit}</text>`).join('') + keys.map((k, i) => (keys.length - 1 - i) % every ? '' : `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${k}</text>`).join('') };
 }
 function plots() {
+  if (ROLE !== 'operator' || $('#metrics').hidden) return;
   const t = $('#time'); if (!t?.clientWidth) return;
-  const { pts } = series(), top = Math.max(1, ...pts.flatMap(x => [x.tL || 0, x.tH || 0])), hours = top >= 180, u = hours ? 60 : 1, a = axes(t, top / u, pts.map(x => x.key), 62, 24, hours ? ' ч' : ' мин');
+  const pts = points, top = Math.max(1, ...pts.flatMap(x => [x.tL || 0, x.tH || 0])), hours = top >= 180, u = hours ? 60 : 1, a = axes(t, top / u, pts.map(x => x.key), 62, 24, hours ? ' ч' : ' мин');
   // Дни без ответов не рисуем нулём: линия соединяет только измеренные точки
   const line = (k, c) => { const p = pts.map((d, i) => [d[k], i]).filter(x => x[0] != null).map(([v, i]) => [a.x(i), a.y(v / u)]); return p.length ? `<path d="M${p.map(x => x.join(' ')).join('L')}" fill="none" stroke="var(--${c})" stroke-width="2.500" stroke-linejoin="round" stroke-linecap="round"/>${p.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.500" fill="var(--${c})" stroke="var(--panel)" stroke-width="2"/>`).join('')}` : ''; };
   t.innerHTML = a.html + `<path id="cross" stroke="#3f617b" d=""/>` + line('tL', 'l2') + line('tH', 'hitl') + pts.map((d, i) => `<rect data-x="${a.x(i)}" data-tip="${d.key}\nL2: ${mins(d.tL)}\nHITL: ${mins(d.tH)}" x="${a.x(i) - a.bw / 2}" y="0" width="${a.bw}" height="${a.H - 30}" fill="transparent"/>`).join('');
@@ -315,12 +353,15 @@ const ro = new ResizeObserver(() => { if (!$('#metrics').hidden) plots(); }); ro
 function open(h) { history.pushState(null, '', '#' + h); route(h); }
 function route(h) {
   const m = h === 'metrics', view = h === 'archive' || h === 'tickets' ? h : S.view;
-  if (view !== S.view) Object.assign(S, { view, tab: 'all', q: '' }), $('#q').value = '';
+  if (view !== S.view) {
+    clearTimeout(searchTimer);
+    Object.assign(S, { view, tab: 'all', q: '' }); $('#q').value = '';
+  }
   const id = h.startsWith('t-') && TICKETS.some(t => t.id === h.slice(2)) ? h.slice(2) : null, was = S.id; S.id = m ? null : id;
   document.body.classList.toggle('tickets', !m); $('#desk').hidden = m; $('#metrics').hidden = !m;
   document.querySelectorAll('.nav a[href^="#"]').forEach(a => a.getAttribute('href') === (m ? '#metrics' : '#' + S.view) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   $('#tip').hidden = true; if ($('#preview').open) $('#preview').close();
-  if (m) { drawMetrics(); scrollTo(0, 0); } else { drawList(); drawCard(); if (S.id && S.id !== was) { const n = cur().name; if (!CLIENTS[n]) ask({ type: 'client', client_id: n }); $('#card h1').focus({ preventScroll: true }); scrollTo(0, 0); } }
+  if (m) { drawMetrics(); scrollTo(0, 0); } else { updateList(); drawCard(); if (S.id && S.id !== was) { const n = cur().name; if (!CLIENTS[n]) ask({ type: 'client', client_id: n }); $('#card h1').focus({ preventScroll: true }); scrollTo(0, 0); } }
 }
 const fromUrl = () => { if (ROLE === 'operator') route(location.hash.slice(1) || 'tickets'); }; addEventListener('popstate', fromUrl);
 document.querySelector('.nav').addEventListener('click', e => { const h = e.target.closest('a')?.getAttribute('href'); if (h?.startsWith('#')) { e.preventDefault(); open(h.slice(1)); } });
@@ -334,11 +375,11 @@ function ask(action, done) {
   const id = Date.now() + '-' + Math.random().toString(36).slice(2); SENT.set(id, { ...action, id, done }); flush();
 }
 const LOST = {}; // клиенты, чьи данные не загрузились
-let shown = '', seen = '', mine = '';
+let mine = '';
 const face = () => { const t = cur(); return JSON.stringify([t, t && CLIENTS[t.name], t && [stat(t), sending(t.id)]]); };
 addEventListener('message', e => {
   if (e.source !== parent || e.data?.type !== 'streamlit:render') return;
-  const { data, clients, results, error, evaluation, role } = e.data.args; let secret = false;
+  const { data, data_version, stats, stats_version, clients, results, error, evaluation, role } = e.data.args; let secret = false;
   for (const r of results) {
     const a = SENT.get(r.id); if (!['login', 'session', 'logout'].includes(a?.type)) continue; SENT.delete(r.id); secret = true;
     if (a.type === 'login') { if (r.error) { $('#lerr').textContent = r.error; $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').select(); } else keep(r.token); } else if (r.error || a.type === 'logout') keep();
@@ -352,9 +393,13 @@ addEventListener('message', e => {
     for (const r of results) if (SENT.has(r.id)) { SENT.delete(r.id); written(r); }
     const m = JSON.stringify([data, error]); if (fresh || m !== mine) { mine = m; drawMine(data?.tickets || [], error); } return;
   }
-  shown = face(); CLIENTS = { ...LOST, ...clients }; EVAL = evaluation; OFFLINE = error;
-  if (data) {
+  const shown = face(); CLIENTS = { ...LOST, ...clients }; EVAL = evaluation; OFFLINE = error;
+  rawStats = stats || []; statsVersion = stats_version;
+  if (data && data_version !== ticketVersion) {
+    ticketVersion = data_version;
     TOTAL = { tickets: data.open_total, archive: data.archive_total }; TICKETS = data.tickets.map(adapt);
+  }
+  if (data) {
     for (const t of TICKETS) {
       if (t.status === 'need') { GONE.delete(t.id); LEAVE.delete(t.id); continue; }
       if (GONE.has(t.id) || LEAVE.has(t.id)) continue;
@@ -362,13 +407,11 @@ addEventListener('message', e => {
       if (READY && Date.now() - (t.done || t.at || 0) < 36e5) LEAVE.set(t.id, PAUSE); else GONE.add(t.id);
     }
     READY = true;
-    STATS = data.stats.map(x => ({ at: new Date(x.created_at), route: x.route, open: x.open, reason: x.escalation_reason, kept: x.draft_kept, wait: x.answered_at ? Math.max(0, (new Date(x.answered_at) - new Date(x.created_at)) / 6e4) : null }));
   }
   for (const r of results) { const a = SENT.get(r.id); if (!a) continue; SENT.delete(r.id); if (a.type === 'client') { if (r.error) CLIENTS[a.client_id] = LOST[a.client_id] = { active_products: [] }; } else if (a.type === 'demo') { Object.assign(DEMO, { busy: false, result: r.demo || null, error: r.error || '' }); drawDemo(); if (!$('#demo').open) toast(r.error || 'Агент обработал демо-обращение'); } else { if (r.error) GONE.delete(a.request_id); else if (a.type === 'reply') delete ANS[a.request_id]; toast(r.error || a.done); } }
   if (S.id && !cur()) { S.id = null; history.replaceState(null, '', '#' + S.view); }
-  if (fresh) fromUrl(); else drawList();
+  if (fresh) fromUrl(); else { updateList(); drawMetrics(); }
   if (!fresh && face() !== shown) { const a = document.activeElement, at = a?.id === 'answer' && [a.selectionStart, a.selectionEnd]; drawCard(); if (at && $('#answer')) { $('#answer').focus({ preventScroll: true }); $('#answer').setSelectionRange(...at); } }
-  const m = JSON.stringify([data?.stats, evaluation]); if (m !== seen) { seen = m; if (!$('#metrics').hidden) drawMetrics(); }
 });
 let last = Date.now();
 setInterval(() => {
@@ -377,7 +420,7 @@ setInterval(() => {
   for (const [id, h] of HOLD) if (h.until <= now) { HOLD.delete(id); GONE.add(id); ask({ type: 'reply', request_id: id, text: h.text }, 'Ответ отправлен, обращение в архиве'); moved = true; }
   // Отсчёт идёт, только пока оператор видит список
   if (seen) for (const [id, ms] of LEAVE) if (ms <= step) { LEAVE.delete(id); GONE.add(id); moved = true; } else LEAVE.set(id, ms - step);
-  if (moved) { drawList(); drawCard(); }
+  if (moved) { updateList(); drawCard(); }
   document.querySelectorAll('[data-left]').forEach(e => { const s = secs(e.dataset.left) + ' с'; if (e.textContent !== s) e.textContent = s; });
 }, 200);
 addEventListener('beforeunload', e => { if (HOLD.size || [...SENT.values()].some(x => x.type === 'reply')) e.preventDefault(); });
