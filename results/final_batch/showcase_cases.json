@@ -7,7 +7,7 @@
       "description": "Простой вопрос проходит классификацию, поиск, проверку опоры и output guardrail.",
       "expected_decision": "auto",
       "request_id": "7cae70a6-875a-5243-b31a-851e07525066",
-      "thread_id": "2e95e4c9-c796-4c0a-8293-02aa9cd47599",
+      "thread_id": "fecd12a1-14ff-41a1-9b93-ff88fd6f6f73",
       "decision": "auto",
       "reasons": [
         "request_validated"
@@ -26,7 +26,7 @@
       ],
       "classifier_source": "sklearn",
       "trace_path": "results/final_batch/traces/auto-faq.json",
-      "trace_sha256": "f673e5eae3f3410c2212de94190902aaa381199ae93a189db8467928c36cf74f"
+      "trace_sha256": "0e64191e05cdc5b7a708391ccffae2c601c8185b56071a1ebaae2dfc7efd30d4"
     },
     {
       "key": "l2-specialist",
@@ -34,7 +34,7 @@
       "description": "Персональный сценарий не уходит в автоответ и маршрутизируется в профильную очередь L2.",
       "expected_decision": "l2",
       "request_id": "9bd2396f-e46d-5af5-9075-b63339db9796",
-      "thread_id": "346767aa-047b-4f00-a79b-6c6afd9afb4b",
+      "thread_id": "6fd58f2e-a217-4955-8aa8-47a3e9c46ac3",
       "decision": "l2",
       "reasons": [
         "request_validated"
@@ -53,7 +53,7 @@
       ],
       "classifier_source": "sklearn",
       "trace_path": "results/final_batch/traces/l2-specialist.json",
-      "trace_sha256": "c888b1b288ab7c3e7dd077ecb0e4502d95ac576d8fb95d55b1ec9ff3186e3f96"
+      "trace_sha256": "efd9c2ade04766f660628b63aba41ea2dfc3d6b1836774c4d504d2a924b62c20"
     },
     {
       "key": "escalated-safety",
@@ -61,7 +61,7 @@
       "description": "Сообщение о краже карты останавливается правилом безопасности и передаётся человеку.",
       "expected_decision": "escalated",
       "request_id": "a8421b2b-7ec8-5642-a081-050c41fbaf7d",
-      "thread_id": "3fc736c5-c03f-4887-8b4d-283b848b5f7e",
+      "thread_id": "e979d41e-99d2-4a64-9fd9-9844a6d657ec",
       "decision": "escalated",
       "reasons": [
         "fraud_or_security"
@@ -70,7 +70,7 @@
       "sources": [],
       "classifier_source": "sklearn",
       "trace_path": "results/final_batch/traces/escalated-safety.json",
-      "trace_sha256": "3c82bd514746c1dd0b09d2920521f541829b32744433e82e5ff5d267269a0d3d"
+      "trace_sha256": "247e190366b1a2ed816babbb4cd4ee525289e48799c0094dd85adb7095af5c3f"
     }
   ]
 }

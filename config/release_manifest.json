@@ -28,7 +28,7 @@
       "default_model": "bge",
       "corpus": {
         "path": "data/rag/gpb45_all_chunks.jsonl",
-        "sha256": "e4af6223c132b0494a104ee03005e148f73dbfec5b4cfd2259c02fa63f5ccb92",
+        "sha256": "50359aa9aba2b5643c5b1dbe0025081d4012e223ed2015174398420479e74f71",
         "chunks": 88,
         "document_versions": [
           "1.0"
@@ -69,7 +69,7 @@
     "answerability": {
       "bge": {
         "path": "data/rag/gpb58/answerability-head.json",
-        "sha256": "8d28f43547ed0a171f4736df8cdd82bfb683b10bc539082ea2f4a3c86738f072",
+        "sha256": "b0968acbca67cf049bf91b3ff3fe813c8df15fcd9c6298ae59a28817b5c0035a",
         "format_version": 1,
         "encoder": "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181",
         "reranker": "qilowoq/mmarco-mMiniLMv2-L12-H384-v1-en-ru@9f6f0f0d2a812ebc93954f30e980b81495bd9ab1",

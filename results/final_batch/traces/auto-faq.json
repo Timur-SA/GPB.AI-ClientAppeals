@@ -1,6 +1,6 @@
 {
   "request_id": "7cae70a6-875a-5243-b31a-851e07525066",
-  "thread_id": "2e95e4c9-c796-4c0a-8293-02aa9cd47599",
+  "thread_id": "fecd12a1-14ff-41a1-9b93-ff88fd6f6f73",
   "decision": "auto",
   "reasons": [
     "request_validated"
@@ -10,8 +10,8 @@
       "node": "intake",
       "status": "ok",
       "edge": "crm",
-      "started_at": "2026-12-24T21:48:19.398037Z",
-      "duration_ms": 3.821,
+      "started_at": "2026-12-25T07:28:13.119483Z",
+      "duration_ms": 2.628,
       "is_stub": false,
       "details": {
         "changed": [
@@ -29,7 +29,7 @@
           {
             "name": "prepare_text",
             "status": "ok",
-            "duration_ms": 0.084
+            "duration_ms": 0.048
           }
         ],
         "channel": "web_chat",
@@ -55,8 +55,8 @@
       "node": "crm",
       "status": "ok",
       "edge": "safety",
-      "started_at": "2026-12-24T21:48:19.404843Z",
-      "duration_ms": 0.772,
+      "started_at": "2026-12-25T07:28:13.124678Z",
+      "duration_ms": 1.022,
       "is_stub": false,
       "details": {
         "changed": [
@@ -70,7 +70,7 @@
           {
             "name": "enrich_client_context",
             "status": "ok",
-            "duration_ms": 0.736
+            "duration_ms": 0.967
           }
         ],
         "source": "mock_crm",
@@ -90,8 +90,8 @@
       "node": "safety",
       "status": "ok",
       "edge": "classification",
-      "started_at": "2026-12-24T21:48:19.408519Z",
-      "duration_ms": 0.124,
+      "started_at": "2026-12-25T07:28:13.127848Z",
+      "duration_ms": 0.125,
       "is_stub": false,
       "details": {
         "changed": [
@@ -105,7 +105,7 @@
           {
             "name": "detect_safety_issues",
             "status": "ok",
-            "duration_ms": 0.09
+            "duration_ms": 0.097
           }
         ],
         "detector_reasons": [],
@@ -122,8 +122,8 @@
       "node": "classification",
       "status": "ok",
       "edge": "retrieval",
-      "started_at": "2026-12-24T21:48:19.411351Z",
-      "duration_ms": 11.102,
+      "started_at": "2026-12-25T07:28:13.130639Z",
+      "duration_ms": 8.388,
       "is_stub": false,
       "details": {
         "changed": [
@@ -137,7 +137,7 @@
           {
             "name": "classify_request",
             "status": "ok",
-            "duration_ms": 11.067
+            "duration_ms": 8.351
           }
         ],
         "source": "sklearn",
@@ -160,8 +160,8 @@
       "node": "retrieval",
       "status": "ok",
       "edge": "auto",
-      "started_at": "2026-12-24T21:48:19.426097Z",
-      "duration_ms": 37.448,
+      "started_at": "2026-12-25T07:28:13.142730Z",
+      "duration_ms": 37.461,
       "is_stub": false,
       "details": {
         "changed": [
@@ -179,7 +179,7 @@
           {
             "name": "search_knowledge_base",
             "status": "ok",
-            "duration_ms": 13.086
+            "duration_ms": 13.13
           }
         ],
         "products": [
@@ -234,8 +234,8 @@
       "node": "auto",
       "status": "ok",
       "edge": null,
-      "started_at": "2026-12-24T21:48:19.468452Z",
-      "duration_ms": 10.575,
+      "started_at": "2026-12-25T07:28:13.184234Z",
+      "duration_ms": 8.135,
       "is_stub": false,
       "details": {
         "changed": [
@@ -253,20 +253,20 @@
           {
             "name": "create_ticket",
             "status": "ok",
-            "duration_ms": 3.853
+            "duration_ms": 2.64
           },
           {
             "name": "send_reply",
             "status": "ok",
-            "duration_ms": 2.732
+            "duration_ms": 2.44
           },
           {
             "name": "resolve_ticket",
             "status": "ok",
-            "duration_ms": 2.786
+            "duration_ms": 2.19
           }
         ],
-        "ticket_id": "061582b8-203b-4a78-9fac-8e1a2ddc0e15",
+        "ticket_id": "45185201-a6d5-428d-aa12-2e167fb0fd36",
         "queue": "accounts",
         "ticket_status": "auto-resolved",
         "reply_generated": true,

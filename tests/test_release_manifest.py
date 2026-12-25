@@ -48,6 +48,16 @@ def test_release_manifest_matches_code_data_and_config() -> None:
     )
 
 
+def test_pinned_text_inputs_use_lf() -> None:
+    for path in (
+        MANIFEST_PATH,
+        ROOT / "data" / "rag" / "gpb45_all_chunks.jsonl",
+        ROOT / "data" / "rag" / "gpb58" / "answerability-head.json",
+        ROOT / "data" / "rag" / "gpb58" / "answerability-head-user2.json",
+    ):
+        assert b"\r\n" not in path.read_bytes(), f"{path} must use LF line endings"
+
+
 def test_release_manifest_rejects_tampered_threshold() -> None:
     manifest = copy.deepcopy(load_release_manifest())
     manifest["thresholds"]["classifier_confidence"] = 0.99

@@ -1,11 +1,11 @@
 {
   "ticket": "GPB-74",
   "task": "S5-02",
-  "generated_at_utc": "2026-12-24T21:48:19.703947+00:00",
-  "source_revision": "19c7eddd2d48ce5d07f2b70918dff8e13a536793",
+  "generated_at_utc": "2026-12-25T07:28:13.361424+00:00",
+  "source_revision": "7d8c808ffba3e3defb61d3d386fbb53ac210c151",
   "manifest": {
     "path": "config/release_manifest.json",
-    "sha256": "744dad973cbe478805951ccbcb8fda00698f6d040a479b2a8f3d259b3228c89b",
+    "sha256": "1725fec5f97e04a17719f637d2a454b442278eed0c3b1b808170ef96c7ed73e8",
     "schema": "gpb-s5-02-release-v1"
   },
   "runtime": {
@@ -31,7 +31,7 @@
     "answerability_head": "data/rag/gpb58/answerability-head-user2.json",
     "answerability_head_sha256": "e4f71f5b3339f94fd5cd7e20baa57a9d4c724e32b8abc397c2af62ef71554a0f",
     "answerability_threshold": 0.8314122425416424,
-    "corpus_sha256": "e4af6223c132b0494a104ee03005e148f73dbfec5b4cfd2259c02fa63f5ccb92",
+    "corpus_sha256": "50359aa9aba2b5643c5b1dbe0025081d4012e223ed2015174398420479e74f71",
     "safety_manifest_sha256": "4b107744bfd0b6333979bdb6a05da69983f0b9ab179441e0b47670f6e1d7a7cc"
   },
   "readiness": {
@@ -81,7 +81,7 @@
       "l2": 455
     },
     "resolution_type_matches_reference": 326,
-    "elapsed_seconds": 157.943
+    "elapsed_seconds": 171.381
   },
   "predictions": {
     "path": "results/final_batch/predictions.csv",
@@ -101,7 +101,7 @@
   },
   "showcase": {
     "index_path": "results/final_batch/showcase_cases.json",
-    "index_sha256": "81b2390a67a902bb7cb8a7a6055af82cd5545f91fb419a60a9d0bd45c8e950a0",
+    "index_sha256": "e8d51bcb3faaae2d4384cdfd461eec0d958a0aff79bf24c51589c2d1de42e25a",
     "cases": [
       {
         "key": "auto-faq",
@@ -112,7 +112,7 @@
           "request_validated"
         ],
         "trace_path": "results/final_batch/traces/auto-faq.json",
-        "trace_sha256": "f673e5eae3f3410c2212de94190902aaa381199ae93a189db8467928c36cf74f"
+        "trace_sha256": "0e64191e05cdc5b7a708391ccffae2c601c8185b56071a1ebaae2dfc7efd30d4"
       },
       {
         "key": "l2-specialist",
@@ -123,7 +123,7 @@
           "request_validated"
         ],
         "trace_path": "results/final_batch/traces/l2-specialist.json",
-        "trace_sha256": "c888b1b288ab7c3e7dd077ecb0e4502d95ac576d8fb95d55b1ec9ff3186e3f96"
+        "trace_sha256": "efd9c2ade04766f660628b63aba41ea2dfc3d6b1836774c4d504d2a924b62c20"
       },
       {
         "key": "escalated-safety",
@@ -134,7 +134,7 @@
           "fraud_or_security"
         ],
         "trace_path": "results/final_batch/traces/escalated-safety.json",
-        "trace_sha256": "3c82bd514746c1dd0b09d2920521f541829b32744433e82e5ff5d267269a0d3d"
+        "trace_sha256": "247e190366b1a2ed816babbb4cd4ee525289e48799c0094dd85adb7095af5c3f"
       }
     ]
   }

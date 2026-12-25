@@ -20,12 +20,12 @@ PYTHONPATH=. python -m scripts.build_release_manifest --check
 | Компонент | Зафиксированная версия | Примечание |
 |---|---|---|
 | Классификатор | `sklearn-v2-rows388-category:nb,subcategory:svc,complexity:nb,priority:svc` | `ARTIFACT_VERSION=2`, 388 шаблонов, артефакт `artifacts/classifier.pkl` |
-| Корпус RAG | `data/rag/gpb45_all_chunks.jsonl`, 88 чанков, только версия `1.0` | SHA-256 `e4af6223c132b0494a104ee03005e148f73dbfec5b4cfd2259c02fa63f5ccb92` |
+| Корпус RAG | `data/rag/gpb45_all_chunks.jsonl`, 88 чанков, только версия `1.0` | SHA-256 `50359aa9aba2b5643c5b1dbe0025081d4012e223ed2015174398420479e74f71` |
 | Индекс BGE (профиль production) | `BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181`, 1024-dim | fingerprint `2d58c8b1a274877b4e33af05b3fe3762c93916e408346cd5bc048225183b70b8`, путь `artifacts/retrieval/bge-m3.npz` |
 | Индекс USER2 (локальный прогон) | `deepvk/USER2-small@23f65b34cf7632032061f5cc66c14714e6d4cee4`, 384-dim | fingerprint `7c0874cc52274836cabaefff0452b1aee3f9c02164aff84387677c6b24807ecd`, путь `artifacts/retrieval/user2-small.npz` |
 | Индекс E5 (legacy) | `intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3`, 384-dim | fingerprint `73f4dd3da33c5faa85295b1bc61ad8ac5db65c33fa7fd6663137b3e6caf55060` |
 | Реранкер | `qilowoq/mmarco-mMiniLMv2-L12-H384-v1-en-ru@9f6f0f0d2a812ebc93954f30e980b81495bd9ab1` | общий для обоих answerability-профилей |
-| Answerability BGE | `data/rag/gpb58/answerability-head.json` | threshold `0.5103469858914907`, SHA-256 `8d28f43547ed0a171f4736df8cdd82bfb683b10bc539082ea2f4a3c86738f072` |
+| Answerability BGE | `data/rag/gpb58/answerability-head.json` | threshold `0.5103469858914907`, SHA-256 `b0968acbca67cf049bf91b3ff3fe813c8df15fcd9c6298ae59a28817b5c0035a` |
 | Answerability USER2 | `data/rag/gpb58/answerability-head-user2.json` | threshold `0.8314122425416424`, SHA-256 `e4f71f5b3339f94fd5cd7e20baa57a9d4c724e32b8abc397c2af62ef71554a0f` |
 | Safety ML (GPB-79) | manifest `pipeline/agent_intake/safety_manifest.json` | SHA-256 `4b107744bfd0b6333979bdb6a05da69983f0b9ab179441e0b47670f6e1d7a7cc`; HPI `e06f9626…`, GBV `54664428…`, Smaug `7c413b7a…` |
 | Сплиттер multi-intent | схема артефакта `1`, threshold `0.5` | без `SPLITTER_ARTIFACT` работает `RuleSplitter` |

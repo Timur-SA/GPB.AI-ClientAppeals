@@ -2,6 +2,13 @@ data/Bank_support_cleaned.csv text eol=lf
 /pipeline/agent_intake/attribution.py text eol=lf
 /pipeline/agent_intake/safety_manifest.json text eol=lf
 /data/safety_benchmark.jsonl text eol=lf
+/data/rag/gpb45_all_chunks.jsonl text eol=lf
+/data/rag/gpb58/answerability-head.json text eol=lf
+/data/rag/gpb58/answerability-head-user2.json text eol=lf
+/config/release_manifest.json text eol=lf
+/results/final_batch/summary.json text eol=lf
+/results/final_batch/showcase_cases.json text eol=lf
+/results/final_batch/traces/*.json text eol=lf
 
 # Preserve the byte checksums recorded in the handover manifest.
 /scripts/build_submission.py text eol=lf
