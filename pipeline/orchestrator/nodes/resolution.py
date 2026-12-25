@@ -12,11 +12,14 @@ from pipeline.DataModels import (
     ResolutionType,
 )
 from pipeline.l2.briefing import (
+    DraftContext,
     DraftGenerator,
     L2Briefing,
     build_handoff_draft,
     build_l2_briefing,
 )
+from pipeline.l2.entities import redact_residual_numbers
+from pipeline.llm_queue.store import JobStore
 from pipeline.orchestrator.finalize import finalize
 from pipeline.orchestrator.policy import auto_answer_ready, escalation_cause, escalation_rule
 from pipeline.orchestrator.tools import ToolBox
@@ -239,6 +242,34 @@ class AutoNode(_TicketNode):
     )
     allowed_tools = frozenset({"create_ticket", "send_reply", "resolve_ticket"})
 
+    def __init__(self, tools: ToolBox, jobs: JobStore | None = None) -> None:
+        super().__init__(tools)
+        self.jobs = jobs
+
+    def _queue_answer(self, state: AgentState, jobs: JobStore) -> AgentState:
+        """Передаёт ответ на генерацию и проверку. Карточка пригодится, если его отклонят."""
+        assert state.classification is not None
+        chunk = state.retrieved_chunks[0].chunk
+        briefing = build_l2_briefing(state.text_raw, state.mask_map, [chunk], text_l2=state.text_l2)
+        ticket = self._create_ticket(state, briefing)
+        jobs.add_faq(
+            UUID(state.request_id),
+            redact_residual_numbers(state.resolved_question or state.text_model),
+            chunk,
+            state.classification,
+            tuple(state.mask_map.values()),
+        )
+        return finalize(
+            state.model_copy(
+                update={
+                    "decision": ResolutionType.AUTO.value,
+                    "ticket_id": ticket.ticket_id,
+                    "ticket_queue": ticket.queue,
+                    "ticket_status": "queued",
+                }
+            )
+        )
+
     def _send_multi_intent_auto(self, state: AgentState) -> AgentState:
         answers: list[str] = []
         first_chunk_id: str | None = None
@@ -298,6 +329,8 @@ class AutoNode(_TicketNode):
         verdict = check_verified_answer(state.answer, chunk, state.classification)
         if not verdict.allowed:
             raise RuntimeError(f"output guardrail rejected the reply: {verdict.reason}")
+        if self.jobs is not None and not state.inline:
+            return self._queue_answer(state, self.jobs)
         ticket = self._create_ticket(state)
         delivery = cast(
             SendReplyResult,
@@ -330,19 +363,37 @@ class AutoNode(_TicketNode):
         )
 
 
+class _Postponed:
+    """Запоминает данные для черновика. Пока он в очереди, в тикете текст регламента."""
+
+    context: DraftContext | None = None
+
+    def __call__(self, context: DraftContext) -> str:
+        self.context = context
+        return ""
+
+
 class L2Node(_TicketNode):
     name = "l2"
     requires = frozenset({"request_id", "client_id", "classification"})
     writes = frozenset({"decision", "reasons", "ticket_id", "ticket_queue", "ticket_status"})
     allowed_tools = frozenset({"create_ticket", "route_ticket"})
 
-    def __init__(self, tools: ToolBox, draft_generator: DraftGenerator | None = None) -> None:
+    def __init__(
+        self,
+        tools: ToolBox,
+        draft_generator: DraftGenerator | None = None,
+        jobs: JobStore | None = None,
+    ) -> None:
         super().__init__(tools)
         self.draft_generator = draft_generator
+        self.jobs = jobs
 
     def __call__(self, state: AgentState) -> AgentState:
+        postponed = _Postponed() if self.jobs is not None and not state.inline else None
+        generator = postponed or self.draft_generator
         if state.intents:
-            briefing = _multi_intent_briefing(state, self.draft_generator)
+            briefing = _multi_intent_briefing(state, generator)
             product = _ticket_product(
                 state, briefing, decisions=frozenset({ResolutionType.L2.value})
             )
@@ -352,7 +403,7 @@ class L2Node(_TicketNode):
                 state.mask_map,
                 (hit.chunk for hit in state.retrieved_chunks),
                 text_l2=state.text_l2,
-                draft_generator=self.draft_generator,
+                draft_generator=generator,
             )
             product = _ticket_product(state, briefing)
         ticket = self._create_ticket(state, briefing)
@@ -366,6 +417,8 @@ class L2Node(_TicketNode):
                 },
             ),
         )
+        if self.jobs is not None and postponed is not None and postponed.context is not None:
+            self.jobs.add_draft(UUID(state.request_id), postponed.context)
         return finalize(
             state.model_copy(
                 update={

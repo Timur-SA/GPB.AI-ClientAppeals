@@ -68,6 +68,8 @@ def client_reply(state: AgentState) -> str:
         if _failed_to_escalation(state):
             return "Обращение принято и передано специалисту для проверки."
         return _multi_intent_reply(state)
+    if state.decision == ResolutionType.AUTO and state.ticket_status == "queued":
+        return "Обращение принято. Готовим ответ, он появится в течение пары минут."
     if state.decision == ResolutionType.AUTO and state.classification is not None:
         if state.answer is not None:
             return state.answer.text

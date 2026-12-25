@@ -178,11 +178,14 @@ class OpenRouterDraftGenerator:
         return self.generate(context)
 
     def generate(self, context: DraftContext) -> str:
+        return self.complete(SYSTEM_PROMPT, _prompt(context))
+
+    def complete(self, system: str, user: str) -> str:
         payload: dict[str, object] = {
             "model": self.config.model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": _prompt(context)},
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
             ],
             "temperature": 0.2,
             "max_tokens": self.config.max_tokens,

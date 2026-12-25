@@ -213,6 +213,8 @@ class AgentState(BaseModel):
     intake_degraded: bool = False
     crm_context: CRMClientContext | None = None
     batch_profile: CRMClientContext | None = Field(default=None, repr=False, exclude=True)
+    # Пакетный прогон ждёт полный результат и не пользуется очередями.
+    inline: bool = Field(default=False, repr=False, exclude=True)
     crm_degraded: bool = False
     safety: SafetyVerdict | None = None
     classification: Classification | None = None

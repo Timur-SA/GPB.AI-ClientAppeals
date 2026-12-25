@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"']/
 const fmt = n => Math.round(n).toLocaleString('ru-RU');
 const ROUTE = { hitl: 'HITL', l2: 'L2', auto: 'Автоответ' };
 const SRC = { web_form: 'Форма на сайте', web_chat: 'Чат на сайте', app_chat: 'Чат в приложении', email: 'Почта', messenger: 'Мессенджер', none: 'Канал не указан' };
-const ST = { need: 'Необходим<br> ответ', autosent: 'Автоответ<br> отправлен', sent: 'Ответ<br> отправлен', hold: 'Ответ<br> отправляется' };
+const ST = { need: 'Необходим<br> ответ', prep: 'Готовим<br> ответ', autosent: 'Автоответ<br> отправлен', sent: 'Ответ<br> отправлен', hold: 'Ответ<br> отправляется' };
 const CAT = { account_info: 'Счета и документы', payments_transfers: 'Переводы и платежи', fraud_security: 'Безопасность', cards: 'Карты', credits: 'Кредиты', deposits: 'Вклады', dbo_tech: 'Онлайн-банк', tariffs_fees: 'Тарифы и комиссии', complaint: 'Жалоба', other: 'Другая тема' };
 const PROD = { cards: 'Карты', accounts: 'Счета', deposits: 'Вклады', loans: 'Кредиты', payments: 'Платежи', premium_service: 'Премиальное обслуживание', private_service: 'Private-обслуживание', investments: 'Инвестиции', business_account: 'Счёт для бизнеса', business_card: 'Карта для бизнеса', mortgage: 'Ипотека' };
 const WHY = { financial_action: 'Нужно финансовое действие', insufficient_evidence: 'Нет опоры на источник', complaint_or_legal: 'Жалоба или правовой вопрос', fraud_or_security: 'Риск мошенничества', prompt_injection: 'Подозрительный текст', low_confidence: 'Агент не уверен в теме', vip_or_large_amount: 'VIP-клиент или крупная сумма', out_of_domain: 'Вопрос не о банке', attachment_required: 'Нужны данные из вложения', system_fallback: 'Сбой сервиса', sensitive_data: 'Чувствительные данные', empty_message: 'Пустое сообщение', spam: 'Спам', unsupported_language: 'Другой язык', toxic_content: 'Оскорбления', operator_request: 'Передал сотрудник' };
@@ -32,8 +32,10 @@ const GONE = new Set();  // уже в архиве
 const sending = (id, type) => [...SENT.values()].some(x => x.request_id === id && (!type || x.type === type));
 const stat = t => HOLD.has(t.id) || sending(t.id, 'reply') ? 'hold' : t.status;
 const waits = t => stat(t) === 'need';
-const inQueue = t => HOLD.has(t.id) || LEAVE.has(t.id) || waits(t) || sending(t.id, 'escalate');
-const inArchive = t => t.status !== 'need' && !inQueue(t);
+// prep — ответ FAQ ещё пишет и проверяет нейросеть
+const live = t => t.status === 'need' || t.status === 'prep';
+const inQueue = t => HOLD.has(t.id) || LEAVE.has(t.id) || waits(t) || t.status === 'prep' || sending(t.id, 'escalate');
+const inArchive = t => !live(t) && !inQueue(t);
 const pool = () => TICKETS.filter(S.view === 'archive' ? inArchive : inQueue);
 const secs = id => Math.max(1, Math.ceil((HOLD.has(id) ? HOLD.get(id).until - Date.now() : LEAVE.get(id) || 0) / 1000));
 const left = id => `<small data-left="${id}">${secs(id)} с</small>`;
@@ -53,9 +55,9 @@ function adapt(x) {
   const sum = /^[a-z_]+\/[a-z_]+ \([a-z]+\)$/.test(x.summary) ? `Тема: ${cat || 'не определена'}` : plain(x.summary.split('\n').filter(s => !s.startsWith('Регламент')).join('\n'));
   const why = hitl ? WHY[x.escalation_reason] || x.escalation_reason || 'Ручная проверка' : l2 ? (x.complexity === 'complex' ? 'Нужна проверка специалиста' : 'Агент не ответил сам') : 'Типовой вопрос';
   return { id: x.request_id, no: x.ticket_id.slice(0, 8), name: x.client_id, vip: ['premium', 'private'].includes(x.segment), at: x.created_at ? new Date(x.created_at) : null, src: SRC[x.channel] ? x.channel : 'none', route: x.route,
-    status: x.status === 'open' ? 'need' : x.status === 'auto-resolved' ? 'autosent' : 'sent', text: x.text || sum, att: x.attachments, cat, code: x.escalation_reason, sum, why,
+    status: x.status === 'open' ? 'need' : x.status === 'queued' ? 'prep' : x.status === 'auto-resolved' ? 'autosent' : 'sent', text: x.text || sum, att: x.attachments, cat, code: x.escalation_reason, sum, why,
     whyText: lines.length ? lines[0].replace(/^Причина эскалации \([^)]*\) — /, '') : hitl ? 'Сотрудник решил, что обращению нужен ответ оператора.' : 'Ответ подтверждён банковским документом.',
-    check: lines.slice(1).map(plain), draft: l2 ? plain(body) : '', doc: rule(extra), extra: plain((extra.split('Разбор по вопросам:')[1] || '').trim()), degraded: x.crm_degraded, reply: x.reply || '', done: x.answered_at ? new Date(x.answered_at) : null };
+    check: lines.slice(1).map(plain), draft: l2 ? plain(body) : '', doc: rule(extra), extra: plain((extra.split('Разбор по вопросам:')[1] || '').trim()), degraded: x.crm_degraded, llm: x.llm_status, reply: x.reply || '', done: x.answered_at ? new Date(x.answered_at) : null };
 }
 const status = t => `<span class="st ${stat(t)}"><b>${ST[stat(t)]}</b></span>`;
 // VIP, которые ждут ответа, всегда первые; остальные по времени поступления
@@ -84,7 +86,7 @@ function drawList() {
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, [n, f]]) => `<button data-tab="${k}" aria-pressed="${k === S.tab}">${n} <span>${all.filter(f).length}</span></button>`).join('');
   $('#list').innerHTML = a.map(row).join('') || `<p class="none">${!READY ? (OFFLINE ? '<b>Обращения не загрузились</b>Повторим сами через несколько секунд.' : '<b>Загружаем обращения</b>') : all.length ? '<b>Ничего не нашлось</b>Измените запрос или выберите другой маршрут.' : arc ? '<b>В архиве пусто</b>Решённые обращения переходят сюда через 5 секунд.' : '<b>Все обращения разобраны</b>Новые появятся здесь сами, решённые лежат в архиве.'}</p>`;
   $('#list').scrollTop = top; if (focus) $(`.row[data-id="${focus}"]`)?.focus({ preventScroll: true });
-  $('#note').classList.toggle('bad', !!OFFLINE); const n = TICKETS.filter(t => arc === (t.status !== 'need')).length, total = TOTAL[S.view]; $('#note').hidden = !OFFLINE && total <= n;
+  $('#note').classList.toggle('bad', !!OFFLINE); const n = TICKETS.filter(t => arc === !live(t)).length, total = TOTAL[S.view]; $('#note').hidden = !OFFLINE && total <= n;
   $('#note').textContent = OFFLINE || `Показаны последние ${fmt(n)} из ${fmt(total)}`;
 }
 
@@ -92,10 +94,10 @@ function drawList() {
 const cur = () => TICKETS.find(x => x.id === S.id);
 // Вертикальный граф: общий ствол, затем ветка автоответа (влево), L2 (прямо) или HITL (вправо)
 function graph(t) {
-  const sent = !waits(t), R = t.route, X0 = 104, bx = { auto: 62, l2: X0, hitl: 150 }[R];
+  const prep = t.status === 'prep', sent = !waits(t) && !prep, R = t.route, X0 = 104, bx = { auto: 62, l2: X0, hitl: 150 }[R];
   const trunk = [['Обращение получено', 'start'], ['Данные клиента', t.degraded ? 'warn' : 'done', t.degraded && 'не загрузились'], ['Безопасность', RISKY.includes(t.code) ? 'warn' : 'done', RISKY.includes(t.code) && t.why.toLowerCase()], t.cat ? ['Тема определена', 'done', t.cat] : ['Тема', 'skip', 'не определялась']];
   const human = ['Ответ оператора', sent ? 'done' : 'alert', !sent && 'нужен оператор'];
-  const branch = { auto: [['Ответ найден', 'done'], ['Проверка ответа', 'done']], l2: [['Черновик', 'done'], human], hitl: [human] }[R];
+  const branch = { auto: [['Ответ найден', 'done'], ['Проверка ответа', prep ? 'skip' : 'done', prep && 'проверяет нейросеть']], l2: [['Черновик', t.llm === 'queued' ? 'skip' : 'done', t.llm === 'queued' && 'пишет нейросеть'], human], hitl: [human] }[R];
   const N = [...trunk.map(n => [...n.slice(0, 2), n[2] || '', X0]), ...branch.map(n => [...n.slice(0, 2), n[2] || '', bx]), ['Ответ клиенту', sent ? 'end on' : 'end', '', X0]];
   const G = N.length > 7 ? 80 : 84, y = i => 30 + i * G + (i > 3 ? 14 : 0), rad = i => i === 0 || i === N.length - 1 ? 23 : 19, H = y(N.length - 1) + 34;
   const passed = i => N[i][1] !== 'end';
@@ -110,13 +112,13 @@ function graph(t) {
     return `<g class="nd ${s} ${R}" transform="translate(${x} ${y(i)})"><circle class="ring" r="${rad(i)}"/>${env ? icon : mark[s]}<text x="${rad(i) + 11}" y="${sub ? -2 : 5}">${n}${sub ? `<tspan class="sub" x="${rad(i) + 11}" dy="18">${esc(sub)}</tspan>` : ''}</text></g>`; };
   return `<svg viewBox="0 0 300 ${H}" width="300" height="${H}" role="img" aria-label="Путь обращения: ${N.map(n => n[0] + (n[2] ? ', ' + n[2] : '')).join('; ')}">${N.slice(0, -1).map((_, i) => link(i)).join('')}${Object.keys(ghost).filter(k => k !== R).map(k => arrow(...ghost[k], false, true)).join('')}${Object.entries(lab).map(([k, [x, yy, a]]) => `<text class="br ${k === R ? 'on' : ''}" x="${x}" y="${yy}" text-anchor="${a}">${nm[k]}</text>`).join('')}${N.map(node).join('')}</svg>`;
 }
-const draftPane = t => `<div class="dtext" tabindex="0">${esc(t.draft || 'Агент не подготовил черновик.')}${t.extra ? `\n\n<b>Разбор по вопросам</b>\n${esc(t.extra)}` : ''}</div><p class="srcdoc">${t.doc ? `Источник: <a href="${esc(t.doc.url)}" target="_blank" rel="noopener">${esc(t.doc.name)}</a>` : 'Источник не найден'}</p>${waits(t) && t.draft ? '<button class="btn" data-act="insert">Вставить в ответ</button>' : ''}`;
+const draftPane = t => `${t.llm === 'queued' && waits(t) ? '<p class="srcdoc">Нейросеть готовит черновик, пока показан текст регламента.</p>' : ''}<div class="dtext" tabindex="0">${esc(t.draft || 'Агент не подготовил черновик.')}${t.extra ? `\n\n<b>Разбор по вопросам</b>\n${esc(t.extra)}` : ''}</div><p class="srcdoc">${t.doc ? `Источник: <a href="${esc(t.doc.url)}" target="_blank" rel="noopener">${esc(t.doc.name)}</a>` : 'Источник не найден'}</p>${waits(t) && t.draft ? '<button class="btn" data-act="insert">Вставить в ответ</button>' : ''}`;
 const reason = t => `<section class="why"><h3>${{ auto: 'Почему автоответ', l2: 'Причина передачи в L2', hitl: 'Причина эскалации' }[t.route]}</h3><b>${esc(t.why)}</b><p>${esc(t.whyText)}</p></section>`;
 function drawCard() {
   const t = cur(), c = $('#card'); $('.queue').hidden = !!t; c.hidden = !t; if (!t) return;
   const w = waits(t), R = t.route, busy = sending(t.id), p = CLIENTS[t.name];
   const send = w ? '<button class="btn" data-act="preview">Превью</button><button class="btn go" data-act="send">Отправить</button>' : (HOLD.has(t.id) ? `<button class="btn" data-act="cancel">Отменить ${left(t.id)}</button>` : '<button class="btn" data-act="preview">Превью</button>') + '<button class="btn go" data-act="next">Следующее</button>';
-  const answer = `<section class="ans"><div class="dh"><h2>Ответ</h2></div><textarea id="answer" aria-label="Текст ответа" ${w ? 'placeholder="Напишите ответ клиенту"' : 'readonly'}></textarea>${w ? '' : `<p class="state">Статус: <span class="st ${stat(t)}"><b>${ST[stat(t)].replace('<br>', '')}</b></span></p>`}</section>`;
+  const answer = `<section class="ans"><div class="dh"><h2>Ответ</h2></div><textarea id="answer" aria-label="Текст ответа" ${w ? 'placeholder="Напишите ответ клиенту"' : t.status === 'prep' ? 'readonly placeholder="Нейросеть пишет и проверяет ответ"' : 'readonly'}></textarea>${w ? '' : `<p class="state">Статус: <span class="st ${stat(t)}"><b>${ST[stat(t)].replace('<br>', '')}</b></span></p>`}</section>`;
   c.innerHTML = `<div class="ftab"><span>${esc(t.name)}</span>${t.vip ? '<em class="vip">VIP</em>' : ''}<b>#${t.no}</b></div>
   <div class="panel sheet">
    <button class="back" data-act="close" aria-label="Назад к списку"><svg width="34" height="18" viewBox="0 0 34 18" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M32 9H2m8-7L2 9l8 7"/></svg></button>
@@ -145,7 +147,7 @@ function act(a, id) {
   if (a === 'undo') { undo?.(); $('#toast').hidden = true; }
   if (a === 'pvclose') $('#preview').close();
   if (a === 'insert') { const e = $('#answer'), old = e.value; e.value = ANS[t.id] = t.draft; e.focus(); if (old.trim() && old !== t.draft) toast('Черновик заменил ваш текст', () => { ANS[t.id] = old; drawCard(); }); }
-  if (a === 'preview') text() ? preview(t, text()) : toast('Сначала напишите ответ');
+  if (a === 'preview') text() ? preview(t, text()) : toast(t.status === 'prep' ? 'Ответ ещё готовится' : 'Сначала напишите ответ');
   if (a === 'send') { if (!text()) { toast('Сначала напишите ответ'); return $('#answer').focus(); } if ($('#preview').open) $('#preview').close(); if (waits(t)) { ANS[t.id] = text(); HOLD.set(t.id, { text: text(), until: Date.now() + PAUSE }); drawList(); drawCard(); } }
   if (a === 'cancel' && HOLD.delete(t.id)) { drawList(); if (S.id === t.id) drawCard(); else go(t.id); $('#answer').focus(); toast('Отправка отменена, текст сохранён'); }
   if (a === 'escalate' && !sending(t.id)) { LEAVE.delete(t.id); ask({ type: 'escalate', request_id: t.id }, 'Обращение передано оператору'); drawList(); drawCard(); }
@@ -185,11 +187,18 @@ const EXAMPLES = [['Автоответ', 'Где взять выписку по 
 const DCL = { 'demo-standard': 'Обычный клиент', 'demo-premium': 'Премиальный клиент (VIP)', 'demo-private': 'Private-клиент (VIP)', 'demo-sme': 'Бизнес-клиент', own: 'Другой, указать ID' };
 const DEMO = { text: '', client: 'demo-standard', own: '', channel: 'app_chat', files: [], thread: '', busy: false, result: null, error: '' };
 const opts = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${n}</option>`).join('');
+// Автоответ приходит из очереди позже решения, поэтому окно берёт его из обновлённого обращения
+function demoNow(r) {
+  const t = r.decision === 'auto' && TICKETS.find(x => x.id === r.request_id); if (!t) return r;
+  return { ...r, decision: t.status === 'prep' ? 'prep' : t.route === 'auto' ? 'auto' : t.route === 'l2' ? 'l2' : 'escalated', reply: t.reply || r.reply };
+}
+let demoSeen = '';
 function drawDemo() {
-  const D = DEMO, r = D.result, lock = D.thread ? 'disabled' : '', head = `<div class="pvh"><h2>${r ? 'Решение агента' : 'Демо-обращение'}</h2><button type="button" class="x" data-act="dmclose" aria-label="Закрыть"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="m3 3 12 12M15 3 3 15"/></svg></button></div>`;
+  const D = DEMO, r = D.result && demoNow(D.result), lock = D.thread ? 'disabled' : '', head = `<div class="pvh"><h2>${r ? 'Решение агента' : 'Демо-обращение'}</h2><button type="button" class="x" data-act="dmclose" aria-label="Закрыть"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="m3 3 12 12M15 3 3 15"/></svg></button></div>`;
+  demoSeen = r ? r.decision + r.reply : '';
   if (r) {
     const clarify = r.decision === 'clarify', why = r.decision === 'escalated' && WHY[r.reasons[0]];
-    $('#demo').innerHTML = `${head}<p class="dres ${r.decision}"><b>${{ auto: 'Агент ответил сам', l2: 'Передал специалисту L2', escalated: 'Передал оператору (HITL)', clarify: 'Попросил уточнить' }[r.decision] || esc(r.decision)}</b>${why ? `<span>Причина: ${why.startsWith('VIP') ? why : why.toLowerCase()}</span>` : ''}<span>Время обработки: ${r.seconds.toFixed(1).replace('.', ',')} с</span></p>
+    $('#demo').innerHTML = `${head}<p class="dres ${r.decision}"><b>${{ prep: 'Агент готовит ответ', auto: 'Агент ответил сам', l2: 'Передал специалисту L2', escalated: 'Передал оператору (HITL)', clarify: 'Попросил уточнить' }[r.decision] || esc(r.decision)}</b>${why ? `<span>Причина: ${why.startsWith('VIP') ? why : why.toLowerCase()}</span>` : ''}<span>Решение принято за ${r.seconds.toFixed(1).replace('.', ',')} с</span></p>
     <h3>Что получил клиент</h3><div class="pvchat"><p>${esc(r.reply || 'Текст ответа не передан')}</p></div>${r.documents.length && !/Источник/.test(r.reply) ? `<p class="srcdoc">Источник: ${esc([...new Set(r.documents)].join(', '))}</p>` : ''}
     <div class="pva"><button class="btn" data-act="dmagain">Новое обращение</button>${clarify ? '<button class="btn go" data-act="dmreply">Ответить агенту</button>' : TICKETS.some(t => t.id === r.request_id) ? '<button class="btn go" data-act="dmopen">Открыть обращение</button>' : ''}</div>`;
     return;
@@ -356,7 +365,7 @@ addEventListener('message', e => {
   if (data) {
     TOTAL = { tickets: data.open_total, archive: data.archive_total }; TICKETS = data.tickets.map(adapt);
     for (const t of TICKETS) {
-      if (t.status === 'need') { GONE.delete(t.id); LEAVE.delete(t.id); continue; }
+      if (live(t)) { GONE.delete(t.id); LEAVE.delete(t.id); continue; }
       if (GONE.has(t.id) || LEAVE.has(t.id)) continue;
       // Старые обращения, которые впервые попали в выборку, сразу относим к архиву
       if (READY && Date.now() - (t.done || t.at || 0) < 36e5) LEAVE.set(t.id, PAUSE); else GONE.add(t.id);
@@ -366,6 +375,7 @@ addEventListener('message', e => {
   }
   for (const r of results) { const a = SENT.get(r.id); if (!a) continue; SENT.delete(r.id); if (a.type === 'client') { if (r.error) CLIENTS[a.client_id] = LOST[a.client_id] = { active_products: [] }; } else if (a.type === 'demo') { Object.assign(DEMO, { busy: false, result: r.demo || null, error: r.error || '' }); drawDemo(); if (!$('#demo').open) toast(r.error || 'Агент обработал демо-обращение'); } else { if (r.error) GONE.delete(a.request_id); else if (a.type === 'reply') delete ANS[a.request_id]; toast(r.error || a.done); } }
   if (S.id && !cur()) { S.id = null; history.replaceState(null, '', '#' + S.view); }
+  if ($('#demo').open && DEMO.result) { const r = demoNow(DEMO.result); if (r.decision + r.reply !== demoSeen) drawDemo(); }
   if (fresh) fromUrl(); else drawList();
   if (!fresh && face() !== shown) { const a = document.activeElement, at = a?.id === 'answer' && [a.selectionStart, a.selectionEnd]; drawCard(); if (at && $('#answer')) { $('#answer').focus({ preventScroll: true }); $('#answer').setSelectionRange(...at); } }
   const m = JSON.stringify([data?.stats, evaluation]); if (m !== seen) { seen = m; if (!$('#metrics').hidden) drawMetrics(); }

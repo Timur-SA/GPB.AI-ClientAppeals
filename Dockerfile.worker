@@ -1,0 +1,16 @@
+FROM python:3.14-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY requirements-worker.txt ./requirements-worker.txt
+RUN pip install --no-cache-dir -r requirements-worker.txt \
+    && useradd --system --uid 10001 --create-home appuser
+
+COPY --chown=appuser:appuser pipeline ./pipeline
+
+USER appuser
+
+ENTRYPOINT ["python", "-m", "pipeline.llm_queue.worker"]

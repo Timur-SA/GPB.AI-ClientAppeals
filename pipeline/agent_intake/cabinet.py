@@ -16,6 +16,9 @@ from .tickets import NonBlankString, TicketNotFound
 # Всё после этой пометки в черновике предназначено сотруднику, а не клиенту.
 STAFF_NOTE = "\n\nСправка для сотрудника."
 
+# queued — ответ FAQ ещё готовит нейросеть, в архив такому обращению рано.
+ACTIVE = "('open', 'queued')"
+
 type Route = Literal["auto", "l2", "hitl"]
 
 
@@ -46,6 +49,7 @@ class OperatorTicket(BaseModel):
     attachments: int
     reply: str | None
     answered_at: datetime | None
+    llm_status: str | None
 
 
 class OperatorTickets(BaseModel):
@@ -70,7 +74,7 @@ class ReplyConflict(Exception):
 def _route(queue: str, status: str) -> Route:
     if queue == "human_review":
         return "hitl"
-    return "auto" if status == "auto-resolved" else "l2"
+    return "auto" if status in {"auto-resolved", "queued"} else "l2"
 
 
 class OperatorDesk:
@@ -93,23 +97,24 @@ class OperatorDesk:
         """Очередь и архив: не больше limit записей в каждой части, новые выше."""
         with closing(connect_database(self.path)) as connection:
             total, open_total = connection.execute(
-                "SELECT COUNT(*), COUNT(CASE WHEN status = 'open' THEN 1 END) FROM tickets"
+                f"SELECT COUNT(*), COUNT(CASE WHEN status IN {ACTIVE} THEN 1 END) FROM tickets"
             ).fetchone()
             rows = [
                 row
-                for state in ("=", "!=")
+                for state in ("IN", "NOT IN")
                 for row in connection.execute(
                     f"""
                 SELECT t.ticket_id, t.request_id, t.client_id, t.queue, t.status, t.priority,
                     t.escalation_reason, t.summary, t.draft,
                     m.timestamp, m.text_l2, m.l2_mask_map, r.trace_json,
-                    COALESCE(o.text, s.text), o.sent_at
+                    COALESCE(o.text, s.text), o.sent_at, j.status
                 FROM tickets AS t
                 LEFT JOIN messages AS m ON m.request_id = t.request_id
                 LEFT JOIN request_traces AS r ON r.request_id = t.request_id
                 LEFT JOIN operator_replies AS o ON o.request_id = t.request_id
                 LEFT JOIN sent_replies AS s ON s.request_id = t.request_id
-                WHERE t.status {state} 'open'
+                LEFT JOIN llm_jobs AS j ON j.request_id = t.request_id
+                WHERE t.status {state} {ACTIVE}
                 ORDER BY julianday(COALESCE(o.sent_at, m.timestamp)) DESC, t.rowid DESC
                 LIMIT ?
                 """,
@@ -140,6 +145,7 @@ class OperatorDesk:
             trace,
             reply,
             answered,
+            llm_status,
         ) = row
         steps = {event["node"]: event.get("details") or {} for event in json.loads(trace or "[]")}
         intake, crm, topic = (steps.get(key, {}) for key in ("intake", "crm", "classification"))
@@ -164,6 +170,7 @@ class OperatorDesk:
             attachments=intake.get("attachments") or 0,
             reply=reply,
             answered_at=answered,
+            llm_status=llm_status,
         )
 
     def stats(self, days: int) -> list[OperatorStat]:
@@ -183,7 +190,7 @@ class OperatorDesk:
             OperatorStat(
                 created_at=created,
                 route=(route := _route(queue, status)),
-                open=status == "open",
+                open=status in {"open", "queued"},
                 escalation_reason=reason,
                 answered_at=answered,
                 # У HITL черновик — памятка сотруднику, сравнивать с ответом нечего.

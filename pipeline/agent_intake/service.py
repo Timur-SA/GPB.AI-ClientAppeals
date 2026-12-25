@@ -34,7 +34,11 @@ class IntakeService:
         self.sessions = sessions
 
     def accept(
-        self, message: IncomingMessage, *, batch_profile: CRMClientContext | None = None
+        self,
+        message: IncomingMessage,
+        *,
+        batch_profile: CRMClientContext | None = None,
+        inline: bool = False,
     ) -> AgentState:
         if batch_profile is not None and batch_profile.client_id != message.client_id:
             raise ValueError("Batch profile belongs to a different client")
@@ -51,6 +55,7 @@ class IntakeService:
             text_model="",
             mask_map={},
             batch_profile=batch_profile,
+            inline=inline,
             decision=PENDING_DECISION,
             reasons=[],
         )

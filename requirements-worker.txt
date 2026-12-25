@@ -1,0 +1,2 @@
+pydantic==2.14.4
+redis==8.2.1

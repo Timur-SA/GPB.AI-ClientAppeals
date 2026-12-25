@@ -73,7 +73,7 @@ def enter(action, state):
 def client_data(data):
     """Клиент видит только свои обращения, без черновиков и служебных полей."""
     keys = ('request_id', 'text', 'created_at', 'attachments', 'reply', 'answered_at')
-    return {'tickets': [{**{key: item[key] for key in keys}, 'waiting': item['status'] == 'open'}
+    return {'tickets': [{**{key: item[key] for key in keys}, 'waiting': item['status'] in ('open', 'queued')}
                         for item in data['tickets'] if item['client_id'] == CLIENT_ID]}
 
 
