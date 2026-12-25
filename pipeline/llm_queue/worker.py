@@ -1,7 +1,7 @@
-"""Обработчик очередей. Без моделей и базы: только Redis и внешняя LLM.
+"""Обработчик очередей: генерация, проверка и суммаризация ответов.
 
-python -m pipeline.llm_queue.worker generate — ответы FAQ и черновики L2
-python -m pipeline.llm_queue.worker verify   — проверка ответов FAQ
+python -m pipeline.llm_queue.worker generate — ответы FAQ/LLM и черновики L2
+python -m pipeline.llm_queue.worker verify   — проверка и суммаризация ответов
 """
 
 import asyncio
@@ -12,20 +12,18 @@ import socket
 import sys
 from typing import Any
 
-from pipeline.l2.openrouter import OpenRouterConfig, OpenRouterDraftGenerator
-from pydantic import BaseModel, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
 
-from .faq import check_answer, write_answer
+from .faq import check_answer, generate_answer, summarize_answer
 from .messages import FAQ_GENERATE, FAQ_VERIFY, L2_DRAFT, RESULTS, DraftJob, FaqJob, JobResult
+from .models import ModelSettings
 
 logger = logging.getLogger(__name__)
 
 GROUP = "llm"
 # FAQ раньше черновиков: там ответа ждёт клиент.
 STREAMS = {"generate": (FAQ_GENERATE, L2_DRAFT), "verify": (FAQ_VERIFY,)}
-MAX_ANSWERS = 3  # первый ответ и две доработки по замечаниям проверки
 TRIES = 3
 BLOCK_MS = 1000
 # Задание упавшего обработчика забирает другой. Дольше одно задание не длится.
@@ -33,12 +31,10 @@ ABANDONED_MS = 240_000
 
 
 class Worker:
-    def __init__(
-        self, redis: Any, role: str, llm: OpenRouterDraftGenerator, *, pause: float = 1.0
-    ) -> None:
+    def __init__(self, redis: Any, role: str, models: ModelSettings, *, pause: float = 1.0) -> None:
         self.redis = redis
         self.streams = STREAMS[role]
-        self.llm = llm
+        self.models = models
         self.pause = pause
 
     async def run(self, stop: asyncio.Event, slots: int) -> None:
@@ -91,7 +87,7 @@ class Worker:
                 job = FaqJob.model_validate_json(fields["job"])
                 step = self._verify if stream == FAQ_VERIFY else self._generate
                 target, message = await step(job)
-        except KeyError, ValidationError:
+        except KeyError, ValueError:
             logger.error("Broken job dropped: %s %s", stream, message_id)
             target, message = None, None
         # Следующий шаг и удаление задания выполняются вместе: оно не потеряется и не раздвоится.
@@ -102,26 +98,48 @@ class Worker:
             pipe.xdel(stream, message_id)
             await pipe.execute()
 
-    async def _generate(self, job: FaqJob) -> tuple[str, BaseModel]:
-        answer = await self._ask(write_answer, job, self.llm.complete)
+    async def _generate(self, job: FaqJob) -> tuple[str, Any]:
+        if job.mode == "faq" and job.faq_answer:
+            answer = job.faq_answer
+        else:
+            generator = self.models.primary_generation
+            answer = await self._ask(generate_answer, job, generator.complete)
         if answer is None:
             return RESULTS, JobResult(request_id=job.request_id, outcome="failed")
-        return FAQ_VERIFY, job.model_copy(update={"answer": answer})
+        return FAQ_VERIFY, job.model_copy(update={"draft": answer})
 
-    async def _verify(self, job: FaqJob) -> tuple[str, BaseModel]:
-        verdict = await self._ask(check_answer, job, self.llm.complete)
+    async def _verify(self, job: FaqJob) -> tuple[str, Any]:
+        verdict = await self._ask(check_answer, job, self.models.decision.complete)
         if verdict is None:
             return RESULTS, JobResult(request_id=job.request_id, outcome="failed")
-        accepted, remark = verdict
-        logger.info("FAQ answer %s: attempt=%d ok=%s", job.request_id, job.attempt, accepted)
-        if accepted:
-            return RESULTS, JobResult(request_id=job.request_id, outcome="ready", text=job.answer)
-        if job.attempt >= MAX_ANSWERS:
-            return RESULTS, JobResult(request_id=job.request_id, outcome="rejected")
-        return FAQ_GENERATE, job.model_copy(update={"attempt": job.attempt + 1, "remark": remark})
+        logger.info(
+            "Answer check %s: mode=%s verdict=%s criteria=%s",
+            job.request_id,
+            job.mode,
+            verdict.verdict,
+            verdict.criteria_ok,
+        )
+        if verdict.verdict == "valid" and verdict.criteria_ok:
+            return RESULTS, JobResult(request_id=job.request_id, outcome="ready", text=job.draft)
+        if verdict.verdict == "summarize":
+            summary = await self._ask(summarize_answer, job, self.models.summary.complete)
+            if summary is None:
+                return RESULTS, JobResult(request_id=job.request_id, outcome="failed")
+            return RESULTS, JobResult(request_id=job.request_id, outcome="ready", text=summary)
+        if job.mode == "faq" and not job.faq_tried:
+            remark = verdict.remark or "Ответ не прошёл проверку."
+            return FAQ_GENERATE, job.model_copy(
+                update={
+                    "mode": "llm",
+                    "faq_tried": True,
+                    "remark": remark,
+                    "draft": "",
+                }
+            )
+        return RESULTS, JobResult(request_id=job.request_id, outcome="rejected")
 
-    async def _draft(self, job: DraftJob) -> tuple[str, BaseModel]:
-        text = await self._ask(self.llm.generate, job.context)
+    async def _draft(self, job: DraftJob) -> tuple[str, Any]:
+        text = await self._ask(self.models.summary.generate, job.context)
         return RESULTS, JobResult(
             request_id=job.request_id, outcome="ready" if text else "failed", text=text or ""
         )
@@ -139,7 +157,8 @@ class Worker:
 
 
 async def main(role: str) -> None:
-    llm = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    models = ModelSettings.from_env()
+    models.warn_if_decision_is_unusual()
     slots = int(os.environ.get("LLM_WORKER_SLOTS", "4"))
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True, protocol=2)
     stop = asyncio.Event()
@@ -148,7 +167,7 @@ async def main(role: str) -> None:
         signal.signal(name, lambda *_: loop.call_soon_threadsafe(stop.set))
     logger.info("Worker started: role=%s slots=%d", role, slots)
     async with redis:
-        await Worker(redis, role, llm).run(stop, slots)
+        await Worker(redis, role, models).run(stop, slots)
 
 
 if __name__ == "__main__":

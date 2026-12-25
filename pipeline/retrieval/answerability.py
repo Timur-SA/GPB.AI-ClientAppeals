@@ -1,6 +1,7 @@
 """Calibrated document admission using the query encoder and MiniLM relevance logit."""
 
 import json
+import os
 from math import exp, fsum, isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -33,6 +34,9 @@ class BGEAnswerability:
             head = json.load(source)
         self.encoder = encoder
         self.threshold = float(head["threshold"])
+        override = os.environ.get("AGENT_ANSWERABILITY_THRESHOLD", "").strip()
+        if override:
+            self.threshold = float(override)
         self.coefficients = tuple(float(value) for value in head["coefficients"])
         self.intercept = float(head["intercept"])
         self.score_scale = float(head["score_scale"])

@@ -84,10 +84,10 @@ def assert_consistent(
         problems.append("crm_degraded flag and reasons disagree")
     if state.grounding == "supported" and (
         not state.evidence_excerpt
-        or len(state.retrieved_chunks) != 1
+        or not state.retrieved_chunks
         or state.evidence_excerpt not in state.retrieved_chunks[0].chunk.text
     ):
-        problems.append("grounding must contain one source and an exact excerpt")
+        problems.append("grounding must contain a source and an exact excerpt")
     if state.decision == ResolutionType.CLARIFY.value:
         if not state.clarification or state.grounding != "clarify":
             problems.append("missing clarification")
@@ -134,21 +134,24 @@ def assert_consistent(
             else:
                 if classification.complexity is not Complexity.SIMPLE:
                     problems.append("auto decision is not simple")
-                if state.grounding != "supported" or state.answer is None:
-                    problems.append("auto decision has no verified answer")
-                if not state.reply_verified:
-                    problems.append("auto decision reply is not verified")
                 queued = state.ticket_status == "queued"
+                if state.grounding != "supported" or not state.retrieved_chunks:
+                    problems.append("auto decision has no admitted source")
+                if not queued:
+                    if state.answer is None:
+                        problems.append("auto decision has no verified answer")
+                    if not state.reply_verified:
+                        problems.append("auto decision reply is not verified")
+                    if len(state.retrieved_chunks) != 1 or not (
+                        state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
+                    ):
+                        problems.append("auto decision requires exactly one allowed FAQ source")
                 if state.reply_sent == queued:
                     problems.append(
                         "queued reply is marked as sent"
                         if queued
                         else "auto decision reply was not sent"
                     )
-                if len(state.retrieved_chunks) != 1 or not (
-                    state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
-                ):
-                    problems.append("auto decision requires exactly one allowed FAQ source")
                 if state.ticket_status not in {"auto-resolved", "queued"}:
                     problems.append("auto decision ticket is not auto-resolved")
     elif state.decision == ResolutionType.ESCALATED.value:

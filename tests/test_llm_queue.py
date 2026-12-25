@@ -41,11 +41,34 @@ fakeredis: Any = pytest.importorskip("fakeredis")
 np: Any = pytest.importorskip("numpy")
 
 QUESTION = "Подскажите, сколько стоит перевод по СБП?"
-OK = json.dumps({"ok": True, "remark": ""})
+OK = json.dumps(
+    {
+        "verdict": "valid",
+        "draft_index": 0,
+        "remark": "",
+        "criteria": {
+            "answers_question": True,
+            "factually_supported": True,
+            "entities_preserved": True,
+        },
+    }
+)
 
 
 def bad(remark: str) -> str:
-    return json.dumps({"ok": False, "remark": remark}, ensure_ascii=False)
+    return json.dumps(
+        {
+            "verdict": "no_answer",
+            "draft_index": 0,
+            "remark": remark,
+            "criteria": {
+                "answers_question": False,
+                "factually_supported": False,
+                "entities_preserved": False,
+            },
+        },
+        ensure_ascii=False,
+    )
 
 
 def faq_chunk() -> Chunk:
@@ -68,6 +91,19 @@ class FakeLLM:
 
     def generate(self, context: object) -> str:
         return self.complete("", str(context))
+
+
+class FakeModels:
+    """Один FakeLLM на все роли для простых тестовых сценариев."""
+
+    def __init__(self, llm: FakeLLM) -> None:
+        self.generation = (llm,)
+        self.decision = llm
+        self.summary = llm
+
+    @property
+    def primary_generation(self) -> FakeLLM:
+        return self.generation[0]
 
 
 class Bench:
@@ -142,7 +178,7 @@ class Bench:
 
         async def drain() -> None:
             redis = fakeredis.FakeAsyncRedis(server=self.server, decode_responses=True, protocol=2)
-            worker: Any = Worker(redis, role, llm, pause=0)  # ty: ignore[invalid-argument-type]
+            worker: Any = Worker(redis, role, FakeModels(llm), pause=0)  # ty: ignore[invalid-argument-type]
             await worker._create_groups()
             while any([await redis.xlen(stream) for stream in worker.streams]):
                 for item in await worker._take("test"):
@@ -182,15 +218,14 @@ def test_faq_is_queued_generated_verified_and_sent(bench: Bench) -> None:
     bench.dispatcher.step()
     assert bench.redis.xlen(FAQ_GENERATE) == 1
     body = faq_chunk().text.split("\n\n", 2)[2].strip()
-    generated = "Здравствуйте! " + body
-    bench.work("generate", FakeLLM(generated))
+    bench.work("generate", FakeLLM())  # FAQ-черновик берётся из статьи без вызова модели
     assert (bench.redis.xlen(FAQ_GENERATE), bench.redis.xlen(FAQ_VERIFY)) == (0, 1)
     bench.work("verify", FakeLLM(OK))
     bench.dispatcher.step()
 
     done = bench.ticket(state)
     assert (done.route, done.status, done.llm_status) == ("auto", "auto-resolved", "ready")
-    assert done.reply.startswith(generated)
+    assert done.reply.startswith(body)
     assert "Источник:" in done.reply
     assert bench.redis.xlen(RESULTS) == 0
 
@@ -198,24 +233,25 @@ def test_faq_is_queued_generated_verified_and_sent(bench: Bench) -> None:
 def test_rejected_answer_returns_to_generation_with_remark(bench: Bench) -> None:
     state = bench.send()
     bench.dispatcher.step()
-    bench.work("generate", FakeLLM("Переводы бесплатны всегда."))
+    bench.work("generate", FakeLLM())  # FAQ-черновик
     bench.work("verify", FakeLLM(bad("Потеряно условие про лимит.")))
 
     second = FakeLLM(faq_chunk().text.split("\n\n", 2)[2].strip())
     bench.work("generate", second)
     assert "Потеряно условие про лимит." in second.prompts[0]
-    assert "Переводы бесплатны всегда." in second.prompts[0]
+    assert faq_chunk().text.split("\n\n", 2)[2].strip() in second.prompts[0]
     bench.work("verify", FakeLLM(OK))
     bench.dispatcher.step()
     assert bench.ticket(state).status == "auto-resolved"
 
 
-def test_answer_rejected_three_times_goes_to_operator(bench: Bench) -> None:
+def test_answer_rejected_twice_goes_to_operator(bench: Bench) -> None:
     state = bench.send()
     bench.dispatcher.step()
-    for _ in range(3):
-        bench.work("generate", FakeLLM("Неверный ответ."))
-        bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
+    bench.work("generate", FakeLLM())  # FAQ-черновик
+    bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
+    bench.work("generate", FakeLLM("Неверный ответ."))
+    bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
     bench.dispatcher.step()
 
     ticket = bench.ticket(state)
@@ -237,21 +273,27 @@ def test_exact_faq_question_uses_typical_answer_without_generation(bench: Bench)
 
 
 @pytest.mark.parametrize("failure", ["generate", "verify", "nonsense", "expired"])
-def test_llm_failure_sends_prepared_answer(bench: Bench, failure: str) -> None:
+def test_llm_failure_is_fail_closed_to_l2(bench: Bench, failure: str) -> None:
     state = bench.send()
     down = [RuntimeError("down")] * 3
     if failure == "expired":
         bench.age(100)
     else:
         bench.dispatcher.step()
-        bench.work("generate", FakeLLM(*(down if failure == "generate" else ["Ответ."])))
-        if failure != "generate":
-            bench.work("verify", FakeLLM(*(down if failure == "verify" else ["Отлично!"] * 3)))
+        if failure == "verify":
+            bench.work("generate", FakeLLM())
+            bench.work("verify", FakeLLM(*down))
+        elif failure == "nonsense":
+            bench.work("generate", FakeLLM())
+            bench.work("verify", FakeLLM("Отлично!", "Отлично!", "Отлично!"))
+        else:
+            bench.work("generate", FakeLLM())
+            bench.work("verify", FakeLLM(bad("Нужна большая модель.")))
+            bench.work("generate", FakeLLM(*down))
     bench.dispatcher.step()
-    expected = build_faq_answer(faq_chunk())
-    assert expected is not None
     ticket = bench.ticket(state)
-    assert (ticket.status, ticket.reply) == ("auto-resolved", expected.text)
+    assert (ticket.route, ticket.status) == ("l2", "open")
+    assert ticket.reply is None
 
 
 def test_rules_have_the_last_word_over_llm(bench: Bench) -> None:
@@ -261,9 +303,9 @@ def test_rules_have_the_last_word_over_llm(bench: Bench) -> None:
             request_id=UUID(state.request_id), outcome="ready", text="Комиссия составит 999 рублей."
         )
     )
-    reply = bench.ticket(state).reply
-    assert "999" not in reply
-    assert "Источник:" in reply
+    ticket = bench.ticket(state)
+    assert (ticket.route, ticket.status) == ("l2", "open")
+    assert ticket.reply is None
 
 
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:

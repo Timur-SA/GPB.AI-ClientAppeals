@@ -464,6 +464,7 @@ def test_missing_evidence_overrides_high_model_score(
 
     # Keep the query in the transfer product. The keyword stub otherwise
     # routes any mention of a limit to cards before the evidence check.
+    monkeypatch.setenv("AGENT_QUANTITATIVE_CONSTRAINTS", "1")
     monkeypatch.setattr(
         classification, "CATEGORY_RULES", (("payments_transfers", "sbp_limit", ("сбп",)),)
     )
@@ -485,8 +486,12 @@ def test_missing_evidence_overrides_high_model_score(
 
 
 def test_limit_clarification_uses_only_the_immediately_previous_turn(
-    tmp_path: Path, encoder: RecordingEncoder, high_grounding: None
+    tmp_path: Path,
+    encoder: RecordingEncoder,
+    high_grounding: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("AGENT_QUANTITATIVE_CONSTRAINTS", "1")
     app = create_app(tmp_path / "api.db")
     with TestClient(app) as client:
         first = client.post("/v1/messages", json=message("Какой лимит по карте?")).json()
