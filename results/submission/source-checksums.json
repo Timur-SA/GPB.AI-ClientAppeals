@@ -1,0 +1,18 @@
+{
+  "source_commit": "e85b837fff32646d96127be804048eb2e74a1318",
+  "normalization": "CRLF to LF only; original run hashes preserved in summary.json",
+  "files": {
+    "scripts/build_submission.py": {
+      "run_sha256": "a433e16c279be507517624cf1b930b1c4a7925310289e0d4cc0bbfd6f6c106df",
+      "lf_sha256": "75d90c95fc8fd447a5e334a03c4d978179f13249d96ea1f0b58b804ec0fb579b"
+    },
+    "data/template_train_unique.csv": {
+      "run_sha256": "68ab587de22b352352c6d8256fb4114e1113089747062831d8fa15faaeb844b8",
+      "lf_sha256": "e31891ae0dec736f8c6a2d2f20b322215383f7faf907428baeb91353d6c06de0"
+    },
+    "data/synthetic_train.csv": {
+      "run_sha256": "aaca41483972b47fa793cdd550e82f8e6c19722a4e2a1865e598a8e392609970",
+      "lf_sha256": "0fcd8de5ce9284e31bdb85e2803c0133730e94d8dca251e7880c9f84008f9c39"
+    }
+  }
+}

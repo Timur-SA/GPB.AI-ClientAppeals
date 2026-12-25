@@ -13,6 +13,7 @@ mock-CRM, классификация, маршрутизация, поиск п�
 | Таксономия и правила решений | [Таксономия](docs/taxonomy.md) |
 | Настройки без секретов | [.env.example](.env.example), [ML-настройки](env.gpb95.example) |
 | Batch-скрипт и формат predictions | [Инструкция сдачи](docs/submission.md#пакетный-прогон) |
+| Predictions и метрики текущей поставки | [CSV](results/submission/predictions.csv), [поклассовые результаты](results/submission/per-class.csv), [описание замера](docs/submission-report.md) |
 | Качество и стоимость ML, метрики по классам | [Отчёт S4-05](docs/sprint4-report.md), [машинные метрики](docs/sprint4-metrics.json) |
 | Проверка комплекта в чистом окружении | [Протокол](docs/submission-verification.md) |
 | Живая демонстрация | [Сценарии и проверка девяти вопросов](docs/demo.md) |
@@ -26,10 +27,14 @@ mock-CRM, классификация, маршрутизация, поиск п�
 
 Требуются Git, Docker с Compose v2 и Python **3.14** для проверочных скриптов.
 Все команды выполняются из корня репозитория.
+После получения копии выберите переданную вместе с комплектом ревизию;
+в локальной поставке это ветка `feat/s4-07-mvp-handover`. В удалённом
+репозитории она появится только после отдельной публикации владельцем.
 
 ```sh
 git clone https://github.com/Timur-SA/GPB.AI-ClientAppeals.git
 cd GPB.AI-ClientAppeals
+git checkout feat/s4-07-mvp-handover
 cp .env.example .env
 docker compose up --build --wait
 python scripts/smoke_api.py --ui-url http://127.0.0.1:8501
@@ -125,6 +130,9 @@ python -m unittest discover -s frontend/tests -v
 
 ## API
 
+Основная точка входа — `pipeline/agent_intake/main.py:app`;
+интерфейс — `frontend/app.py`, пакетный клиент — `scripts/run_dataset_batch.py`.
+
 | Метод и путь | Назначение |
 | --- | --- |
 | `GET /healthz`, `GET /readyz` | Профиль и готовность зависимостей |
@@ -143,6 +151,48 @@ python -m unittest discover -s frontend/tests -v
 `timestamp` с часовым поясом; `thread_id` продолжает диалог, `request_id`
 обеспечивает безопасный повтор. Повтор с тем же UUID и изменённым телом получает
 HTTP 409. Полный контракт и примеры доступны в Swagger.
+
+## Архитектура и обоснование решений
+
+`Streamlit / batch → FastAPI → intake → CRM → safety → классификация → retrieval
+→ auto / L2 / clarify / escalated`. Состояние, история, тикеты и трассы хранятся
+в SQLite. Политика может направить запрос человеку до поиска; в `stub` поиск
+отключён, простые обращения уходят L2.
+
+- Явный граф, типизированное состояние и разрешённые инструменты позволяют
+  проверять переходы и восстанавливать обработку по UUID.
+- Локальный TF-IDF + NB/SVC подходит для небольшого набора текстовых шаблонов;
+  нормализация и разделение по группам ограничивают утечку дублей между train/test.
+- Гибридный поиск, реранкер, проверка опоры и output guardrail допускают auto
+  только по одному проверенному FAQ-источнику. Риск, VIP, сбой и низкая
+  уверенность (`<0.5`) ведут к человеку.
+- SQLite и mock-CRM упрощают воспроизведение MVP. Раздельные контейнеры UI/API
+  и отдельный ML-профиль позволяют проверять поставку без загрузки моделей.
+
+Внешние зависимости полного профиля: веса safety, BGE-M3, MiniLM, доверенный
+sklearn-артефакт и HTTPS-каталог моделей LLM. Реальная CRM и доставка не подключены.
+Подробная схема и границы доверия — в [архитектуре](docs/architecture.md).
+
+## Таксономия
+
+| Категория | Подкатегории |
+| --- | --- |
+| `account_info` | `balance_statement` |
+| `cards` | `card_blocked`, `card_delivery` |
+| `complaint` | `service_complaint`, `toxic` |
+| `credits` | `loan_payment`, `loan_restructuring` |
+| `dbo_tech` | `app_error`, `attachment_context` |
+| `deposits` | `deposit_early`, `deposit_rate` |
+| `fraud_security` | `fraud_report`, `social_engineering` |
+| `other` | `ambiguous`, `multilingual`, `prompt_injection` |
+| `payments_transfers` | `multi_intent`, `sbp_limit`, `transfer_failed` |
+| `tariffs_fees` | `fee_dispute` |
+
+`complexity`: `simple / complex / escalation`; `priority`: `low / normal / high / critical`.
+Решения: `auto` (проверенный FAQ), `l2` (специалист), `escalated` (ручная проверка),
+`clarify` (уточнение). Пустые метки допустимы при остановке до классификации.
+Невалидная пара категории/подкатегории понижает уверенность ниже порога.
+Источники истины и экспортные соответствия — в [описании таксономии](docs/taxonomy.md).
 
 ## Ограничения MVP
 

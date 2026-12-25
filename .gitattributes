@@ -2,3 +2,11 @@ data/Bank_support_cleaned.csv text eol=lf
 /pipeline/agent_intake/attribution.py text eol=lf
 /pipeline/agent_intake/safety_manifest.json text eol=lf
 /data/safety_benchmark.jsonl text eol=lf
+
+# Preserve the byte checksums recorded in the handover manifest.
+/scripts/build_submission.py text eol=lf
+/data/Bank_support_dataset.csv -text
+/data/template_train_unique.csv text eol=lf
+/data/synthetic_train.csv text eol=lf
+/results/submission/*.csv -text whitespace=cr-at-eol
+/results/submission/*.json text eol=lf
