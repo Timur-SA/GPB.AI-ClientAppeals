@@ -73,6 +73,17 @@ def test_missing_text_is_a_request_validation_error(client: TestClient) -> None:
     assert response.json()["detail"][0]["loc"] == ["body", "text"]
 
 
+@pytest.mark.parametrize("endpoint", ["/v1/messages", "/v1/channels/web_chat/messages"])
+def test_message_text_length_limit(client: TestClient, endpoint: str) -> None:
+    at_limit = client.post(endpoint, json={**MESSAGE_FIELDS, "text": "а" * 10_000})
+    assert at_limit.status_code == 201
+
+    over_limit = client.post(endpoint, json={**MESSAGE_FIELDS, "text": "а" * 10_001})
+    assert over_limit.status_code == 422
+    error = over_limit.json()["detail"][0]
+    assert (error["loc"], error["type"]) == (["body", "text"], "string_too_long")
+
+
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
