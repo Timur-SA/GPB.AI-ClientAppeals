@@ -1,10 +1,15 @@
 """Вход, кабинеты оператора и клиента: действия страницы и данные для неё."""
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from inspect import signature
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 FRONTEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(FRONTEND))
@@ -17,6 +22,11 @@ OPERATOR = {'role': 'operator'}
 
 
 class CabinetTests(unittest.TestCase):
+    def setUp(self):
+        transport = patch.object(api_client.requests, 'request', side_effect=AssertionError('Unexpected HTTP request'))
+        transport.start()
+        self.addCleanup(transport.stop)
+
     def test_reply_and_error_are_reported(self):
         action = {'id': '1', 'type': 'reply', 'request_id': 'r', 'text': 'Ответ'}
         with patch.object(api_client, 'reply') as reply:
@@ -29,18 +39,119 @@ class CabinetTests(unittest.TestCase):
         action = {'id': '1', 'type': 'reply', 'request_id': 'r', 'text': 'Ответ'}
         state = {'cabinet': [action], 'cabinet_state': {'role': 'operator', 'results': [], 'clients': {}, 'data': None}}
         with (patch.object(cabinet.st, 'session_state', state), patch.object(cabinet, 'view'),
-              patch.object(api_client, 'operator_data', return_value={}),
+              patch.object(api_client, 'operator_tickets', return_value={'tickets': []}) as tickets,
+              patch.object(api_client, 'operator_stats', return_value=[]) as stats,
               patch.object(api_client, 'reply') as reply):
             cabinet.workspace.__wrapped__()
             cabinet.workspace.__wrapped__()
         reply.assert_called_once()
+        tickets.assert_called_once()
+        stats.assert_called_once()
+
+    def test_ttl_starts_after_slow_load(self):
+        for key, ttl in (('data', 15), ('stats', 60)):
+            with self.subTest(key=key):
+                clock = SimpleNamespace(now=100)
+                calls = []
+
+                def load():
+                    calls.append(clock.now)
+                    clock.now += 8
+                    return []
+
+                state = {}
+                with patch.object(cabinet, 'time', SimpleNamespace(monotonic=lambda: clock.now)):
+                    cabinet.refresh(state, key, ttl, load)
+                    clock.now = 108 + ttl - 1
+                    cabinet.refresh(state, key, ttl, load)
+                    self.assertEqual(calls, [100])
+                    clock.now = 108 + ttl
+                    cabinet.refresh(state, key, ttl, load)
+                self.assertEqual(calls, [100, 108 + ttl])
+
+    def test_background_refresh_after_mutation_waits_at_most_one_poll(self):
+        clock = SimpleNamespace(now=0)
+        polls = []
+        action = {'id': '1', 'type': 'reply', 'request_id': 'r', 'text': 'Ответ'}
+        state = {'cabinet_state': {'role': 'operator', 'results': [], 'clients': {}, 'data': None}}
+
+        def load(_):
+            polls.append(clock.now)
+            return {'tickets': []}
+
+        with (patch.object(cabinet.st, 'session_state', state), patch.object(cabinet, 'view'),
+              patch.object(cabinet, 'time', SimpleNamespace(monotonic=lambda: clock.now)),
+              patch.object(api_client, 'operator_tickets', side_effect=load),
+              patch.object(api_client, 'operator_stats', return_value=[]) as stats,
+              patch.object(api_client, 'reply') as reply):
+            run = cabinet.workspace.__wrapped__
+            run()
+            clock.now = 1
+            state['cabinet'] = [action]
+            run()
+            interval = cabinet.REFRESH_CHECK_INTERVAL
+            for tick in range(interval, 1 + cabinet.TICKETS_TTL + interval, interval):
+                clock.now = tick
+                run()
+        self.assertEqual(polls[:2], [0, 1])
+        self.assertEqual(len(polls), 3)
+        self.assertGreaterEqual(polls[-1], 1 + cabinet.TICKETS_TTL)
+        self.assertLess(polls[-1], 1 + cabinet.TICKETS_TTL + interval)
+        self.assertLess(polls[-1], 2 * cabinet.TICKETS_TTL)
+        reply.assert_called_once()
+        stats.assert_called_once()
+
+    def test_stats_failure_does_not_mark_fresh_queue_as_offline(self):
+        clock = SimpleNamespace(now=0)
+        state = {'cabinet_state': {'role': 'operator', 'results': [], 'clients': {}, 'data': None}}
+        data = {'tickets': []}
+        with (patch.object(cabinet.st, 'session_state', state), patch.object(cabinet, 'view') as view,
+              patch.object(cabinet, 'time', SimpleNamespace(monotonic=lambda: clock.now)),
+              patch.object(api_client, 'operator_tickets', return_value=data),
+              patch.object(api_client, 'operator_stats',
+                           side_effect=[api_client.ApiError('HTTP 503'), [], api_client.ApiError('HTTP 503')])):
+            run = cabinet.workspace.__wrapped__
+            run()
+            args = view.call_args.kwargs
+            self.assertEqual((args['data'], args['error'], args['stats'], args['stats_error']),
+                             (data, None, None, 'HTTP 503'))
+            clock.now = 60
+            run()
+            args = view.call_args.kwargs
+            self.assertEqual((args['stats'], args['stats_error']), ([], None))
+            version = args['stats_version']
+            clock.now = 120
+            run()
+            args = view.call_args.kwargs
+            self.assertEqual((args['error'], args['stats'], args['stats_version'], args['stats_error']),
+                             (None, [], version, 'HTTP 503'))
+
+    def test_submit_paths_preserve_request_contract(self):
+        self.assertEqual(list(signature(api_client.submit).parameters), ['endpoint', 'payload'])
+        accepted = {'request_id': str(uuid4()), 'thread_id': str(uuid4()), 'decision': 'l2', 'reasons': []}
+        endpoint = cabinet.API_URL
+        with (patch.object(api_client.requests, 'post') as post,
+              patch.object(api_client.requests, 'get') as get):
+            post.return_value.json.return_value = accepted
+            self.assertEqual(api_client.submit_accepted(endpoint, {}), accepted)
+            post.assert_called_once_with(endpoint, json={}, timeout=(3, 45))
+            get.assert_not_called()
+            api_client.submit(endpoint, {})
+        self.assertEqual([(call.args[0], call.kwargs['timeout']) for call in get.call_args_list], [
+            (f"{api_client.api_base(endpoint)}/v1/requests/{accepted['request_id']}/trace", (2, 8)),
+            (f"{api_client.api_base(endpoint)}/v1/tickets/{accepted['request_id']}", (2, 8)),
+        ])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required to exercise cabinet.js')
+    def test_metrics_status_in_component(self):
+        subprocess.run(['node', '--test', str(Path(__file__).with_name('test_cabinet_metrics.cjs'))], check=True)
 
     def test_demo_appeal_uses_chosen_settings(self):
         action = {'id': '1', 'type': 'demo', 'text': 'Вопрос', 'client_id': 'demo-private', 'channel': 'email',
                   'attachments': []}
         accepted = {'request_id': 'r', 'thread_id': 't', 'decision': 'auto', 'reasons': [], 'reply': 'Ответ',
                     'sources': [{'document_name': 'FAQ'}]}
-        with patch.object(api_client, 'submit', return_value=accepted) as submit:
+        with patch.object(api_client, 'submit_accepted', return_value=accepted) as submit:
             demo = cabinet.perform(action, OPERATOR)['demo']
         payload = submit.call_args.args[1]
         self.assertEqual((payload['text'], payload['client_id'], payload['channel']),
@@ -63,9 +174,11 @@ class CabinetTests(unittest.TestCase):
 
     def test_guest_gets_no_data(self):
         with (patch.object(cabinet.st, 'session_state', {}), patch.object(cabinet, 'view') as view,
-              patch.object(api_client, 'operator_data') as load):
+              patch.object(api_client, 'operator_tickets') as tickets,
+              patch.object(api_client, 'operator_stats') as stats):
             cabinet.workspace.__wrapped__()
-        load.assert_not_called()
+        tickets.assert_not_called()
+        stats.assert_not_called()
         self.assertEqual((view.call_args.kwargs['role'], view.call_args.kwargs['data']), (None, None))
 
     def test_client_sees_and_writes_only_own_appeals(self):
@@ -77,7 +190,7 @@ class CabinetTests(unittest.TestCase):
         self.assertEqual(list(data), ['tickets'])
         action = {'id': '1', 'type': 'demo', 'text': 'Вопрос', 'client_id': 'other', 'channel': 'web_form',
                   'attachments': []}
-        with patch.object(api_client, 'submit', side_effect=api_client.ApiError('Нет связи')) as submit:
+        with patch.object(api_client, 'submit_accepted', side_effect=api_client.ApiError('Нет связи')) as submit:
             cabinet.perform(action, {'role': 'client'})
         self.assertEqual(submit.call_args.args[1]['client_id'], cabinet.CLIENT_ID)
 

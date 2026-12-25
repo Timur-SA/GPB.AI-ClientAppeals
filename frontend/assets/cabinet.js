@@ -251,7 +251,7 @@ function enter(role) {
   ROLE = role; document.body.dataset.role = role || 'guest';
   TICKETS = []; STATS = []; CLIENTS = {}; READY = false; S.id = null; GONE.clear(); LEAVE.clear(); Object.keys(ANS).forEach(k => delete ANS[k]);
   listKey = tabsKey = ticketVersion = metricsKey = statsVersion = adaptedStatsVersion = undefined;
-  rawStats = points = []; EVAL = null; clearTimeout(searchTimer);
+  rawStats = statsError = EVAL = null; points = []; clearTimeout(searchTimer);
   Object.assign(DEMO, { text: '', files: [], thread: '', result: null, error: '', busy: false }); Object.assign(MINE, { text: '', files: [], thread: '', ask: '', error: '', busy: false });
   document.querySelectorAll('dialog[open]').forEach(d => d.close()); $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').value = '';
   if (role !== 'operator') { document.body.classList.remove('tickets'); history.replaceState(null, '', location.pathname + location.search); }
@@ -285,7 +285,7 @@ function drawMine(a, error) {
 }
 
 /* ---------- метрики ---------- */
-let rawStats = [], points = [], statsVersion, adaptedStatsVersion, metricsKey;
+let rawStats = null, statsError = null, points = [], statsVersion, adaptedStatsVersion, metricsKey;
 const RC = [['hitl', 'Оператор (HITL)'], ['l2', 'Специалист L2'], ['auto', 'Автоответ']];
 const tbl = (h, rows) => `<div class="tw" hidden tabindex="0"><table><thead><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const chart = (w, title, sub, body, table) => `<section class="panel chart ${w}"><header><h3>${title}</h3><button class="link" data-table="1">Таблица</button></header><p>${sub}</p><div class="view">${body}</div>${table}</section>`;
@@ -303,8 +303,21 @@ const mins = v => v == null ? 'нет' : v < 1 ? 'меньше 1 мин' : v < 1
 function drawMetrics() {
   if ($('#metrics').hidden) return;
   const now = new Date(), nextKey = JSON.stringify([statsVersion, EVAL, S.period, day(now), S.period === 'day' ? HOUR.format(now) : null]);
-  if (nextKey === metricsKey) return;
-  metricsKey = nextKey;
+  if (nextKey !== metricsKey) {
+    metricsKey = nextKey;
+    renderMetrics(now);
+  }
+  const notice = $('#metrics-status');
+  const text = statsError ? (rawStats === null ? `Метрики недоступны. ${statsError}`
+    : `Не удалось обновить метрики. Показаны последние полученные данные. ${statsError}`)
+    : rawStats === null ? 'Загружаем метрики…' : '';
+  if (notice.textContent !== text) {
+    notice.textContent = text;
+    notice.hidden = !text;
+    notice.classList.toggle('bad', !!statsError);
+  }
+}
+function liveMetrics(now) {
   if (statsVersion !== adaptedStatsVersion) {
     adaptedStatsVersion = statsVersion;
     STATS = rawStats.map(x => {
@@ -313,18 +326,25 @@ function drawMetrics() {
         wait: x.answered_at ? Math.max(0, (new Date(x.answered_at) - at) / 6e4) : null };
     });
   }
-  const { rows, pts, mean } = series(now), dec = v => v.toFixed(2).replace('.', ','), answered = rows.filter(x => x.wait != null), kept = rows.filter(x => x.kept != null), by = {};
+  const { rows, pts, mean } = series(now), answered = rows.filter(x => x.wait != null), kept = rows.filter(x => x.kept != null), by = {};
   points = pts;
   rows.filter(x => x.route === 'hitl').forEach(x => { const k = WHY[x.reason] || x.reason || 'Ручная проверка'; by[k] = (by[k] || 0) + 1; });
-  const why = Object.entries(by).sort((x, y) => y[1] - x[1]), people = why.reduce((s, x) => s + x[1], 0), E = EVAL?.routes, tot = E ? E.hitl + E.l2 + E.auto : 0, pct = v => Math.round(v / tot * 100);
+  const why = Object.entries(by).sort((x, y) => y[1] - x[1]), people = why.reduce((s, x) => s + x[1], 0);
   const none = s => `<p class="empty">${s}</p>`;
   const tile = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  $('#metrics').innerHTML = `<div class="mhead"><h1>Метрики</h1><div class="seg" role="group" aria-label="Период">${Object.entries(PERIOD).map(([k, [t]]) => `<button data-period="${k}" aria-pressed="${k === S.period}">${t}</button>`).join('')}</div></div>
-  <dl class="panel tiles">${tile('Всего обращений', fmt(rows.length))}${tile('Ждут ответа', fmt(rows.filter(x => x.open).length))}${tile('Среднее время ответа', answered.length ? mins(mean(answered)) : 'нет данных')}${tile('Черновик не правили', kept.length ? Math.round(kept.filter(x => x.kept).length / kept.length * 100) + '%' : 'нет данных')}</dl>
+  return `<dl class="panel tiles">${tile('Всего обращений', fmt(rows.length))}${tile('Ждут ответа', fmt(rows.filter(x => x.open).length))}${tile('Среднее время ответа', answered.length ? mins(mean(answered)) : 'нет данных')}${tile('Черновик не правили', kept.length ? Math.round(kept.filter(x => x.kept).length / kept.length * 100) + '%' : 'нет данных')}</dl>
   <div class="grid">
   ${chart('w7', 'Почему обращение попало к оператору (HITL)', `Всего: ${fmt(people)}`, people ? hbars(why, people) : none('За этот период таких обращений нет'), tbl(['Причина', 'Обращений', 'Доля'], why.map(x => [x[0], fmt(x[1]), Math.round(x[1] / people * 100) + '%'])))}
   ${chart('w5', 'Сколько клиент ждёт ответа', 'Среднее время до ответа сотрудника', `<div class="key"><span><i class="ln" style="background:var(--l2)"></i>Специалист L2</span><span><i class="ln" style="background:var(--hitl)"></i>Оператор (HITL)</span></div>${answered.length ? '<svg class="plot" id="time" role="img" aria-label="Среднее время ответа"></svg>' : none('За этот период сотрудники ещё не отвечали')}`, tbl(['Период', 'L2, минут', 'HITL, минут'], pts.filter(x => x.tL != null || x.tH != null).map(x => [x.key, mins(x.tL), mins(x.tH)])))}
-  </div>
+  </div>`;
+}
+function renderMetrics(now) {
+  const E = EVAL?.routes, tot = E ? E.hitl + E.l2 + E.auto : 0, pct = v => Math.round(v / tot * 100);
+  const dec = v => v.toFixed(2).replace('.', ',');
+  const period = rawStats === null ? '' : `<div class="seg" role="group" aria-label="Период">${Object.entries(PERIOD).map(([k, [t]]) => `<button data-period="${k}" aria-pressed="${k === S.period}">${t}</button>`).join('')}</div>`;
+  $('#metrics').innerHTML = `<div class="mhead"><h1>Метрики</h1>${period}</div>
+  <p id="metrics-status" class="panel legend" role="status" hidden></p>
+  ${rawStats === null ? '' : liveMetrics(now)}
   ${E ? `<div class="sec"><h2>Проверка агента ${MSK({ day: 'numeric', month: 'long' }).format(new Date(EVAL.date + 'T12:00:00Z'))}</h2></div>
   <div class="grid">
   ${chart('w5', 'Кто отвечал клиентам', `Агент сам ответил на ${E.auto} из ${fmt(tot)} обращений`, `<div class="split">${RC.map(([k, t]) => `<i style="flex:${E[k]} 0 0;background:var(--${k});${k === 'auto' ? 'padding:0' : ''}" data-tip="${t}\n${fmt(E[k])} (${pct(E[k])}%)">${k === 'auto' ? '' : pct(E[k]) + '%'}</i>`).join('')}</div><dl class="nums">${RC.map(([k, t]) => `<div><dt><i style="background:var(--${k})"></i>${t}</dt><dd>${fmt(E[k])}</dd></div>`).join('')}</dl>`, tbl(['Кто', 'Обращений', 'Доля'], RC.map(([k, t]) => [t, fmt(E[k]), pct(E[k]) + '%'])))}
@@ -379,7 +399,7 @@ let mine = '';
 const face = () => { const t = cur(); return JSON.stringify([t, t && CLIENTS[t.name], t && [stat(t), sending(t.id)]]); };
 addEventListener('message', e => {
   if (e.source !== parent || e.data?.type !== 'streamlit:render') return;
-  const { data, data_version, stats, stats_version, clients, results, error, evaluation, role } = e.data.args; let secret = false;
+  const { data, data_version, stats, stats_version, stats_error, clients, results, error, evaluation, role } = e.data.args; let secret = false;
   for (const r of results) {
     const a = SENT.get(r.id); if (!['login', 'session', 'logout'].includes(a?.type)) continue; SENT.delete(r.id); secret = true;
     if (a.type === 'login') { if (r.error) { $('#lerr').textContent = r.error; $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').select(); } else keep(r.token); } else if (r.error || a.type === 'logout') keep();
@@ -394,7 +414,7 @@ addEventListener('message', e => {
     const m = JSON.stringify([data, error]); if (fresh || m !== mine) { mine = m; drawMine(data?.tickets || [], error); } return;
   }
   const shown = face(); CLIENTS = { ...LOST, ...clients }; EVAL = evaluation; OFFLINE = error;
-  rawStats = stats || []; statsVersion = stats_version;
+  rawStats = stats ?? null; statsVersion = stats_version; statsError = stats_error;
   if (data && data_version !== ticketVersion) {
     ticketVersion = data_version;
     TOTAL = { tickets: data.open_total, archive: data.archive_total }; TICKETS = data.tickets.map(adapt);

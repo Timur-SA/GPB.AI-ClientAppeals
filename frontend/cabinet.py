@@ -23,6 +23,8 @@ CLIENT_ID = 'demo-standard'  # от чьего имени пишет аккау�
 ALLOWED = {'operator': {'demo', 'client', 'reply', 'escalate'}, 'client': {'demo'}}
 TICKETS_TTL = 15
 STATS_TTL = 60
+# Проверяем срок кэша чаще, чем обновляем очередь, в том числе после мутаций.
+REFRESH_CHECK_INTERVAL = 3
 view = components.declare_component('operator_cabinet', path=str(HERE / 'assets'))
 
 
@@ -50,7 +52,7 @@ def submit_demo(action):
                                           action['attachments'], action.get('thread_id') or '')
     except ValueError as error:
         raise api_client.ApiError(str(error)) from error
-    result = api_client.submit(API_URL, payload, include_details=False)
+    result = api_client.submit_accepted(API_URL, payload)
     return {**{key: result.get(key) for key in ('request_id', 'thread_id', 'decision', 'reasons', 'reply')},
             'documents': [source['document_name'] for source in result.get('sources') or []],
             'seconds': time.monotonic() - started}
@@ -111,8 +113,7 @@ def refresh(state, key, ttl, load):
     """Обновляет часть данных сеанса и сохраняет последний ответ при сбое API."""
     refresh_key = f'{key}_refresh'
     expires, error = state.get(refresh_key, (0, None))
-    now = time.monotonic()
-    if now >= expires:
+    if time.monotonic() >= expires:
         try:
             data = load()
             if not state.get(f'{key}_version') or data != state.get(key):
@@ -121,11 +122,11 @@ def refresh(state, key, ttl, load):
             error = None
         except api_client.ApiError as failure:
             error = str(failure)
-        state[refresh_key] = now + ttl, error
+        state[refresh_key] = time.monotonic() + ttl, error
     return error
 
 
-@st.fragment(run_every=TICKETS_TTL)
+@st.fragment(run_every=REFRESH_CHECK_INTERVAL)
 def workspace():
     state = st.session_state.setdefault('cabinet_state', {'role': None, 'results': [], 'clients': {}, 'data': None})
     # Значение компонента сохраняется между запусками, поэтому выполненные действия пропускаем.
@@ -134,7 +135,7 @@ def workspace():
         if action['id'] not in done:
             result = perform(action, state)
             state['results'] = (state['results'] + [result])[-50:]
-    error, role = None, state['role']
+    error, stats_error, role = None, None, state['role']
     if role:
         def load_tickets():
             data = api_client.operator_tickets(API_URL)
@@ -143,9 +144,8 @@ def workspace():
         error = refresh(state, 'data', TICKETS_TTL, load_tickets)
         if role == 'operator':
             stats_error = refresh(state, 'stats', STATS_TTL, lambda: api_client.operator_stats(API_URL))
-            error = error or stats_error
     view(role=role, data=state['data'], data_version=state.get('data_version'),
-         stats=state.get('stats'), stats_version=state.get('stats_version'),
+         stats=state.get('stats'), stats_version=state.get('stats_version'), stats_error=stats_error,
          clients=state['clients'], results=state['results'], error=error,
          evaluation=evaluation() if role == 'operator' else None, key='cabinet', default=None)
 

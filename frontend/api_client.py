@@ -117,7 +117,7 @@ def enrich(endpoint, accepted):
     return result
 
 
-def submit(endpoint, payload, *, include_details=True):
+def submit_accepted(endpoint, payload):
     try:
         response = requests.post(endpoint, json=payload, timeout=(3, 45))
         response.raise_for_status()
@@ -133,10 +133,13 @@ def submit(endpoint, payload, *, include_details=True):
     except RequestException as error:
         raise ApiError("Нет связи с агентом. Проверьте подключение к API.", uncertain=True) from error
     try:
-        accepted = validate_accepted(response.json())
+        return validate_accepted(response.json())
     except (ValueError, KeyError, TypeError) as error:
         raise ApiError("Получен некорректный ответ API. Сервер мог принять обращение; результат не подтверждён.", uncertain=True) from error
-    return enrich(endpoint, accepted) if include_details else accepted
+
+
+def submit(endpoint, payload):
+    return enrich(endpoint, submit_accepted(endpoint, payload))
 
 
 def make_payload(text, client_id, channel, attachments, thread_id=""):
