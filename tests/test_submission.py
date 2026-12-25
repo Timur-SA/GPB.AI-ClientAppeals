@@ -1,0 +1,108 @@
+import csv
+from pathlib import Path
+
+import pytest
+from scripts.build_submission import build, evaluate
+
+
+def write_rows(path: Path, rows: list[dict]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def sample() -> tuple[dict, dict]:
+    source = {
+        "request_id": "REQ-100001",
+        "client_id": "demo",
+        "channel": "web_chat",
+        "created_at": "2026-12-01T10:00:00+03:00",
+        "text": "Синтетический вопрос для проверки экспорта",
+        "client_segment": "mass",
+        "active_products": "cards",
+        "tenure_months": "1",
+        "label_source": "human",
+        "category": "cards",
+        "subcategory": "card_delivery",
+        "complexity": "simple",
+        "priority": "critical",
+        "resolution_type": "escalated",
+    }
+    prediction = {
+        "request_id": source["request_id"],
+        "category": "",
+        "subcategory": "",
+        "complexity": "",
+        "priority": "",
+        "resolution_type": "escalated",
+        "decision": "escalated",
+    }
+    return source, prediction
+
+
+def test_safety_stopped_classification_is_counted_as_error(tmp_path):
+    source, prediction = sample()
+    dataset, predictions = tmp_path / "input.csv", tmp_path / "predictions.csv"
+    write_rows(dataset, [source])
+    write_rows(predictions, [prediction])
+
+    summary, classes = evaluate(dataset, predictions)
+
+    metrics = summary["slices"]["human_rows"]
+    assert metrics["rows"] == 1
+    assert metrics["classification"]["category"]["macro_f1"] == 0
+    assert metrics["classification"]["category"]["missing_predictions"] == 1
+    category = next(
+        row for row in classes if row["slice"] == "human_rows" and row["target"] == "category"
+    )
+    assert category["support"] == 1
+    assert category["recall"] == 0
+    assert metrics["routing"]["false_resolve"]["rate_among_auto_decisions"] is None
+    assert metrics["routing"]["critical_escalation_recall"]["rate"] == 1
+    assert summary["dataset"]["complete"] is False
+    assert len(summary["dataset"]["missing_ids"]) == 1999
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "missing", "unexpected", "invalid_decision"])
+def test_export_rejects_broken_correspondence(tmp_path, problem):
+    source, prediction = sample()
+    other = {**source, "request_id": "REQ-100002"}
+    predicted = [prediction, {**prediction, "request_id": other["request_id"]}]
+    if problem == "duplicate":
+        predicted[1] = prediction
+    elif problem == "missing":
+        predicted.pop()
+    elif problem == "unexpected":
+        predicted[1] = {**prediction, "request_id": "REQ-199999"}
+    else:
+        predicted[1]["decision"] = "pending"
+    dataset, predictions = tmp_path / "input.csv", tmp_path / "predictions.csv"
+    write_rows(dataset, [source, other])
+    write_rows(predictions, predicted)
+
+    with pytest.raises(ValueError):
+        evaluate(dataset, predictions)
+
+
+def test_unique_slice_does_not_inflate_support_with_copies(tmp_path):
+    source, prediction = sample()
+    other = {**source, "request_id": "REQ-100002"}
+    dataset, predictions = tmp_path / "input.csv", tmp_path / "predictions.csv"
+    write_rows(dataset, [source, other])
+    write_rows(predictions, [prediction, {**prediction, "request_id": other["request_id"]}])
+
+    summary, _ = evaluate(dataset, predictions)
+
+    assert summary["slices"]["human_rows"]["rows"] == 2
+    assert summary["slices"]["unique_text_groups"]["rows"] == 1
+
+
+def test_missing_official_ids_stop_build_before_starting_api(tmp_path):
+    source, _ = sample()
+    dataset = tmp_path / "input.csv"
+    write_rows(dataset, [source])
+
+    with pytest.raises(ValueError, match="Expected 2000 official IDs"):
+        build(dataset, tmp_path / "output", allow_incomplete=False)
+    assert not (tmp_path / "output").exists()
