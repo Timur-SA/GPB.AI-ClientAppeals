@@ -260,13 +260,13 @@ class AutoNode(_TicketNode):
     def _queue_answer(self, state: AgentState, jobs: JobStore) -> AgentState:
         """Передаёт ответ на генерацию и проверку. Карточка пригодится, если его отклонят."""
         assert state.classification is not None
-        chunk = state.retrieved_chunks[0].chunk
-        briefing = build_l2_briefing(state.text_raw, state.mask_map, [chunk], text_l2=state.text_l2)
+        chunks = [hit.chunk for hit in state.retrieved_chunks[:3]]
+        briefing = build_l2_briefing(state.text_raw, state.mask_map, chunks, text_l2=state.text_l2)
         ticket = self._create_ticket(state, briefing)
-        jobs.add_faq(
+        jobs.add_answer(
             UUID(state.request_id),
             redact_residual_numbers(state.resolved_question or state.text_model),
-            chunk,
+            chunks,
             state.classification,
             tuple(state.mask_map.values()),
         )
@@ -334,14 +334,19 @@ class AutoNode(_TicketNode):
     def __call__(self, state: AgentState) -> AgentState:
         if state.intents:
             return self._send_multi_intent_auto(state)
+        if (
+            self.jobs is not None
+            and not state.inline
+            and state.grounding == "supported"
+            and state.retrieved_chunks
+        ):
+            return self._queue_answer(state, self.jobs)
         if not auto_answer_ready(state) or state.answer is None:
             raise RuntimeError("auto requires a verified FAQ answer with an admitted source")
         chunk = state.retrieved_chunks[0].chunk
         verdict = check_verified_answer(state.answer, chunk, state.classification)
         if not verdict.allowed:
             raise RuntimeError(f"output guardrail rejected the reply: {verdict.reason}")
-        if self.jobs is not None and not state.inline:
-            return self._queue_answer(state, self.jobs)
         ticket = self._create_ticket(state)
         delivery = cast(
             SendReplyResult,

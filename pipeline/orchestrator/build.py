@@ -119,6 +119,7 @@ def build_graph(
             retrieval_version,
             reranker,
             answerability,
+            multi_source=llm_jobs is not None,
         )
         nodes[Stage.RETRIEVAL] = retrieval_node
         nodes[Stage.MULTI_INTENT] = MultiIntentNode(
@@ -147,5 +148,6 @@ def build_graph(
             auto_enabled=auto_enabled,
             clarify_enabled=reranker is not None,
             splitter=selected_splitter,
+            generation_enabled=llm_jobs is not None,
         ),
     )

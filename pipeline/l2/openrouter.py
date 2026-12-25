@@ -76,10 +76,12 @@ class OpenRouterConfig:
     output_rub_per_million: Decimal | None = None
 
     @classmethod
-    def from_env(cls) -> OpenRouterConfig:
+    def from_env(cls, *, model_var: str = "OPENROUTER_MODEL") -> OpenRouterConfig:
         base_url = os.environ.get("OPENROUTER_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/")
         api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        model = os.environ.get("OPENROUTER_MODEL", "").strip()
+        model = os.environ.get(model_var, "").strip()
+        if not model and model_var == "SUMMARY_MODEL":
+            model = os.environ.get("OPENROUTER_MODEL", "").strip()
         app_title = os.environ.get("OPENROUTER_APP_TITLE", "").strip() or DEFAULT_APP_TITLE
         http_referer = os.environ.get("OPENROUTER_HTTP_REFERER", "").strip() or None
         reasoning = (
@@ -107,8 +109,8 @@ class OpenRouterConfig:
             or reasoning not in REASONING_MODES
         ):
             raise ValueError(
-                "Для L2_DRAFT_PROVIDER=openrouter нужны OPENROUTER_API_KEY, "
-                "OPENROUTER_MODEL и HTTPS OPENROUTER_BASE_URL"
+                "Для OpenRouter нужны OPENROUTER_API_KEY, "
+                f"{model_var} (или OPENROUTER_MODEL) и HTTPS OPENROUTER_BASE_URL"
             )
         return cls(
             api_key=api_key,
@@ -188,7 +190,9 @@ class OpenRouterDraftGenerator:
     def generate(self, context: DraftContext) -> str:
         return self.complete(SYSTEM_PROMPT, _prompt(context), l2=True)
 
-    def complete(self, system: str, user: str, *, l2: bool = False) -> str:
+    def complete(
+        self, system: str, user: str, *, l2: bool = False, strict_json: bool = False
+    ) -> str:
         payload: dict[str, object] = {
             "model": self.config.model,
             "messages": [
@@ -198,6 +202,8 @@ class OpenRouterDraftGenerator:
             "temperature": 0.2,
             "max_tokens": self.config.max_tokens,
         }
+        if strict_json:
+            payload["response_format"] = {"type": "json_object"}
         if (reasoning := _reasoning_payload(self.config.reasoning)) is not None:
             payload["reasoning"] = reasoning
         headers = {
@@ -253,6 +259,33 @@ class OpenRouterDraftGenerator:
             text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
         return text
 
+    def complete_json(self, system: str, user: str) -> dict[str, object]:
+        """Запрашивает строгий JSON; невалидный ответ — ошибка, а не согласие."""
+        text = self.complete(system, user, strict_json=True)
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("OpenRouter returned non-JSON answer")
+        value = json.loads(text[start : end + 1])
+        if not isinstance(value, dict):
+            raise ValueError("OpenRouter returned JSON that is not an object")
+        return value
+
+
+def config_with_model(config: OpenRouterConfig, model: str) -> OpenRouterConfig:
+    model = model.strip()
+    if not model:
+        raise ValueError("Не задано имя модели OpenRouter")
+    return OpenRouterConfig(
+        api_key=config.api_key,
+        model=model,
+        base_url=config.base_url,
+        timeout_seconds=config.timeout_seconds,
+        app_title=config.app_title,
+        http_referer=config.http_referer,
+        max_tokens=config.max_tokens,
+        reasoning=config.reasoning,
+    )
+
 
 def draft_generator_from_env() -> DraftGenerator | None:
     provider = os.environ.get("L2_DRAFT_PROVIDER", "rules").strip().casefold() or "rules"
@@ -260,4 +293,4 @@ def draft_generator_from_env() -> DraftGenerator | None:
         return None
     if provider != "openrouter":
         raise ValueError("L2_DRAFT_PROVIDER должен быть rules или openrouter")
-    return OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    return OpenRouterDraftGenerator(OpenRouterConfig.from_env(model_var="SUMMARY_MODEL"))

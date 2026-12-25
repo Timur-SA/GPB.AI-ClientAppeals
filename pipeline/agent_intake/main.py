@@ -142,8 +142,17 @@ def create_app(
     l2_draft_generator = draft_generator_from_env()
     # REDIS_URL включает очередь только вместе с явно выбранным OpenRouter.
     redis_url = os.environ.get("REDIS_URL", "").strip()
-    if redis_url and l2_draft_generator is None:
-        raise ValueError("Очередям REDIS_URL нужна нейросеть: задайте L2_DRAFT_PROVIDER=openrouter")
+    if redis_url:
+        from pipeline.llm_queue.models import ModelSettings
+
+        try:
+            model_settings = ModelSettings.from_env()
+        except ValueError as error:
+            raise ValueError(
+                "Очередям REDIS_URL нужны модели OpenRouter: OPENROUTER_API_KEY, "
+                "OPENROUTER_BASE_URL, SUMMARY_MODEL и GENERATION_MODELS"
+            ) from error
+        model_settings.warn_if_decision_is_unusual()
     jobs = JobStore(database_path)
     dispatcher = None
     if redis_url:

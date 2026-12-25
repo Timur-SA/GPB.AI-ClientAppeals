@@ -6,7 +6,10 @@ import pytest
 from pipeline.retrieval.answerability import DEFAULT_HEAD, BGEAnswerability
 from pipeline.retrieval.bge import BGEEncoder
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, load_chunks
-from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.constraints import (
+    covers_quantitative_constraints,
+    quantitative_constraints_enabled,
+)
 from pipeline.retrieval.dense import Vectors
 
 
@@ -122,3 +125,12 @@ def test_count_constraint_distinguishes_amount_per_operation_from_number_of_oper
     count = chunk.model_copy(update={"text": "Разрешено не более 10 переводов за минуту."})
     assert not covers_quantitative_constraints(question, monetary)
     assert covers_quantitative_constraints(question, count)
+
+
+def test_quantitative_constraints_switch_defaults_to_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AGENT_QUANTITATIVE_CONSTRAINTS", raising=False)
+    assert quantitative_constraints_enabled() is False
+    monkeypatch.setenv("AGENT_QUANTITATIVE_CONSTRAINTS", "1")
+    assert quantitative_constraints_enabled() is True
