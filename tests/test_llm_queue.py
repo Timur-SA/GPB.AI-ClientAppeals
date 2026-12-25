@@ -492,6 +492,20 @@ def test_l2_draft_replaces_regulation_text(l2: Bench) -> None:
     assert (after.status, after.llm_status) == ("open", "ready")
 
 
+def test_ordinary_l2_reply_preserves_initial_gate(l2: Bench):
+    state = l2.send()
+    key = UUID(state.request_id)
+    before = l2.traces.outcome(key)
+    assert before and before["first_blocking_gate"] == "complex"
+    l2.desk.reply(key, "Ответ специалиста")
+    after = l2.traces.outcome(key)
+    assert after and (after["decision"], after["ticket_status"], after["first_blocking_gate"]) == (
+        "l2",
+        "closed",
+        "complex",
+    )
+
+
 def test_late_draft_does_not_touch_answered_ticket(l2: Bench) -> None:
     state = l2.send()
     key, draft = UUID(state.request_id), l2.ticket(state).draft
