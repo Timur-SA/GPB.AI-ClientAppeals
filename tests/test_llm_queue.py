@@ -401,6 +401,61 @@ def test_takeover_after_recovery_create_keeps_manual_escalation(bench: Bench, mo
     )
 
 
+@pytest.mark.parametrize("completion", ["ready", "rejected", "failed", "direct", "multi"])
+def test_replay_after_commit_before_checkpoint(bench: Bench, monkeypatch, completion):
+    sessions = bench.service.sessions
+    assert sessions
+    key = uuid4()
+    text = {
+        "direct": "Какой лимит на переводы по СБП?",
+        "multi": "Какой лимит на переводы по СБП? Также какая комиссия взимается в рамках лимита СБП?",
+    }.get(completion, QUESTION)
+    message = IncomingMessage(
+        text=text,
+        channel=Channel.WEB_CHAT,
+        client_id="demo-standard",
+        attachments_meta=[],
+        timestamp=datetime.now(UTC),
+        request_id=key,
+    )
+    save = sessions.save
+
+    def crash(state, next_stage):
+        if state.ticket_status in {"queued", "auto-resolved"}:
+            raise SystemExit
+        save(state, next_stage)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sessions, "save", crash)
+        with pytest.raises(SystemExit):
+            bench.service.accept(message)
+    queued = completion in {"ready", "rejected", "failed"}
+    if queued:
+        bench.dispatcher.step()
+        bench.work("generate", FakeLLM())
+        bench.work(
+            "verify",
+            FakeLLM({"ready": OK, "rejected": bad("Отказ"), "failed": RuntimeError()}[completion]),
+        )
+        bench.dispatcher.step()
+        assert bench.jobs.status(key) == completion
+    before = bench.tickets.get(key)
+    state = bench.service.accept(message)
+    assert state.decision == "auto"  # same receipt as a replay of a saved checkpoint
+    assert state.ticket_status == ("queued" if queued else "auto-resolved")
+    assert bench.tickets.get(key) == before and not bench.jobs.unpublished()
+    outcome = bench.traces.outcome(key)
+    delivered = completion not in {"rejected", "failed"}
+    assert outcome and (
+        outcome["decision"],
+        outcome["ticket_status"],
+        outcome["delivery_status"],
+    ) == (("auto", "auto-resolved", "sent") if delivered else ("l2", "open", None))
+    assert outcome["job_status"] == (completion if queued else None)
+    with closing(sqlite3.connect(bench.path)) as db:
+        assert db.execute("SELECT count(*) FROM sent_replies").fetchone() == (int(delivered),)
+
+
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:
     state = bench.send()
     key = UUID(state.request_id)

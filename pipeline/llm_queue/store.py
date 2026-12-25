@@ -109,12 +109,14 @@ class JobStore:
                     # Roll back the outbox insert along with the failed claim.
                     raise RuntimeError("ticket no longer eligible for queueing")
             elif not connection.execute(
-                "SELECT 1 FROM tickets t JOIN llm_jobs j USING (request_id) "
-                "WHERE t.request_id = ? AND t.status = 'queued' AND t.queue != 'human_review' "
-                "AND t.escalation_reason IS NULL AND j.status = 'queued' AND j.stream = ?",
+                # Replaying an acknowledged outbox insert after a checkpoint
+                # crash reproduces the original POST receipt. The worker may
+                # already have finished. Never reopen, resend or republish.
+                "SELECT 1 FROM llm_jobs WHERE request_id = ? AND stream = ? "
+                "AND status IN ('queued', 'ready', 'rejected', 'failed')",
                 (key, FAQ_GENERATE),
             ).fetchone():
-                raise RuntimeError("job no longer queued")
+                raise RuntimeError("conflicting outbox job")
 
     def add_faq(
         self,
