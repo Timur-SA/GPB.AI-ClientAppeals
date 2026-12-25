@@ -1,0 +1,317 @@
+{
+  "before": {
+    "mode": "simulated-bm25-always-admit",
+    "dataset_sha256": "03e5cb74ea99cd1188333f9a474c749ded518be4219020259777533854b3eeed",
+    "classifier_sha256": "2b66a0a4a3a727028ed00042cc73d1338a4cdcc6467816efc6d87e3f77238e7b",
+    "cpu_affinity": [
+      0
+    ],
+    "cold": {
+      "rows": 1999,
+      "routes": {
+        "auto": 143,
+        "escalated": 1247,
+        "l2": 609
+      },
+      "labeled": 1805,
+      "auto_labeled": 129,
+      "false_resolve": [
+        0,
+        129
+      ],
+      "critical": [
+        101,
+        101
+      ],
+      "fraud": [
+        101,
+        101
+      ],
+      "complaint": [
+        112,
+        112
+      ],
+      "gold_escalated": [
+        174,
+        174
+      ],
+      "vip_all": [
+        817,
+        817
+      ],
+      "unique_labeled": 41,
+      "unique_auto": 3,
+      "category_macro_f1": 0.970814,
+      "unique_category_macro_f1": 0.968889,
+      "gold_auto_funnel": {
+        "sent": 129,
+        "vip_segment": 453,
+        "financial_action": 64,
+        "l2": 438,
+        "low_confidence": 62,
+        "large_amount": 30
+      },
+      "cache": {
+        "none": 1906,
+        "exact": 93
+      },
+      "max_auto_node_sum_ms": 52.64,
+      "median_routed_node_sum_ms": 18.7735,
+      "load_rows": 2000,
+      "external_calls": 0,
+      "batch_seconds": [
+        33.56,
+        19.213,
+        18.98,
+        19.087
+      ],
+      "wall_seconds": 91.054,
+      "peak_wset_bytes": 260128768,
+      "rss_bytes": 252084224
+    },
+    "warm": {
+      "rows": 1999,
+      "routes": {
+        "auto": 143,
+        "escalated": 1247,
+        "l2": 609
+      },
+      "labeled": 1805,
+      "auto_labeled": 129,
+      "false_resolve": [
+        0,
+        129
+      ],
+      "critical": [
+        101,
+        101
+      ],
+      "fraud": [
+        101,
+        101
+      ],
+      "complaint": [
+        112,
+        112
+      ],
+      "gold_escalated": [
+        174,
+        174
+      ],
+      "vip_all": [
+        817,
+        817
+      ],
+      "unique_labeled": 41,
+      "unique_auto": 3,
+      "category_macro_f1": 0.970814,
+      "unique_category_macro_f1": 0.968889,
+      "gold_auto_funnel": {
+        "sent": 129,
+        "vip_segment": 453,
+        "financial_action": 64,
+        "l2": 438,
+        "low_confidence": 62,
+        "large_amount": 30
+      },
+      "cache": {
+        "exact": 143,
+        "none": 1856
+      },
+      "max_auto_node_sum_ms": 40.818,
+      "median_routed_node_sum_ms": 18.807499999999997,
+      "load_rows": 2000,
+      "external_calls": 0,
+      "batch_seconds": [
+        34.789,
+        19.114,
+        19.143,
+        18.936
+      ],
+      "wall_seconds": 92.189,
+      "peak_wset_bytes": 260128768,
+      "rss_bytes": 256647168
+    },
+    "route_changes_on_warm": 0,
+    "auto_source_ids": {
+      "faq-v1.0-5-3": 112,
+      "faq-v1.0-1-2": 31
+    },
+    "unseen_unique_labeled": 12,
+    "unseen_unique_auto": 0,
+    "unseen_unique_wrong_auto": 0,
+    "unseen_unique_category_macro_f1": 0.904762
+  },
+  "after": {
+    "mode": "simulated-bm25-always-admit",
+    "dataset_sha256": "03e5cb74ea99cd1188333f9a474c749ded518be4219020259777533854b3eeed",
+    "classifier_sha256": "2b66a0a4a3a727028ed00042cc73d1338a4cdcc6467816efc6d87e3f77238e7b",
+    "cpu_affinity": [
+      0
+    ],
+    "cold": {
+      "rows": 1999,
+      "routes": {
+        "l2": 643,
+        "escalated": 1273,
+        "auto": 83
+      },
+      "labeled": 1805,
+      "auto_labeled": 74,
+      "false_resolve": [
+        0,
+        74
+      ],
+      "critical": [
+        101,
+        101
+      ],
+      "fraud": [
+        101,
+        101
+      ],
+      "complaint": [
+        112,
+        112
+      ],
+      "gold_escalated": [
+        174,
+        174
+      ],
+      "vip_all": [
+        817,
+        817
+      ],
+      "unique_labeled": 41,
+      "unique_auto": 2,
+      "category_macro_f1": 0.970814,
+      "unique_category_macro_f1": 0.968889,
+      "gold_auto_funnel": {
+        "no_verified_faq": 349,
+        "vip_segment": 478,
+        "personal_review": 19,
+        "financial_action": 39,
+        "low_confidence": 62,
+        "requires_l2": 71,
+        "sent": 74,
+        "large_amount": 30,
+        "intent_0_l2": 30,
+        "quantitative_constraints": 24
+      },
+      "cache": {
+        "none": 1918,
+        "exact": 81
+      },
+      "max_auto_node_sum_ms": 51.303,
+      "median_routed_node_sum_ms": 18.616,
+      "load_rows": 2000,
+      "external_calls": 0,
+      "batch_seconds": [
+        35.673,
+        20.561,
+        19.534,
+        18.711
+      ],
+      "wall_seconds": 94.716,
+      "peak_wset_bytes": 261861376,
+      "rss_bytes": 261066752
+    },
+    "warm": {
+      "rows": 1999,
+      "routes": {
+        "l2": 643,
+        "escalated": 1273,
+        "auto": 83
+      },
+      "labeled": 1805,
+      "auto_labeled": 74,
+      "false_resolve": [
+        0,
+        74
+      ],
+      "critical": [
+        101,
+        101
+      ],
+      "fraud": [
+        101,
+        101
+      ],
+      "complaint": [
+        112,
+        112
+      ],
+      "gold_escalated": [
+        174,
+        174
+      ],
+      "vip_all": [
+        817,
+        817
+      ],
+      "unique_labeled": 41,
+      "unique_auto": 2,
+      "category_macro_f1": 0.970814,
+      "unique_category_macro_f1": 0.968889,
+      "gold_auto_funnel": {
+        "no_verified_faq": 349,
+        "vip_segment": 478,
+        "personal_review": 19,
+        "financial_action": 39,
+        "low_confidence": 62,
+        "requires_l2": 71,
+        "sent": 74,
+        "large_amount": 30,
+        "intent_0_l2": 30,
+        "quantitative_constraints": 24
+      },
+      "cache": {
+        "none": 1916,
+        "exact": 83
+      },
+      "max_auto_node_sum_ms": 37.804,
+      "median_routed_node_sum_ms": 19.3875,
+      "load_rows": 2000,
+      "external_calls": 0,
+      "batch_seconds": [
+        35.654,
+        19.646,
+        19.588,
+        20.511
+      ],
+      "wall_seconds": 95.635,
+      "peak_wset_bytes": 263643136,
+      "rss_bytes": 259604480
+    },
+    "route_changes_on_warm": 0,
+    "auto_source_ids": {
+      "faq-v1.0-5-1": 41,
+      "faq-v1.0-5-2": 42
+    },
+    "unseen_unique_labeled": 12,
+    "unseen_unique_auto": 0,
+    "unseen_unique_wrong_auto": 0,
+    "unseen_unique_category_macro_f1": 0.904762
+  },
+  "validation": {
+    "rows": 70,
+    "unique": 6,
+    "category_macro_f1": 0.733333,
+    "errors": {
+      "category": 1,
+      "subcategory": 1,
+      "complexity": 1
+    },
+    "invalid_taxonomy": 1,
+    "low_confidence": 3,
+    "wrong_category_low_confidence": 1
+  },
+  "approved_questions_in_train": [
+    "login_sms",
+    "app_start"
+  ],
+  "retained_auto": 0,
+  "blocked_former_auto": {
+    "no_verified_faq": 143
+  }
+}
