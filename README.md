@@ -64,10 +64,9 @@ python scripts/smoke_api.py --ui-url http://127.0.0.1:8501
 docker compose -f compose.user2.yml -f compose.queue.yml up --build --wait --wait-timeout 900
 ```
 
-В `.env` нужны `OPENROUTER_API_KEY`, `DECISION_MODEL`, `GENERATION_MODELS` и `SUMMARY_MODEL`
-(а также при необходимости `OPENROUTER_BASE_URL`, `L2_DRAFT_PROVIDER=openrouter`,
-`OPENROUTER_TIMEOUT_SEC`). Для обратной совместимости `SUMMARY_MODEL` может браться
-из старого `OPENROUTER_MODEL`. Без разрешённых лимитов
+В `.env` явно задайте `OPENROUTER_API_KEY`, `DECISION_MODEL`, `GENERATION_MODELS`
+и `SUMMARY_MODEL`. При необходимости укажите `OPENROUTER_BASE_URL`
+и `OPENROUTER_TIMEOUT_SEC`. Без разрешённых лимитов
 `OPENROUTER_BUDGET_MICROUSD` и `OPENROUTER_MAX_CALL_MICROUSD` внешние вызовы
 блокируются. [Расчёт резерва и общая база](docs/faq-containment.md#бюджет-и-очередь).
 
