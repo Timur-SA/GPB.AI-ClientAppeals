@@ -396,7 +396,7 @@ class L2Node(_TicketNode):
 
     def __call__(self, state: AgentState) -> AgentState:
         postponed = _Postponed() if self.jobs is not None and not state.inline else None
-        generator = postponed or self.draft_generator
+        generator = None if state.inline else postponed or self.draft_generator
         if state.intents:
             briefing = _multi_intent_briefing(state, generator)
             product = _ticket_product(

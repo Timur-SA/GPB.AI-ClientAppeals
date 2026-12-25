@@ -351,7 +351,8 @@ def test_batch_mode_does_not_use_queues(bench: Bench, tmp_path: Path) -> None:
     assert (state.ticket_status, state.reply_sent) == ("auto-resolved", True)
     complex_bench = Bench(tmp_path / "complex.sqlite3", complexity=Complexity.COMPLEX)
     ticket = complex_bench.ticket(complex_bench.send(inline=True))
-    assert ticket.draft.startswith("Черновик без очереди.")
+    assert not complex_bench.inline_drafts
+    assert "Справка для сотрудника." in ticket.draft
     assert not bench.jobs.unpublished() and not complex_bench.jobs.unpublished()
 
 

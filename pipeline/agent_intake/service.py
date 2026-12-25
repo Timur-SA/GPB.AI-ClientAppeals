@@ -64,6 +64,9 @@ class IntakeService:
 
         canonical = message.model_copy(update={"request_id": request_id})
         fingerprint_data = canonical.model_dump_json()
+        # A queued live result must never be replayed as a completed inline response.
+        if inline:
+            fingerprint_data += "\ninline"
         if batch_profile is not None:
             fingerprint_data += "\n" + batch_profile.model_dump_json()
         fingerprint = sha256(fingerprint_data.encode("utf-8")).hexdigest()
