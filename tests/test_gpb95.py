@@ -289,10 +289,18 @@ def test_full_profile_reports_required_components(
 def test_production_api_and_workers_share_one_persistent_budget():
     yaml = pytest.importorskip("yaml")
     root = Path(__file__).resolve().parents[1]
+    base = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
     ml = yaml.safe_load((root / "compose.ml.yml").read_text(encoding="utf-8"))
     queue = yaml.safe_load((root / "compose.queue.yml").read_text(encoding="utf-8"))
     assert "faq-budget" in ml["volumes"] and "faq-budget" in queue["volumes"]
+    assert "faq-budget" in base["volumes"]
+    assert (
+        base["services"]["assistant-api"]["environment"]["L2_DRAFT_PROVIDER"]
+        == "${L2_DRAFT_PROVIDER:-rules}"
+    )
+    assert "mkdir -p /app/data /app/budget" in (root / "Dockerfile").read_text(encoding="utf-8")
     for service in (
+        base["services"]["assistant-api"],
         ml["services"]["assistant-api"],
         queue["services"]["assistant-api"],
         queue["services"]["llm-generator"],

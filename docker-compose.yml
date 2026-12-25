@@ -10,6 +10,9 @@ services:
       AGENT_DB_PATH: /app/data/agent.sqlite3
       CLASSIFIER_CONFIDENCE_THRESHOLD: "${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.5}"
       L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:-rules}"
+      OPENROUTER_BUDGET_DB: /app/budget/openrouter.sqlite3
+      OPENROUTER_BUDGET_MICROUSD: "${OPENROUTER_BUDGET_MICROUSD:-0}"
+      OPENROUTER_MAX_CALL_MICROUSD: "${OPENROUTER_MAX_CALL_MICROUSD:-0}"
       OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
       OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
       OPENROUTER_TIMEOUT_SEC: "${OPENROUTER_TIMEOUT_SEC:-20}"
@@ -20,6 +23,7 @@ services:
       SUMMARY_MODEL: "${SUMMARY_MODEL:-}"
     volumes:
       - assistant-data:/app/data
+      - faq-budget:/app/budget
     restart: unless-stopped
     healthcheck:
       test:
@@ -58,3 +62,4 @@ services:
 
 volumes:
   assistant-data:
+  faq-budget:

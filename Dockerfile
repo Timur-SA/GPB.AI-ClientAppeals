@@ -9,7 +9,7 @@ WORKDIR /app
 COPY requirements-api.txt ./requirements-api.txt
 RUN pip install --no-cache-dir -r requirements-api.txt \
     && useradd --system --uid 10001 --create-home appuser \
-    && mkdir -p /app/data \
+    && mkdir -p /app/data /app/budget \
     && chown -R appuser:appuser /app
 
 COPY --chown=appuser:appuser pipeline ./pipeline
