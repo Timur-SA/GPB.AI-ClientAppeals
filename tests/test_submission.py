@@ -144,3 +144,29 @@ def test_route_metrics_require_delivery_without_changing_submission_schema(tmp_p
         assert routing["containment"]["rate"] == 1
         assert routing["false_resolve"]["rate_among_auto_decisions"] == 1
     assert routing["critical_escalation_recall"]["rate"] == 0
+
+
+def test_submission_server_does_not_inherit_live_dispatch_or_paid_provider(tmp_path, monkeypatch):
+    source, _ = sample()
+    dataset = tmp_path / "input.csv"
+    write_rows(dataset, [source])
+    monkeypatch.setenv("REDIS_URL", "redis://example.invalid:6379/0")
+    monkeypatch.setenv("L2_DRAFT_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-only")
+    monkeypatch.setenv("OPENROUTER_BUDGET_MICROUSD", "10")
+    monkeypatch.setattr("scripts.build_submission.subprocess.check_output", lambda *a, **k: "test")
+    monkeypatch.setattr("scripts.build_submission.subprocess.run", lambda *a, **k: None)
+
+    class ServerIntercepted(Exception):
+        pass
+
+    def inspect_server(args, *, env, **kwargs):
+        assert "uvicorn" in args
+        assert env["L2_DRAFT_PROVIDER"] == "rules"
+        assert "REDIS_URL" not in env
+        assert not any(k.startswith("OPENROUTER_") for k in env)
+        raise ServerIntercepted
+
+    monkeypatch.setattr("scripts.build_submission.subprocess.Popen", inspect_server)
+    with pytest.raises(ServerIntercepted):
+        build(dataset, tmp_path / "output", allow_incomplete=True)

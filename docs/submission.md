@@ -42,11 +42,12 @@ python -m scripts.build_submission --allow-incomplete --output-dir results/submi
 профили, создаёт временную SQLite, запускает отдельный API на свободном локальном
 порту, ждёт `/readyz` и вызывает существующий batch-клиент. По окончании сервер
 останавливается. Локальные `.env`, БД и артефакты приложения не используются.
-Окружение подпроцесса очищается от настроек `AGENT_*`, `CLASSIFIER_*`, `LLM_*`.
+Окружение подпроцесса очищается от настроек `AGENT_*`, `CLASSIFIER_*`, `LLM_*`, `OPENROUTER_*` и `REDIS_URL`. Включён локальный режим `L2_DRAFT_PROVIDER=rules`.
 
 В каталоге результата появляются:
 
-- `predictions.csv`: одна строка на каждый входной ID, без исходного текста.
+- `predictions.csv` сохраняет прежнюю схему сдачи и одну строку на входной ID без исходного текста.
+- `delivery.csv` содержит `request_id`, `delivery_status`, `ticket_status` из ответа batch. Его контрольная сумма записана в `summary.json`.
 - `per-class.csv`: `slice,target,class,precision,recall,f1,support`.
 - `summary.json`: ревизия кода, настройки, версии, SHA-256, комплект ID и метрики.
 
@@ -54,6 +55,8 @@ python -m scripts.build_submission --allow-incomplete --output-dir results/submi
 Windows CRLF. Их фактические хеши остаются в summary; соответствующие LF-хеши
 после фиксации `.gitattributes` приведены в `results/submission/source-checksums.json`.
 Содержимое файлов совпадает с указанной Git-ревизией после нормализации окончаний строк.
+
+При повторном расчёте передайте `delivery=Path("delivery.csv")` в `scripts.build_submission.evaluate` или используйте расширенный CSV с обеими колонками статуса. Для containment и false-resolve учитываются только отправленные и автоматически закрытые ответы. В старом CSV без подтверждений обе метрики недоступны (`null` и `delivery_evidence=unavailable`). Полнота эскалации критичных обращений по-прежнему считается по маршруту.
 
 Оценка сопоставляет predictions строго один к одному по ID. Берутся только строки
 `label_source=human` с четырьмя эталонными метками. Срезы: все размеченные строки,

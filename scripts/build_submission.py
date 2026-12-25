@@ -210,11 +210,13 @@ def build(dataset: Path, output: Path, allow_incomplete: bool) -> None:
         environment = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith(("AGENT_", "CLASSIFIER_", "LLM_"))
+            if not key.startswith(("AGENT_", "CLASSIFIER_", "LLM_", "OPENROUTER_"))
+            and key not in {"REDIS_URL", "L2_DRAFT_PROVIDER"}
         }
         environment.update(
             {
                 "AGENT_PROFILE": "development",
+                "L2_DRAFT_PROVIDER": "rules",
                 "AGENT_SAFETY_MODE": "rules_only",
                 "AGENT_DB_PATH": str(work / "agent.sqlite3"),
                 "AGENT_BATCH_PROFILE_CSV": str(profiles),
