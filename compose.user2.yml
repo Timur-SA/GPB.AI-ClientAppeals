@@ -16,6 +16,7 @@ services:
     environment:
       AGENT_PROFILE: development
       AGENT_SAFETY_MODE: rules_only
+      AGENT_DEMO_AUTO: "${AGENT_DEMO_AUTO:-1}"
       CLASSIFIER_ARTIFACT: /app/artifacts/classifier.pkl
       AGENT_RETRIEVAL_MODEL: user2
       AGENT_RETRIEVAL_INDEX: /app/artifacts/retrieval/user2-small.npz

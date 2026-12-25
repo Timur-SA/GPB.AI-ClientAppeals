@@ -377,3 +377,16 @@ def test_deposit_closure_negation_blocks_reference(text: str) -> None:
         chunk_id="deposits-v1.0-5", product="deposits", section="5. Досрочное расторжение"
     )
     assert build_l2_briefing(text, {}, [candidate]).reference is None
+
+
+def test_statement_request_uses_reviewed_faq_reference() -> None:
+    candidate = Chunk(
+        chunk_id="faq-v1.0-5-3",
+        product="dbo_tech",
+        section="ДБО и техподдержка / Как заказать выписку по счёту?",
+    )
+    result = build_l2_briefing("Где взять выписку по счёту?", {}, [candidate])
+    assert result.reference is not None
+    assert result.reference.chunk_id == "faq-v1.0-5-3"
+    assert "Выписку по счёту можно заказать" in result.draft
+    assert "Регламент — [" in result.draft

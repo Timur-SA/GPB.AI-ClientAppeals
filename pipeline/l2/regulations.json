@@ -20,5 +20,8 @@
   "app_start": [
     {"chunk_id": "faq-v1.0-5-1", "product": "dbo_tech", "version": "1.0", "section": "ДБО и техподдержка / Приложение не работает / не запускается. Что делать?"},
     {"chunk_id": "dbo-v1.0-4", "product": "dbo_tech", "version": "1.0", "section": "4. Частые проблемы и их решение"}
+  ],
+  "statement_request": [
+    {"chunk_id": "faq-v1.0-5-3", "product": "dbo_tech", "version": "1.0", "section": "ДБО и техподдержка / Как заказать выписку по счёту?"}
   ]
 }

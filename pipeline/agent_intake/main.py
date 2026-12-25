@@ -431,5 +431,5 @@ def create_app(
 app = create_app(
     Path(os.environ.get("AGENT_DB_PATH", "data/agent.sqlite3")),
     profile=os.environ.get("AGENT_PROFILE", "stub"),
-    allow_demo_auto=False,
+    allow_demo_auto=os.environ.get("AGENT_DEMO_AUTO", "0").strip() == "1",
 )
