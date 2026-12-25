@@ -1,9 +1,17 @@
 from pipeline.agent_intake.schemas import ReplySource
-from pipeline.DataModels import AgentState, ResolutionType
+from pipeline.DataModels import AgentState, ResolutionType, TraceStatus
 from pipeline.knowledge_documents import DOCUMENT_NAMES
 
 
+def _failed_to_escalation(state: AgentState) -> bool:
+    return state.decision == ResolutionType.ESCALATED and any(
+        event.status is TraceStatus.ERROR for event in state.trace
+    )
+
+
 def reply_sources(state: AgentState) -> list[ReplySource]:
+    if state.intents and _failed_to_escalation(state):
+        return []
     return [
         ReplySource(
             chunk_id=hit.chunk.chunk_id,
@@ -57,6 +65,8 @@ def _multi_intent_reply(state: AgentState) -> str:
 
 def client_reply(state: AgentState) -> str:
     if state.intents:
+        if _failed_to_escalation(state):
+            return "Обращение принято и передано специалисту для проверки."
         return _multi_intent_reply(state)
     if state.decision == ResolutionType.AUTO and state.classification is not None:
         if state.answer is not None:

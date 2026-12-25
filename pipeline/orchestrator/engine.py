@@ -171,14 +171,29 @@ class Graph:
                 **external_cost_details(costs),
             },
         )
-        return state.model_copy(
-            update={
-                "stage": Stage.ESCALATED,
-                "decision": ResolutionType.ESCALATED.value,
-                "reasons": [EscalationReason.SYSTEM_FALLBACK.value],
-                "trace": [*state.trace, event],
-            }
-        )
+        updates: dict[str, object] = {
+            "stage": Stage.ESCALATED,
+            "decision": ResolutionType.ESCALATED.value,
+            "reasons": [EscalationReason.SYSTEM_FALLBACK.value],
+            "trace": [*state.trace, event],
+        }
+        if state.intents:
+            updates["intents"] = [
+                intent.model_copy(
+                    update={
+                        "decision": ResolutionType.ESCALATED.value,
+                        "reasons": [EscalationReason.SYSTEM_FALLBACK.value],
+                        "answer": None,
+                        "evidence_excerpt": None,
+                        "grounding": None,
+                    }
+                )
+                for intent in state.intents
+            ]
+            updates["answer"] = None
+            updates["reply_verified"] = False
+            updates["reply_sent"] = False
+        return state.model_copy(update=updates)
 
     @staticmethod
     def _is_stub(node: Node, state: AgentState) -> bool:
