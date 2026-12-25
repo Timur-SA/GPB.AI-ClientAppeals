@@ -18,6 +18,10 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_APP_TITLE = "GPB AI Client Appeals"
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_DRAFT_CHARS = 4000
+DEFAULT_MAX_TOKENS = 1024
+MAX_MAX_TOKENS = 8192
+DEFAULT_REASONING = "off"
+REASONING_MODES = frozenset({"default", "off", "exclude", "low", "medium", "high"})
 
 SYSTEM_PROMPT = """Ты — ассистент специалиста второй линии поддержки банка (L2).
 Подготовь черновик ответа для специалиста по обращению клиента.
@@ -62,6 +66,8 @@ class OpenRouterConfig:
     timeout_seconds: float = 20.0
     app_title: str = DEFAULT_APP_TITLE
     http_referer: str | None = None
+    max_tokens: int = DEFAULT_MAX_TOKENS
+    reasoning: str = DEFAULT_REASONING
 
     @classmethod
     def from_env(cls) -> OpenRouterConfig:
@@ -70,8 +76,13 @@ class OpenRouterConfig:
         model = os.environ.get("OPENROUTER_MODEL", "").strip()
         app_title = os.environ.get("OPENROUTER_APP_TITLE", "").strip() or DEFAULT_APP_TITLE
         http_referer = os.environ.get("OPENROUTER_HTTP_REFERER", "").strip() or None
+        reasoning = (
+            os.environ.get("OPENROUTER_REASONING", DEFAULT_REASONING).strip().casefold()
+            or DEFAULT_REASONING
+        )
         try:
             timeout = float(os.environ.get("OPENROUTER_TIMEOUT_SEC", "20"))
+            max_tokens = int(os.environ.get("OPENROUTER_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
             url = urlsplit(base_url)
         except ValueError:
             raise ValueError("Invalid OpenRouter configuration") from None
@@ -86,6 +97,8 @@ class OpenRouterConfig:
             or not model
             or not isfinite(timeout)
             or not 0 < timeout <= 60
+            or not 1 <= max_tokens <= MAX_MAX_TOKENS
+            or reasoning not in REASONING_MODES
         ):
             raise ValueError(
                 "Для L2_DRAFT_PROVIDER=openrouter нужны OPENROUTER_API_KEY, "
@@ -98,7 +111,33 @@ class OpenRouterConfig:
             timeout_seconds=timeout,
             app_title=app_title,
             http_referer=http_referer,
+            max_tokens=max_tokens,
+            reasoning=reasoning,
         )
+
+
+def _reasoning_payload(mode: str) -> object | None:
+    if mode == "default":
+        return None
+    if mode == "off":
+        return {"enabled": False}
+    if mode == "exclude":
+        return {"exclude": True}
+    return {"effort": mode}
+
+
+def _extract_text(content: object) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+        return "\n".join(part for part in parts if part).strip()
+    return ""
 
 
 def _prompt(context: DraftContext) -> str:
@@ -141,15 +180,17 @@ class OpenRouterDraftGenerator:
         return self.generate(context)
 
     def generate(self, context: DraftContext) -> str:
-        payload = {
+        payload: dict[str, object] = {
             "model": self.config.model,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": _prompt(context)},
             ],
             "temperature": 0.2,
-            "max_tokens": 512,
+            "max_tokens": self.config.max_tokens,
         }
+        if (reasoning := _reasoning_payload(self.config.reasoning)) is not None:
+            payload["reasoning"] = reasoning
         headers = {
             "Authorization": f"Bearer {self.config.api_key}",
             "Content-Type": "application/json",
@@ -198,7 +239,10 @@ class OpenRouterDraftGenerator:
             raise RuntimeError("OpenRouter response too large")
         try:
             data = json.loads(body)
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            message = choice["message"]
+            if not isinstance(choice, dict) or not isinstance(message, dict):
+                raise TypeError("choice or message is not an object")
         except (KeyError, IndexError, TypeError, ValueError) as error:
             logger.warning(
                 "OpenRouter returned malformed response: url=%s model=%s error=%s body=%r",
@@ -208,15 +252,22 @@ class OpenRouterDraftGenerator:
                 body[:500].decode("utf-8", errors="replace"),
             )
             raise RuntimeError("OpenRouter returned malformed response") from None
-        if not isinstance(content, str) or not content.strip():
+        content = message.get("content")
+        text = _extract_text(content)
+        if not text:
+            reasoning_text = message.get("reasoning")
             logger.warning(
-                "OpenRouter returned empty draft: url=%s model=%s content=%r",
+                "OpenRouter returned empty draft: url=%s model=%s content=%r "
+                "finish_reason=%s reasoning_chars=%s reasoning=%r usage=%r",
                 url,
                 self.config.model,
                 content if isinstance(content, str) else type(content).__name__,
+                choice.get("finish_reason"),
+                len(reasoning_text) if isinstance(reasoning_text, str) else None,
+                reasoning_text[:200] if isinstance(reasoning_text, str) else None,
+                data.get("usage") if isinstance(data, dict) else None,
             )
             raise RuntimeError("OpenRouter returned empty draft")
-        text = content.strip()
         if len(text) > MAX_DRAFT_CHARS:
             text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
         logger.info("OpenRouter draft generated: model=%s chars=%d", self.config.model, len(text))

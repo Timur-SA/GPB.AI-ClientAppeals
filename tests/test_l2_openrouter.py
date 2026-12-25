@@ -103,6 +103,8 @@ def test_openrouter_generator_posts_chat_completion_and_returns_content(
     assert kwargs["timeout"] == 7
     payload = json.loads(request.data)
     assert payload["model"] == "openai/test-model"
+    assert payload["max_tokens"] == 1024
+    assert payload["reasoning"] == {"enabled": False}
     user_prompt = payload["messages"][1]["content"]
     assert "Перевод не дошёл" in user_prompt
     assert "Извлечённые факты" in user_prompt
@@ -185,3 +187,89 @@ def test_l2_node_uses_configured_generator_end_to_end(tmp_path: Path) -> None:
     ticket = tickets.get(UUID(final.request_id))
     assert ticket.draft.startswith("Сгенерированный черновик L2.")
     assert "Справка для сотрудника." in ticket.draft
+
+
+def test_openrouter_config_reads_reasoning_and_max_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_MAX_TOKENS", "2048")
+    monkeypatch.setenv("OPENROUTER_REASONING", "low")
+    config = OpenRouterConfig.from_env()
+    assert config.max_tokens == 2048
+    assert config.reasoning == "low"
+
+    monkeypatch.setenv("OPENROUTER_REASONING", "turbo")
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
+        OpenRouterConfig.from_env()
+
+    monkeypatch.setenv("OPENROUTER_REASONING", "off")
+    monkeypatch.setenv("OPENROUTER_MAX_TOKENS", "0")
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
+        OpenRouterConfig.from_env()
+
+
+def test_openrouter_generator_joins_content_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    openrouter_env(monkeypatch)
+    generator = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(
+        json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": [
+                                {"type": "text", "text": "Проверьте"},
+                                {"type": "text", "text": "статус перевода."},
+                            ]
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+    )
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+    context = DraftContext(
+        client_text="Перевод не дошёл.",
+        facts="",
+        scenario_key=None,
+        scenario_hint=None,
+        reference=None,
+        regulation_excerpt=None,
+    )
+    assert generator(context) == "Проверьте\nстатус перевода."
+
+
+def test_openrouter_generator_logs_empty_content_with_reasoning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    openrouter_env(monkeypatch)
+    generator = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(
+        json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {"content": None, "reasoning": "Думаю..."},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {"completion_tokens": 512},
+            }
+        ).encode("utf-8")
+    )
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+    context = DraftContext(
+        client_text="Перевод не дошёл.",
+        facts="",
+        scenario_key=None,
+        scenario_hint=None,
+        reference=None,
+        regulation_excerpt=None,
+    )
+    with caplog.at_level("WARNING"), pytest.raises(RuntimeError, match="empty draft"):
+        generator(context)
+    assert "finish_reason=length" in caplog.text
+    assert "reasoning_chars=8" in caplog.text
