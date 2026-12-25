@@ -75,7 +75,7 @@ def app_with_faq(tmp_path: Path):
             )
         ),
     ):
-        return create_app(tmp_path / "agent.sqlite3")
+        return create_app(tmp_path / "agent.sqlite3", allow_demo_auto=True)
 
 
 def test_auto_sends_verified_faq_and_marks_ticket_auto_resolved(tmp_path: Path) -> None:

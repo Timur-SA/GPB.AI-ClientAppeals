@@ -76,7 +76,7 @@ def create_app(
     crm_client: MockCRM | None = None,
     *,
     profile: str | None = None,
-    allow_demo_auto: bool = True,
+    allow_demo_auto: bool = False,
 ) -> FastAPI:
     history = SQLiteHistory(database_path)
     tickets = TicketRepository(database_path)

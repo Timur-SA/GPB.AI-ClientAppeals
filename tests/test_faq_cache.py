@@ -238,7 +238,7 @@ def app_with_mock_search(tmp_path: Path, search: Mock):
             )
         ),
     ):
-        app = create_app(tmp_path / "agent.sqlite3")
+        app = create_app(tmp_path / "agent.sqlite3", allow_demo_auto=True)
     return app, reranker
 
 

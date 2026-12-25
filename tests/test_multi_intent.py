@@ -60,7 +60,7 @@ class PartClassifier:
                 priority=Priority.NORMAL,
                 sentiment=Sentiment.NEUTRAL,
                 confidence=0.95,
-                source="test",
+                source="sklearn",
             )
         if "выписк" in folded or "счёт" in folded or "счет" in folded:
             return Classification(
@@ -70,7 +70,7 @@ class PartClassifier:
                 priority=Priority.NORMAL,
                 sentiment=Sentiment.NEUTRAL,
                 confidence=0.95,
-                source="test",
+                source="sklearn",
             )
         if "комисси" in folded:
             return Classification(
@@ -80,7 +80,7 @@ class PartClassifier:
                 priority=Priority.NORMAL,
                 sentiment=Sentiment.NEUTRAL,
                 confidence=0.95,
-                source="test",
+                source="sklearn",
             )
         return Classification(
             category="payments_transfers",
@@ -89,7 +89,7 @@ class PartClassifier:
             priority=Priority.NORMAL,
             sentiment=Sentiment.NEUTRAL,
             confidence=0.95,
-            source="test",
+            source="sklearn",
         )
 
 

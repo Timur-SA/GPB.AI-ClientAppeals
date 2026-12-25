@@ -175,7 +175,7 @@ def test_account_info_maps_to_reviewed_faq_and_trace_has_date_and_usage(
             )
         ),
     ):
-        app = create_app(tmp_path / "agent.sqlite3")
+        app = create_app(tmp_path / "agent.sqlite3", allow_demo_auto=True)
     payload = {
         "text": "Где взять выписку по счёту?",
         "client_id": "contract-client",

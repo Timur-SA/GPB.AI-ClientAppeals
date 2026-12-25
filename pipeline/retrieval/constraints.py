@@ -1,17 +1,13 @@
 """Conservative vetoes for explicit quantitative requirements in a question."""
 
-import os
 import re
 
 from .chunks import Chunk
 
-# Временный архитектурный переключатель: по умолчанию количественные вето
-# отключены, пока ветка Auto переводится на генерацию с проверкой ответа.
-CONSTRAINTS_ENV = "AGENT_QUANTITATIVE_CONSTRAINTS"
-
 
 def quantitative_constraints_enabled() -> bool:
-    return os.environ.get(CONSTRAINTS_ENV, "0").strip().lower() in {"1", "true", "yes", "on"}
+    """Compatibility helper. Runtime vetoes cannot be disabled by environment."""
+    return True
 
 
 _TIME_UNITS = (

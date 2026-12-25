@@ -29,7 +29,7 @@ CATEGORY_REASONS = {
     "payments_transfers": EscalationReason.FINANCIAL_ACTION,
 }
 LEGAL_PATTERN = re.compile(
-    r"\b(?:жалоб\w*|претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
+    r"\b(?:жалоб\w*|пожалова\w*|претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
     r"иск(?:а|у|ом|е|и|ов|ам|ами|ах)?|юрист\w*|угроз\w*|угрож\w*|"
     r"роспотреб\w*|прокуратур\w*|законодательств\w*)\b|по закону",
     re.IGNORECASE,
@@ -325,9 +325,26 @@ def escalation_rule(state: AgentState) -> str | None:
     return decision.rule if decision is not None else None
 
 
+def classifier_allows_auto(state: AgentState) -> bool:
+    classification = state.classification
+    return (
+        classification is not None
+        and classification.source == "sklearn"
+        and classification.taxonomy_valid
+        and classification.confidence >= CONFIDENCE_THRESHOLD
+        and not state.attachments_meta
+        and not state.has_sensitive_data
+    )
+
+
 def auto_answer_ready(state: AgentState) -> bool:
     """AUTO requires an admitted source, a verified FAQ answer and one source."""
-    if state.grounding != "supported" or not state.reply_verified or state.answer is None:
+    if (
+        not classifier_allows_auto(state)
+        or state.grounding != "supported"
+        or not state.reply_verified
+        or state.answer is None
+    ):
         return False
     if len(state.retrieved_chunks) != 1:
         return False
@@ -410,7 +427,7 @@ def resolve(
         if any(i.decision == ResolutionType.CLARIFY.value for i in state.intents):
             return Stage.CLARIFY if clarify_enabled else Stage.L2
         if all(i.decision == ResolutionType.AUTO.value for i in state.intents):
-            return Stage.AUTO if auto_enabled else Stage.L2
+            return Stage.AUTO if auto_enabled and classifier_allows_auto(state) else Stage.L2
         return Stage.L2
 
     if escalation_cause(state) is not None:
@@ -429,7 +446,11 @@ def resolve(
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    if auto_enabled and classification.complexity is Complexity.SIMPLE:
+    if (
+        auto_enabled
+        and classifier_allows_auto(state)
+        and classification.complexity is Complexity.SIMPLE
+    ):
         if auto_answer_ready(state):
             return Stage.AUTO
         if (

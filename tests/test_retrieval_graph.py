@@ -526,7 +526,7 @@ def test_limit_clarification_uses_only_the_immediately_previous_turn(
             "credits",
             "loan_payment",
             {"cards", "credit_cards"},
-            "auto",
+            "l2",
         ),
         (
             "У меня вклад. Хочу снять часть суммы досрочно. Потеряю ли проценты? Карта **** 4321.",
@@ -570,6 +570,6 @@ def test_grounding_preserves_explicit_product_and_reviewed_personal_l2(
         else:
             assert "deposits" in details["products"]
         assert state.decision == decision
-        if decision == "l2":
+        if products is None:
             assert state.retrieved_chunks[0].chunk.chunk_id == "deposits-v1.0-4"
             assert state.grounding is None
