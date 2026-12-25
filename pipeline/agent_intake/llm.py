@@ -5,6 +5,8 @@ from math import isfinite
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from pipeline.l2.budget import reserve_call
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -45,6 +47,7 @@ class LLMClient:
 
     def verify_model(self) -> None:
         """Check model visibility with a read-only request containing no customer data."""
+        reserve_call()
         request = Request(
             f"{self.base_url}/models",
             headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"},

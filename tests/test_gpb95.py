@@ -201,6 +201,7 @@ def test_export_splits_before_character_limit(monkeypatch: pytest.MonkeyPatch) -
 
 def test_llm_model_probe_uses_catalog_without_disclosing_token(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
     monkeypatch.setenv("LLM_API_KEY", "test-token")
@@ -210,7 +211,19 @@ def test_llm_model_probe_uses_catalog_without_disclosing_token(
     opener = Mock()
     opener.open.return_value = io.BytesIO(b'{"data":[{"id":"test-model"}]}')
     monkeypatch.setattr("pipeline.agent_intake.llm.build_opener", lambda *_: opener)
+    from pipeline.l2.budget import NoBudget
+
+    monkeypatch.setenv("OPENROUTER_BUDGET_DB", str(tmp_path / "probe.sqlite3"))
+    monkeypatch.setenv("OPENROUTER_BUDGET_MICROUSD", "0")
+    monkeypatch.setenv("OPENROUTER_MAX_CALL_MICROUSD", "10")
+    with pytest.raises(NoBudget):
+        client.verify_model()
+    opener.open.assert_not_called()
+    monkeypatch.setenv("OPENROUTER_BUDGET_MICROUSD", "10")
     client.verify_model()
+    with pytest.raises(NoBudget):
+        client.verify_model()
+    assert opener.open.call_count == 1
     args, kwargs = opener.open.call_args
     assert args[0].full_url == "https://llm.example.test/v1/models"
     assert args[0].get_method() == "GET"
