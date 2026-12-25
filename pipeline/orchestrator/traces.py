@@ -81,12 +81,14 @@ class TraceRepository:
             if decision != "escalated":
                 gate = "manual_escalation"
             decision = "escalated"
+        elif decision == "auto" and job in {"failed", "rejected"}:
+            decision, gate = "l2", f"verification_{job}"
+        elif operator:
+            # The graph can have attempted recovery after losing the write
+            # race. The committed operator reply determines the final route.
+            decision, gate = "l2", "operator_reply"
         elif decision == "auto":
-            if job in {"failed", "rejected"}:
-                decision, gate = "l2", f"verification_{job}"
-            elif operator:
-                decision, gate = "l2", "operator_reply"
-            elif ticket == "queued":
+            if ticket == "queued":
                 decision, gate = "pending", "pending_delivery"
             elif ticket != "auto-resolved" or delivery != "sent":
                 decision, gate = "l2", "delivery_incomplete"

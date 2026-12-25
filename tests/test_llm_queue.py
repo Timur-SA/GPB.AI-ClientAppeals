@@ -257,6 +257,9 @@ def test_rejected_fixed_answer_is_terminal(bench: Bench) -> None:
     assert (ticket.route, ticket.status, ticket.llm_status) == ("l2", "open", "rejected")
     assert ticket.reply is None
     assert "Справка для сотрудника." in ticket.draft
+    bench.desk.reply(key, "Ответ специалиста")
+    closed = bench.traces.outcome(key)
+    assert closed and closed["first_blocking_gate"] == "verification_rejected"
 
 
 def test_exact_faq_question_uses_typical_answer_without_generation(bench: Bench) -> None:
@@ -339,9 +342,13 @@ def test_operator_wins_before_delivery_or_enqueue(bench: Bench, monkeypatch, ope
     key = UUID(state.request_id)
     ticket = bench.tickets.get(key)
     assert not state.reply_sent and bench.jobs.status(key) is None
+    outcome = bench.traces.outcome(key)
+    assert outcome
     if operator == "reply":
+        assert (outcome["decision"], outcome["first_blocking_gate"]) == ("l2", "operator_reply")
         assert ticket.status == "closed" and bench.ticket(state).reply == "Ручной ответ"
     else:
+        assert outcome["decision"] == "escalated"
         assert (ticket.queue, ticket.status, ticket.summary) == (
             "human_review",
             "open",
