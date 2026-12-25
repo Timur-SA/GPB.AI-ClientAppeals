@@ -16,11 +16,22 @@ services:
     environment:
       AGENT_PROFILE: development
       AGENT_SAFETY_MODE: rules_only
+      CLASSIFIER_ARTIFACT: /app/artifacts/classifier.pkl
       AGENT_RETRIEVAL_MODEL: user2
       AGENT_RETRIEVAL_INDEX: /app/artifacts/retrieval/user2-small.npz
       AGENT_GROUNDING: "1"
+      AGENT_RETRIEVAL_VERSION: "1.0"
+      CLASSIFIER_CONFIDENCE_THRESHOLD: "0.5"
       HF_HOME: /app/hf-cache
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
+      AGENT_BATCH_PROFILE_CSV: "${AGENT_BATCH_PROFILE_CSV:-}"
+      L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:-openrouter}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      OPENROUTER_MODEL: "${OPENROUTER_MODEL:-}"
+      OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
+      OPENROUTER_TIMEOUT_SEC: "${OPENROUTER_TIMEOUT_SEC:-20}"
+      OPENROUTER_APP_TITLE: "${OPENROUTER_APP_TITLE:-}"
+      OPENROUTER_HTTP_REFERER: "${OPENROUTER_HTTP_REFERER:-}"
     volumes:
       - type: volume
         source: assistant-user2-data

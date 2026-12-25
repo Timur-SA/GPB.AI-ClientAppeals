@@ -7,8 +7,8 @@ services:
       AGENT_SAFETY_MODE: required
       AGENT_SAFETY_WEIGHTS: /app/artifacts/safety
       CLASSIFIER_ARTIFACT: /app/artifacts/classifier.pkl
-      AGENT_RETRIEVAL_MODEL: bge
-      AGENT_RETRIEVAL_INDEX: /app/artifacts/retrieval/bge-m3.npz
+      AGENT_RETRIEVAL_MODEL: "${AGENT_RETRIEVAL_MODEL:-bge}"
+      AGENT_RETRIEVAL_INDEX: "${AGENT_RETRIEVAL_INDEX:-/app/artifacts/retrieval/bge-m3.npz}"
       AGENT_GROUNDING: "1"
       AGENT_RETRIEVAL_VERSION: "1.0"
       CLASSIFIER_CONFIDENCE_THRESHOLD: "0.5"

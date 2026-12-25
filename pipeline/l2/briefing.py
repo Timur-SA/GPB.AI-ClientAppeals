@@ -1,3 +1,4 @@
+import logging
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from pipeline.DataModels import EscalationReason
 from pydantic import BaseModel, HttpUrl, TypeAdapter
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
+
+logger = logging.getLogger(__name__)
 
 
 class RegulationCandidate(Protocol):
@@ -41,6 +44,22 @@ class L2Briefing(BaseModel):
     summary: str
     draft: str
     reference: RegulationReference | None
+
+
+@dataclass(frozen=True)
+class DraftContext:
+    """Обезличенные данные, которые можно передать генератору черновика."""
+
+    client_text: str
+    facts: str
+    scenario_key: str | None
+    scenario_hint: str | None
+    reference: RegulationReference | None
+    regulation_excerpt: str | None
+
+
+class DraftGenerator(Protocol):
+    def __call__(self, context: DraftContext) -> str: ...
 
 
 class _ReviewedSection(BaseModel):
@@ -290,39 +309,76 @@ def _excerpt(text: str, limit: int = 720) -> str:
     return f"{start} […] {finish}"
 
 
+def _rules_draft(
+    scenario: _Scenario | None,
+    reference: RegulationReference | None,
+    source_excerpt: str | None,
+) -> str:
+    if scenario and reference:
+        draft = scenario.draft
+        if source_excerpt:
+            draft = f"{draft}\n\n{source_excerpt}"
+        return draft
+    return "Спасибо за обращение. Для ответа необходимо уточнить детали."
+
+
 def build_l2_briefing(
     text_raw: str,
     mask_map: Mapping[str, str],
     candidates: Iterable[RegulationCandidate] = (),
     *,
     text_l2: str | None = None,
+    draft_generator: DraftGenerator | None = None,
 ) -> L2Briefing:
-    """Собирает поля тикета до маршрутизации, без сетевых вызовов."""
+    """Собирает поля тикета до маршрутизации, без сетевых вызовов.
+
+    draft_generator используется для тестовой генерации черновика через внешний
+    API; без него черновик собирается по проверенным шаблонам.
+    """
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
     entities = extract_prepared_entities(safe, mask_map)
     scenario = _find_scenario(safe)
     reference, source_text = _find_reference_with_text(scenario, candidates)
+    source_excerpt = (
+        _source_draft(reference.chunk_id, source_text)
+        if reference is not None and source_text
+        else None
+    )
 
-    client_text = _MARKUP.sub(r"\\\1", _excerpt(restore_card_masks(safe, mask_map)))
+    excerpt = _excerpt(restore_card_masks(safe, mask_map))
+    client_text = _MARKUP.sub(r"\\\1", excerpt)
     summary = (
         f"Со слов клиента — «{client_text}»" if client_text else "Текст обращения отсутствует."
     )
-    if facts := _facts(entities):
-        summary = f"{summary}\n{facts}"
-    if scenario and reference:
-        draft = scenario.draft
-        if source_text:
-            draft = (
-                f"{draft}\n\n{draft_body}"
-                if (draft_body := _source_draft(reference.chunk_id, source_text))
-                else draft
-            )
-    else:
-        draft = "Спасибо за обращение. Для ответа необходимо уточнить детали."
+    fact_lines = _facts(entities)
+    if fact_lines:
+        summary = f"{summary}\n{fact_lines}"
     note = "Регламент нужно уточнить."
     if reference:
         title = re.sub(r"([\\\[\]*_\`<>])", r"\\\1", reference.section.replace("\n", " "))
         note = f"Регламент — [{title}](<{reference.source_url}>)."
+
+    if draft_generator is not None:
+        context = DraftContext(
+            client_text=excerpt,
+            facts=fact_lines,
+            scenario_key=scenario.key if scenario else None,
+            scenario_hint=scenario.draft if scenario else None,
+            reference=reference,
+            regulation_excerpt=source_excerpt,
+        )
+        try:
+            generated = draft_generator(context).strip()
+        except Exception as error:  # Внешний API не должен ронять передачу в L2.
+            logger.warning(
+                "L2 draft generation failed (%s); fallback to rules draft",
+                type(error).__name__,
+            )
+            generated = ""
+        draft = generated or _rules_draft(scenario, reference, source_excerpt)
+    else:
+        draft = _rules_draft(scenario, reference, source_excerpt)
+
     return L2Briefing(
         entities=entities,
         summary=f"{summary}\n{note}",

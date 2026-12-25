@@ -11,6 +11,7 @@ from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
 from pipeline.DataModels import Channel
 from pipeline.knowledge_documents import DOCUMENT_TITLES
+from pipeline.l2.openrouter import draft_generator_from_env
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.classification import KeywordClassifier
 from pipeline.orchestrator.traces import TraceRepository
@@ -135,6 +136,7 @@ def create_app(
         reranker = EnglishRussianMiniLMReranker()
         answerability = create_answerability(retrieval.encoder)
     retrieval_version = os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0")
+    l2_draft_generator = draft_generator_from_env()
     graph = build_graph(
         history=history,
         crm=crm,
@@ -146,6 +148,7 @@ def create_app(
         retrieval_version=retrieval_version,
         auto_enabled=profile == "production" or (profile == "development" and allow_demo_auto),
         safety_mode=safety_mode,
+        l2_draft_generator=l2_draft_generator,
     )
     runtime = configured_runtime(safety_mode)
     sessions = Sessions(database_path)

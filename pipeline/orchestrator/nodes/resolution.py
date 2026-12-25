@@ -12,6 +12,7 @@ from pipeline.DataModels import (
     ResolutionType,
 )
 from pipeline.l2.briefing import (
+    DraftGenerator,
     L2Briefing,
     build_handoff_draft,
     build_l2_briefing,
@@ -83,12 +84,15 @@ def _intent_draft_lines(state: AgentState) -> list[str]:
     return lines
 
 
-def _multi_intent_briefing(state: AgentState) -> L2Briefing:
+def _multi_intent_briefing(
+    state: AgentState, draft_generator: DraftGenerator | None = None
+) -> L2Briefing:
     briefing = build_l2_briefing(
         state.text_raw,
         state.mask_map,
         (hit.chunk for hit in state.retrieved_chunks),
         text_l2=state.text_l2,
+        draft_generator=draft_generator,
     )
     lines = _intent_lines(state)
     if not lines:
@@ -332,9 +336,13 @@ class L2Node(_TicketNode):
     writes = frozenset({"decision", "reasons", "ticket_id", "ticket_queue", "ticket_status"})
     allowed_tools = frozenset({"create_ticket", "route_ticket"})
 
+    def __init__(self, tools: ToolBox, draft_generator: DraftGenerator | None = None) -> None:
+        super().__init__(tools)
+        self.draft_generator = draft_generator
+
     def __call__(self, state: AgentState) -> AgentState:
         if state.intents:
-            briefing = _multi_intent_briefing(state)
+            briefing = _multi_intent_briefing(state, self.draft_generator)
             product = _ticket_product(
                 state, briefing, decisions=frozenset({ResolutionType.L2.value})
             )
@@ -344,6 +352,7 @@ class L2Node(_TicketNode):
                 state.mask_map,
                 (hit.chunk for hit in state.retrieved_chunks),
                 text_l2=state.text_l2,
+                draft_generator=self.draft_generator,
             )
             product = _ticket_product(state, briefing)
         ticket = self._create_ticket(state, briefing)

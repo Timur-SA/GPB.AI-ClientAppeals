@@ -9,6 +9,13 @@ services:
       AGENT_SAFETY_MODE: "${AGENT_SAFETY_MODE:-rules_only}"
       AGENT_DB_PATH: /app/data/agent.sqlite3
       CLASSIFIER_CONFIDENCE_THRESHOLD: "${CLASSIFIER_CONFIDENCE_THRESHOLD:-0.5}"
+      L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:-rules}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      OPENROUTER_MODEL: "${OPENROUTER_MODEL:-}"
+      OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
+      OPENROUTER_TIMEOUT_SEC: "${OPENROUTER_TIMEOUT_SEC:-20}"
+      OPENROUTER_APP_TITLE: "${OPENROUTER_APP_TITLE:-}"
+      OPENROUTER_HTTP_REFERER: "${OPENROUTER_HTTP_REFERER:-}"
     volumes:
       - assistant-data:/app/data
     restart: unless-stopped
