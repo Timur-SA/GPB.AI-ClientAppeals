@@ -71,7 +71,7 @@ def build_graph(
     if (reranker is None) != (answerability is None):
         raise ValueError("Реранкер и проверка опоры должны быть настроены вместе")
     selected_splitter = splitter or default_splitter()
-    ticket_tools = TicketTools(tickets)
+    ticket_tools = TicketTools(tickets, automatic=True)
     reply_sender = ReplySender(tickets.path)
     reply_sender.initialize()
     tools: dict[str, Tool[Any, Any]] = {

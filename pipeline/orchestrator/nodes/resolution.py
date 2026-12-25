@@ -486,25 +486,20 @@ class EscalatedNode(_TicketNode):
         draft = build_handoff_draft(reason, briefing.entities)
         if state.intents:
             draft = f"{draft}\n\nРазбор по вопросам:\n" + "\n".join(_intent_draft_lines(state))
-        # Recovery from a failed delivery must not replace an operator's reply
-        # or escalation, including its manually entered notes and priority.
-        if ticket.status == "closed" or ticket.queue == "human_review" and ticket.escalation_reason:
-            escalated = ticket
-        else:
-            escalated = cast(
-                TicketRecord,
-                self.tools.invoke(
-                    "escalate_to_human",
-                    {
-                        "request_id": UUID(state.request_id),
-                        "reason": reason.value,
-                        "priority": _escalated_priority(state),
-                        "entities": entities,
-                        "summary": briefing.summary or _ticket_summary(state),
-                        "draft": draft,
-                    },
-                ),
-            )
+        escalated = cast(
+            TicketRecord,
+            self.tools.invoke(
+                "escalate_to_human",
+                {
+                    "request_id": UUID(state.request_id),
+                    "reason": reason.value,
+                    "priority": _escalated_priority(state),
+                    "entities": entities,
+                    "summary": briefing.summary or _ticket_summary(state),
+                    "draft": draft,
+                },
+            ),
+        )
         return finalize(
             state.model_copy(
                 update={

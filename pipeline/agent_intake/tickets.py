@@ -226,9 +226,21 @@ class TicketRepository:
             ).fetchone()
             return self._to_record(row)
 
-    def escalate(self, request_id: UUID, request: EscalateTicketRequest) -> TicketRecord:
+    def escalate(
+        self, request_id: UUID, request: EscalateTicketRequest, *, automatic: bool = False
+    ) -> TicketRecord:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            if automatic:
+                # A failed automatic delivery can race with a takeover. Check
+                # ownership under the write lock, not on the create() snapshot.
+                row = connection.execute(
+                    "SELECT * FROM tickets WHERE request_id = ? AND "
+                    "(status != 'open' OR escalation_reason IS NOT NULL)",
+                    (str(request_id),),
+                ).fetchone()
+                if row is not None:
+                    return self._to_record(row)
             cursor = connection.execute(
                 """
                 UPDATE tickets SET queue = 'human_review', escalation_reason = ?, priority = ?,
@@ -306,7 +318,8 @@ class TicketRepository:
 
 
 class TicketTools:
-    def __init__(self, repository: TicketRepository) -> None:
+    def __init__(self, repository: TicketRepository, *, automatic: bool = False) -> None:
+        self.automatic = automatic
         self.repository = repository
         self.create_ticket = Tool[CreateTicketArguments, CreateTicketResult](
             CreateTicketArguments,
@@ -345,7 +358,7 @@ class TicketTools:
             summary=arguments.summary,
             draft=arguments.draft,
         )
-        record = self.repository.escalate(arguments.request_id, request)
+        record = self.repository.escalate(arguments.request_id, request, automatic=self.automatic)
         return record.model_dump(mode="python")
 
     def _resolve(self, arguments: ResolveTicketArguments) -> Mapping[str, object]:

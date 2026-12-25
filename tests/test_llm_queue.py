@@ -363,6 +363,44 @@ def test_delivery_is_rolled_back_if_closing_fails(bench: Bench):
         assert db.execute("SELECT count(*) FROM sent_replies").fetchone() == (0,)
 
 
+def test_takeover_after_recovery_create_keeps_manual_escalation(bench: Bench, monkeypatch):
+    with closing(sqlite3.connect(bench.path)) as db, db:
+        db.execute(
+            "CREATE TRIGGER refuse_close BEFORE UPDATE OF status ON tickets "
+            "WHEN NEW.status = 'auto-resolved' BEGIN SELECT RAISE(ABORT, 'fail'); END"
+        )
+    create = bench.tickets.create
+
+    def late_takeover(arguments):
+        ticket, created = create(arguments)
+        if not created:
+            bench.tickets.escalate(
+                ticket.request_id,
+                EscalateTicketRequest(
+                    reason="operator_request",
+                    priority=Priority.CRITICAL,
+                    summary="Ручная проверка",
+                    draft="Уточнить детали",
+                ),
+            )
+        return ticket, created
+
+    monkeypatch.setattr(bench.tickets, "create", late_takeover)
+    state = bench.send("Какой лимит на переводы по СБП?")
+    ticket = bench.tickets.get(UUID(state.request_id))
+    assert not state.reply_sent and state.decision == "escalated"
+    assert (ticket.status, ticket.queue, ticket.escalation_reason) == (
+        "open",
+        "human_review",
+        "operator_request",
+    )
+    assert (ticket.priority, ticket.summary, ticket.draft) == (
+        Priority.CRITICAL,
+        "Ручная проверка",
+        "Уточнить детали",
+    )
+
+
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:
     state = bench.send()
     key = UUID(state.request_id)
