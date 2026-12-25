@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 from uuid import uuid4
 
+import numpy as np
 import pandas as pd
 import pytest
 from pipeline.agent_intake.crm import MockCRM
@@ -14,6 +16,7 @@ from pipeline.classification.features import (
     assert_no_target_leakage,
 )
 from pipeline.classification.model import (
+    ClassifierArtifact,
     ModelNotAvailable,
     SklearnClassifier,
     load_artifact,
@@ -328,3 +331,61 @@ def test_financial_action_overrides_confident_simple_prediction(tmp_path: Path, 
 )
 def test_sentiment_handles_negation(text: str, expected: Sentiment) -> None:
     assert detect_sentiment(text) is expected
+
+
+class _FakePipeline:
+    def __init__(self, prediction: str, probabilities: list[float] | None = None) -> None:
+        self.prediction = prediction
+        self.probabilities = probabilities
+        self.named_steps = {"clf": self}
+
+    def predict(self, texts: np.ndarray) -> np.ndarray:
+        return np.full(len(texts), self.prediction)
+
+    def predict_proba(self, texts: np.ndarray) -> np.ndarray:
+        assert self.probabilities is not None
+        return np.tile(np.array(self.probabilities), (len(texts), 1))
+
+
+def test_sklearn_low_confidence_falls_back_to_keyword_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact = ClassifierArtifact(
+        pipelines=cast(
+            Any,
+            {
+                "category": _FakePipeline("account_info", [0.2, 0.1]),
+                "subcategory": _FakePipeline("balance_statement"),
+                "complexity": _FakePipeline("simple"),
+                "priority": _FakePipeline("low"),
+            },
+        ),
+        model_names={},
+        taxonomy={},
+        version=2,
+        trained_rows=1,
+    )
+    monkeypatch.setattr("pipeline.classification.model.load_artifact", lambda _: artifact)
+
+    classifier = SklearnClassifier(tmp_path / "classifier.pkl")
+    result = classifier.classify("Где взять выписку по счету", None)
+
+    assert result.source == "sklearn"
+    assert result.category == "account_info"
+    assert result.subcategory == "balance_statement"
+    assert result.confidence == 0.9
+
+
+@pytest.mark.parametrize(
+    ("text", "category"),
+    [
+        ("Как настроить автоплатёж?", "payments_transfers"),
+        ("Застрахованы ли мои средства?", "deposits"),
+        ("Как начисляется кэшбэк?", "cards"),
+    ],
+)
+def test_keyword_classifier_normalizes_yo_and_faq_terms(text: str, category: str) -> None:
+    result = KeywordClassifier().classify(text, None)
+
+    assert result.category == category
+    assert result.confidence >= 0.5

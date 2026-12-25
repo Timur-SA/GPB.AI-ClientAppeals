@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.features import (
     FEATURE_COLUMNS,
     assert_no_target_leakage,
@@ -162,7 +163,30 @@ class SklearnClassifier:
             confidence=confidence,
             source=self.source,
         )
-        return apply_taxonomy(classification)
+        result = apply_taxonomy(classification)
+        if result.confidence < CONFIDENCE_THRESHOLD or not result.taxonomy_valid:
+            # Naive Bayes on short FAQ-like phrases is often underconfident; the
+            # deterministic keyword rules confirm the topic instead of sending a
+            # clear question to a human with low_confidence.
+            from pipeline.orchestrator.classification import KeywordClassifier
+
+            rule = KeywordClassifier().classify(text, None)
+            if (
+                rule.taxonomy_valid
+                and rule.category != "other"
+                and rule.confidence >= CONFIDENCE_THRESHOLD
+            ):
+                return result.model_copy(
+                    update={
+                        "category": rule.category,
+                        "subcategory": rule.subcategory,
+                        "complexity": rule.complexity,
+                        "priority": rule.priority,
+                        "confidence": rule.confidence,
+                        "taxonomy_valid": rule.taxonomy_valid,
+                    }
+                )
+        return result
 
     @staticmethod
     def _coerce[T](

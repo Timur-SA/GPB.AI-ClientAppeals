@@ -2,6 +2,7 @@ import logging
 import re
 from math import isfinite
 from typing import cast
+from unicodedata import normalize
 
 from pipeline.answers import build_faq_answer, check_verified_answer
 from pipeline.DataModels import AgentState, Complexity
@@ -25,6 +26,22 @@ PRODUCT_GROUPS = {
 # FAQ answer about statements is the allowed source for these requests (#16).
 ACCOUNT_INFO_CHUNKS = frozenset({"faq-v1.0-5-3"})
 ACCOUNT_INFO_PRODUCTS = frozenset({"dbo_tech"})
+
+
+def _normalized_phrase(text: str) -> str:
+    folded = normalize("NFKC", text).casefold().replace("ё", "е")
+    return " ".join(re.sub(r"[-–—,.:;!?\"«»()]", " ", folded).split())
+
+
+def _matches_faq_question(query: str, chunk_id: str, chunk_text: str) -> bool:
+    """An exact FAQ question is a curated answer even if the head score is low."""
+    if not chunk_id.startswith("faq-"):
+        return False
+    parts = chunk_text.split("\n\n", 2)
+    if len(parts) != 3:
+        return False
+    question = _normalized_phrase(parts[1])
+    return bool(question) and _normalized_phrase(query) == question
 
 
 def _filters(
@@ -58,9 +75,12 @@ def _filters(
     }
     if len(explicit) == 1:
         product = next(iter(explicit))
-        return frozenset(
-            {product, "cards"} if product in {"credit_cards", "debit_cards"} else {product}
-        ), None
+        if product in {"credit_cards", "debit_cards"}:
+            return frozenset({product, "cards"}), None
+        if product == "savings_accounts":
+            # §1 of the deposits regulation also covers opening savings accounts.
+            return frozenset({"deposits", "savings_accounts"}), None
+        return frozenset({product}), None
     return PRODUCT_GROUPS.get(category, frozenset({category})), None
 
 
@@ -243,7 +263,8 @@ class RetrievalNode:
                 }
             )
             hits[0] = candidate
-            if score >= self.answerability.threshold and constraints_satisfied:
+            exact_faq = _matches_faq_question(query, candidate.chunk.chunk_id, candidate.chunk.text)
+            if (score >= self.answerability.threshold or exact_faq) and constraints_satisfied:
                 answer = build_faq_answer(candidate.chunk)
                 if answer is not None:
                     assert state.classification is not None
