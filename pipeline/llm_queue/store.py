@@ -8,11 +8,11 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from pipeline.agent_intake.cabinet import STAFF_NOTE
-from pipeline.answers import faq_body, format_citation
+from pipeline.answers import build_faq_answer, check_verified_answer, faq_body
 from pipeline.DataModels import Classification
 from pipeline.l2.briefing import DraftContext
-from pipeline.output_guardrail import ReplyCitation, ReplyContext, check_reply
 from pipeline.retrieval.chunks import Chunk
+from pipeline.retrieval.verified_faq import live_candidate
 from pipeline.storage import connect_database
 from pydantic import BaseModel, Field
 
@@ -21,12 +21,13 @@ from .messages import FAQ_GENERATE, L2_DRAFT, DraftJob, FaqJob, JobResult, Sourc
 logger = logging.getLogger(__name__)
 
 # Если нейросеть не успела, обращение уходит специалисту L2 (fail-closed).
-DEADLINE_SECONDS = {FAQ_GENERATE: 90, L2_DRAFT: 900}
+DEADLINE_SECONDS = {FAQ_GENERATE: 45, L2_DRAFT: 900}
 
 
 class _AnswerSource(BaseModel):
     """Данные, по которым API сам проверяет готовый ответ. В Redis не передаются."""
 
+    question: str = Field(default="", repr=False)
     chunks: list[Chunk]
     classification: Classification
     sensitive_values: tuple[str, ...] = Field(default=(), repr=False)
@@ -66,15 +67,19 @@ class JobStore:
         chunks: list[Chunk],
         classification: Classification,
         sensitive_values: tuple[str, ...] = (),
+        *,
+        started_at: float | None = None,
     ) -> None:
         """Ставит ответ в очередь. До итога тикет не виден как ждущий оператора."""
-        if not chunks:
-            raise ValueError("Нет источников для ответа")
+        if len(chunks) != 1 or not live_candidate(question, classification, chunks[0]):
+            raise ValueError("Expected a single applicable source")
+        started_at = started_at if started_at is not None else time.time()
         faq_chunk = next((chunk for chunk in chunks if faq_body(chunk) is not None), None)
         faq_answer = faq_body(faq_chunk) if faq_chunk is not None else ""
         faq_question = faq_chunk.text.split("\n\n", 2)[1].strip() if faq_chunk is not None else ""
         job = FaqJob(
             request_id=request_id,
+            expires_at=started_at + DEADLINE_SECONDS[FAQ_GENERATE],
             question=question,
             sources=[
                 SourceChunk(chunk_id=chunk.chunk_id, section=chunk.section, text=chunk.text)
@@ -86,7 +91,10 @@ class JobStore:
             mode="faq" if faq_answer else "llm",
         )
         source = _AnswerSource(
-            chunks=chunks, classification=classification, sensitive_values=sensitive_values
+            chunks=chunks,
+            classification=classification,
+            sensitive_values=sensitive_values,
+            question=question,
         )
         with closing(connect_database(self.path)) as connection, connection:
             if self._add(connection, FAQ_GENERATE, job, source.model_dump_json()):
@@ -114,7 +122,15 @@ class JobStore:
             connection.execute(
                 "INSERT OR IGNORE INTO llm_jobs (request_id, stream, payload, source, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (str(job.request_id), stream, job.model_dump_json(), source, time.time()),
+                (
+                    str(job.request_id),
+                    stream,
+                    job.model_dump_json(),
+                    source,
+                    job.expires_at - DEADLINE_SECONDS[FAQ_GENERATE]
+                    if isinstance(job, FaqJob)
+                    else time.time(),
+                ),
             ).rowcount
             == 1
         )
@@ -162,16 +178,24 @@ class JobStore:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT stream, source FROM llm_jobs WHERE request_id = ? AND status = 'queued'",
+                "SELECT stream, source, created_at FROM llm_jobs WHERE request_id = ? AND status = 'queued'",
                 (key,),
             ).fetchone()
             if row is None:
                 return False
-            stream, source = row
+            stream, source, created_at = row
+            if time.time() >= created_at + DEADLINE_SECONDS[stream]:
+                result = JobResult(request_id=result.request_id, outcome="failed")
             if stream == FAQ_GENERATE:
-                self._finish_answer(
-                    connection, key, result, _AnswerSource.model_validate_json(source)
+                sent = self._finish_answer(
+                    connection,
+                    key,
+                    result,
+                    _AnswerSource.model_validate_json(source),
+                    created_at + DEADLINE_SECONDS[stream],
                 )
+                if not sent and result.outcome == "ready":
+                    result = JobResult(request_id=result.request_id, outcome="rejected")
             elif result.outcome == "ready":
                 self._finish_draft(connection, key, result.text)
             # Тексты больше не нужны: ответ и черновик уже лежат в своих таблицах.
@@ -198,47 +222,42 @@ class JobStore:
 
     @staticmethod
     def _finish_answer(
-        connection: Connection, key: str, result: JobResult, source: _AnswerSource
-    ) -> None:
+        connection: Connection,
+        key: str,
+        result: JobResult,
+        source: _AnswerSource,
+        deadline: float,
+    ) -> bool:
         ticket = connection.execute(
             "SELECT client_id FROM tickets WHERE request_id = ? AND status = 'queued'", (key,)
         ).fetchone()
         if ticket is None:
-            return  # Оператор забрал обращение, пока ответ готовился.
-        if result.outcome != "ready" or not result.text.strip():
-            # Fail-closed: отказ проверки или сбой модели переводит обращение в L2.
-            connection.execute("UPDATE tickets SET status = 'open' WHERE request_id = ?", (key,))
-            return
-        chunks = source.chunks
-        body = result.text.strip()
-        # Числа и факты проверяем по объединённому тексту всех источников.
-        combined = chunks[0].model_copy(
-            update={"text": "\n\n".join(chunk.text for chunk in chunks)}
-        )
-        verdict = check_reply(
-            body,
-            combined,
-            ReplyContext(
-                classification=source.classification,
-                auto_allowed=True,
-                grounding="supported",
-                selected_chunk_id=chunks[0].chunk_id,
-                sensitive_values=source.sensitive_values,
-            ),
-            ReplyCitation.from_chunk(chunks[0]),
-            model_toxicity=False,
-        )
-        if not verdict.allowed:
-            logger.warning("Generated answer rejected by guardrail: %s", verdict.reason)
-            connection.execute("UPDATE tickets SET status = 'open' WHERE request_id = ?", (key,))
-            return
-        citations = "\n\n".join(format_citation(chunk) for chunk in chunks)
-        text = f"{body}\n\n{citations}"
-        connection.execute(
-            "INSERT OR IGNORE INTO sent_replies (request_id, client_id, chunk_id, text, status) "
-            "VALUES (?, ?, ?, ?, 'sent')",
-            (key, ticket[0], chunks[0].chunk_id, text),
-        )
-        connection.execute(
-            "UPDATE tickets SET status = 'auto-resolved' WHERE request_id = ?", (key,)
-        )
+            return False
+        chunk = source.chunks[0] if len(source.chunks) == 1 else None
+        answer = build_faq_answer(chunk) if chunk else None
+        # The model may select evidence, but cannot change facts or splice claims.
+        # Verify the entire final body against the immutable, scored source again.
+        if (
+            result.outcome == "ready"
+            and result.verified
+            and chunk
+            and answer
+            and result.text.strip() == answer.body
+            and live_candidate(source.question, source.classification, chunk)
+            and check_verified_answer(
+                answer, chunk, source.classification, sensitive_values=source.sensitive_values
+            ).allowed
+            and time.time() < deadline
+        ):
+            inserted = connection.execute(
+                "INSERT OR IGNORE INTO sent_replies (request_id, client_id, chunk_id, text, status) "
+                "VALUES (?, ?, ?, ?, 'sent')",
+                (key, ticket[0], chunk.chunk_id, answer.text),
+            )
+            if inserted.rowcount == 1:
+                connection.execute(
+                    "UPDATE tickets SET status = 'auto-resolved' WHERE request_id = ?", (key,)
+                )
+                return True
+        connection.execute("UPDATE tickets SET status = 'open' WHERE request_id = ?", (key,))
+        return False

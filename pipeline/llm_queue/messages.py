@@ -26,6 +26,7 @@ class FaqJob(BaseModel):
     """Вопрос клиента и источники. Проходит генерацию и проверку."""
 
     request_id: UUID
+    expires_at: float = Field(default=0, allow_inf_nan=False)
     question: str = Field(repr=False)
     sources: list[SourceChunk] = Field(default_factory=list, repr=False)
     faq_question: str = ""
@@ -47,4 +48,5 @@ class DraftJob(BaseModel):
 class JobResult(BaseModel):
     request_id: UUID
     outcome: Outcome
+    verified: bool = Field(default=False, strict=True)
     text: str = Field(default="", repr=False)

@@ -249,7 +249,7 @@ class AutoNode(_TicketNode):
     def _queue_answer(self, state: AgentState, jobs: JobStore) -> AgentState:
         """Передаёт ответ на генерацию и проверку. Карточка пригодится, если его отклонят."""
         assert state.classification is not None
-        chunks = [hit.chunk for hit in state.retrieved_chunks[:3]]
+        chunks = [state.retrieved_chunks[0].chunk]
         briefing = build_l2_briefing(state.text_raw, state.mask_map, chunks, text_l2=state.text_l2)
         ticket = self._create_ticket(state, briefing)
         jobs.add_answer(
@@ -258,6 +258,7 @@ class AutoNode(_TicketNode):
             chunks,
             state.classification,
             tuple(state.mask_map.values()),
+            started_at=state.trace[0].started_at.timestamp(),
         )
         return finalize(
             state.model_copy(

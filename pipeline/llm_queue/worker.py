@@ -10,12 +10,13 @@ import os
 import signal
 import socket
 import sys
+import time
 from typing import Any
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
 
-from .faq import check_answer, generate_answer, summarize_answer
+from .faq import check_answer, generate_answer
 from .messages import FAQ_GENERATE, FAQ_VERIFY, L2_DRAFT, RESULTS, DraftJob, FaqJob, JobResult
 from .models import ModelSettings
 
@@ -86,7 +87,17 @@ class Worker:
             else:
                 job = FaqJob.model_validate_json(fields["job"])
                 step = self._verify if stream == FAQ_VERIFY else self._generate
-                target, message = await step(job)
+                remaining = job.expires_at - time.time()
+                try:
+                    if remaining <= 0:
+                        raise TimeoutError
+                    async with asyncio.timeout(remaining):
+                        target, message = await step(job)
+                except TimeoutError:
+                    target, message = (
+                        RESULTS,
+                        JobResult(request_id=job.request_id, outcome="failed"),
+                    )
         except KeyError, ValueError:
             logger.error("Broken job dropped: %s %s", stream, message_id)
             target, message = None, None
@@ -109,7 +120,7 @@ class Worker:
         return FAQ_VERIFY, job.model_copy(update={"draft": answer})
 
     async def _verify(self, job: FaqJob) -> tuple[str, Any]:
-        verdict = await self._ask(check_answer, job, self.models.decision.complete)
+        verdict = await self._ask(check_answer, job, self.models.decision.complete_json)
         if verdict is None:
             return RESULTS, JobResult(request_id=job.request_id, outcome="failed")
         logger.info(
@@ -120,12 +131,10 @@ class Worker:
             verdict.criteria_ok,
         )
         if verdict.verdict == "valid" and verdict.criteria_ok:
-            return RESULTS, JobResult(request_id=job.request_id, outcome="ready", text=job.draft)
-        if verdict.verdict == "summarize":
-            summary = await self._ask(summarize_answer, job, self.models.summary.complete)
-            if summary is None:
-                return RESULTS, JobResult(request_id=job.request_id, outcome="failed")
-            return RESULTS, JobResult(request_id=job.request_id, outcome="ready", text=summary)
+            return RESULTS, JobResult(
+                request_id=job.request_id, outcome="ready", verified=True, text=job.draft
+            )
+        # "summarize" is a rejection too. The sole replacement must pass verification.
         if job.mode == "faq" and not job.faq_tried:
             remark = verdict.remark or "Ответ не прошёл проверку."
             return FAQ_GENERATE, job.model_copy(
@@ -146,12 +155,15 @@ class Worker:
 
     async def _ask(self, call: Any, *arguments: Any) -> Any:
         """Вызывает LLM в потоке, повторяет при сбое. None — все попытки неудачны."""
-        for attempt in range(1, TRIES + 1):
+        attempts = 1 if call in (generate_answer, check_answer) else TRIES
+        for attempt in range(1, attempts + 1):
             try:
                 return await asyncio.to_thread(call, *arguments)
             except Exception as error:
-                logger.warning("LLM call failed (%d/%d): %s", attempt, TRIES, type(error).__name__)
-                if attempt < TRIES:
+                logger.warning(
+                    "LLM call failed (%d/%d): %s", attempt, attempts, type(error).__name__
+                )
+                if attempt < attempts:
                     await asyncio.sleep(self.pause * attempt)
         return None
 

@@ -40,7 +40,7 @@ from redis.exceptions import ConnectionError as RedisDown
 fakeredis: Any = pytest.importorskip("fakeredis")
 np: Any = pytest.importorskip("numpy")
 
-QUESTION = "Подскажите, сколько стоит перевод по СБП?"
+QUESTION = "Подскажите, какой бесплатный месячный лимит СБП?"
 OK = json.dumps(
     {
         "verdict": "valid",
@@ -88,6 +88,9 @@ class FakeLLM:
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+    def complete_json(self, system: str, user: str) -> dict:
+        return json.loads(self.complete(system, user))
 
     def generate(self, context: object) -> str:
         return self.complete("", str(context))
@@ -386,3 +389,87 @@ def test_queue_carries_no_unmasked_card(l2: Bench) -> None:
     l2.send(f"Перевод с карты {number} не приходит")
     l2.dispatcher.step()
     assert "4111 1111" not in str(l2.redis.xrange(L2_DRAFT))
+
+
+def test_late_verified_result_cannot_win_before_expiry_sweep(bench: Bench):
+    state = bench.send()
+    key = UUID(state.request_id)
+    outcome = bench.traces.outcome(key)
+    assert outcome and outcome["decision"] == "pending"
+    answer = build_faq_answer(faq_chunk())
+    assert answer
+    bench.age(46)
+    late = JobResult(request_id=key, outcome="ready", text=answer.body, verified=True)
+    assert bench.jobs.finish(late)
+    assert not bench.jobs.finish(late)
+    assert bench.ticket(state).reply is None
+    outcome = bench.traces.outcome(key)
+    assert outcome and outcome["decision"] == "l2"
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        dict(draft_index=1),
+        dict(draft_index=False),
+        dict(extra=True),
+        dict(criteria={"answers_question": True}),
+        dict(remark=3),
+    ],
+)
+def test_schema_failure_never_retries_or_sends(bench: Bench, verdict):
+    state = bench.send()
+    bench.dispatcher.step()
+    bench.work("generate", FakeLLM())
+    verifier = FakeLLM(json.dumps(json.loads(OK) | verdict), OK)
+    bench.work("verify", verifier)
+    bench.dispatcher.step()
+    assert len(verifier.prompts) == 1
+    assert bench.ticket(state).status == "open"
+    assert bench.ticket(state).reply is None
+
+
+def test_summary_requires_a_new_verification_and_cannot_loop(bench: Bench):
+    state = bench.send()
+    bench.dispatcher.step()
+    verdict = json.dumps(json.loads(OK) | {"verdict": "summarize"})
+    bench.work("generate", FakeLLM())
+    bench.work("verify", FakeLLM(verdict, "Нельзя отправлять напрямую"))
+    assert bench.redis.xlen(FAQ_GENERATE) == 1
+    bench.work("generate", FakeLLM("Повторный ответ."))
+    bench.work("verify", FakeLLM(verdict))
+    bench.dispatcher.step()
+    assert bench.ticket(state).status == "open"
+    assert not bench.ticket(state).reply
+    assert bench.redis.xlen(FAQ_GENERATE) == 0
+
+
+@pytest.mark.parametrize("body", ["Комиссия составляет 999 рублей.", "Переводы бесплатны всегда."])
+def test_even_an_approved_invention_cannot_be_delivered(bench: Bench, body):
+    state = bench.send()
+    bench.dispatcher.step()
+    bench.work("generate", FakeLLM())
+    bench.work("verify", FakeLLM(bad("Отклонено.")))
+    bench.work("generate", FakeLLM(body))
+    bench.work("verify", FakeLLM(OK))
+    bench.dispatcher.step()
+    assert bench.ticket(state).status == "open"
+    assert not bench.ticket(state).reply
+
+
+def test_guarded_outcome_is_sent_once_and_closed(bench: Bench):
+    state = bench.send()
+    key = UUID(state.request_id)
+    bench.dispatcher.step()
+    bench.work("generate", FakeLLM())
+    bench.work("verify", FakeLLM(OK))
+    bench.dispatcher.step()
+    assert not bench.jobs.finish(JobResult(request_id=key, outcome="failed"))
+    outcome = bench.traces.outcome(key)
+    assert outcome and (
+        outcome["decision"],
+        outcome["ticket_status"],
+        outcome["delivery_status"],
+    ) == ("auto", "auto-resolved", "sent")
+    with closing(sqlite3.connect(bench.path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM sent_replies").fetchone() == (1,)

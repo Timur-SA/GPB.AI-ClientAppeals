@@ -18,7 +18,7 @@ from pipeline.DataModels import (
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 from pipeline.orchestrator.splitting import RuleSplitter, Splitter
-from pipeline.retrieval.verified_faq import match_card
+from pipeline.retrieval.verified_faq import live_candidate, match_card
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -468,7 +468,9 @@ def resolve(
             generation_enabled
             and not state.inline
             and state.grounding == "supported"
-            and state.retrieved_chunks
+            and len(state.retrieved_chunks) == 1
+            and not state.mask_map
+            and live_candidate(state.text_raw, classification, state.retrieved_chunks[0].chunk)
             and classification.taxonomy_valid
         ):
             return Stage.AUTO

@@ -53,7 +53,7 @@ def test_live_collector_requires_matching_sent_and_closed_evidence():
     from scripts.run_natural_flow_benchmark import collect_final
 
     now = perf_counter()
-    statuses = [
+    statuses: list[dict[str, object]] = [
         {"decision": "auto"},
         {"decision": "auto", "ticket_status": "queued"},
         {"decision": "auto", "job_status": "ready"},
