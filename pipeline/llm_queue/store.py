@@ -97,10 +97,24 @@ class JobStore:
             question=question,
         )
         with closing(connect_database(self.path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            key = str(request_id)
             if self._add(connection, FAQ_GENERATE, job, source.model_dump_json()):
-                connection.execute(
-                    "UPDATE tickets SET status = 'queued' WHERE request_id = ?", (str(request_id),)
+                claimed = connection.execute(
+                    "UPDATE tickets SET status = 'queued' WHERE request_id = ? AND status = 'open' "
+                    "AND queue != 'human_review' AND escalation_reason IS NULL",
+                    (key,),
                 )
+                if not claimed.rowcount:
+                    # Roll back the outbox insert along with the failed claim.
+                    raise RuntimeError("ticket no longer eligible for queueing")
+            elif not connection.execute(
+                "SELECT 1 FROM tickets t JOIN llm_jobs j USING (request_id) "
+                "WHERE t.request_id = ? AND t.status = 'queued' AND t.queue != 'human_review' "
+                "AND t.escalation_reason IS NULL AND j.status = 'queued' AND j.stream = ?",
+                (key, FAQ_GENERATE),
+            ).fetchone():
+                raise RuntimeError("job no longer queued")
 
     def add_faq(
         self,
@@ -229,7 +243,9 @@ class JobStore:
         deadline: float,
     ) -> bool:
         ticket = connection.execute(
-            "SELECT client_id FROM tickets WHERE request_id = ? AND status = 'queued'", (key,)
+            "SELECT client_id FROM tickets WHERE request_id = ? AND status = 'queued' "
+            "AND queue != 'human_review' AND escalation_reason IS NULL",
+            (key,),
         ).fetchone()
         if ticket is None:
             return False

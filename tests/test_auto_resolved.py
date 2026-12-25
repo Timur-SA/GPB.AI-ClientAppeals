@@ -97,7 +97,7 @@ def test_auto_sends_verified_faq_and_marks_ticket_auto_resolved(tmp_path: Path) 
     assert auto["details"]["reply_sent"] is True
     assert auto["details"]["ticket_status"] == "auto-resolved"
     names = [call["name"] for call in auto["details"]["tool_calls"]]
-    assert names == ["create_ticket", "send_reply", "resolve_ticket"]
+    assert names == ["create_ticket", "send_reply"]
     assert all(call["status"] == "ok" for call in auto["details"]["tool_calls"])
 
 

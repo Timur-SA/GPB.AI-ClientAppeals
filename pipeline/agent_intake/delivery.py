@@ -28,6 +28,7 @@ class SendReplyResult(BaseModel):
     request_id: UUID
     status: Literal["sent"] = "sent"
     delivered: bool = True
+    ticket_status: Literal["auto-resolved"] = "auto-resolved"
 
 
 class ReplySender:
@@ -52,25 +53,33 @@ class ReplySender:
     def send(self, arguments: SendReplyArguments) -> SendReplyResult:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                """
-                INSERT OR IGNORE INTO sent_replies (
-                    request_id, client_id, chunk_id, text, status
-                ) VALUES (?, ?, ?, ?, 'sent')
-                """,
-                (
-                    str(arguments.request_id),
-                    arguments.client_id,
-                    arguments.chunk_id,
-                    arguments.text,
-                ),
-            )
-            row = connection.execute(
-                "SELECT status FROM sent_replies WHERE request_id = ?",
-                (str(arguments.request_id),),
+            key = str(arguments.request_id)
+            payload = (arguments.client_id, arguments.chunk_id, arguments.text)
+            ticket = connection.execute(
+                "SELECT status FROM tickets WHERE request_id = ? AND client_id = ? "
+                "AND queue != 'human_review' AND escalation_reason IS NULL",
+                (key, arguments.client_id),
             ).fetchone()
-        if row is None or row[0] != "sent":
-            raise RuntimeError("reply delivery failed")
+            if ticket == ("auto-resolved",):
+                # A crash after commit but before checkpointing can replay the node.
+                saved = connection.execute(
+                    "SELECT client_id, chunk_id, text FROM sent_replies "
+                    "WHERE request_id = ? AND status = 'sent'",
+                    (key,),
+                ).fetchone()
+                if saved != payload:
+                    raise RuntimeError("conflicting reply")
+            elif ticket == ("open",):
+                connection.execute(
+                    "INSERT INTO sent_replies (request_id, client_id, chunk_id, text, status) "
+                    "VALUES (?, ?, ?, ?, 'sent')",
+                    (key, *payload),
+                )
+                connection.execute(
+                    "UPDATE tickets SET status = 'auto-resolved' WHERE request_id = ?", (key,)
+                )
+            else:
+                raise RuntimeError("ticket no longer eligible for automatic delivery")
         return SendReplyResult(request_id=arguments.request_id)
 
     def get_status(self, request_id: UUID) -> str | None:

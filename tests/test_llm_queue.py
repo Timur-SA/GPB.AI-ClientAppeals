@@ -311,6 +311,66 @@ def test_rules_have_the_last_word_over_llm(bench: Bench) -> None:
     assert ticket.reply is None
 
 
+@pytest.mark.parametrize("operator", ["reply", "escalate"])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Какой лимит на переводы по СБП?",
+        "Какой лимит на переводы по СБП? Также какая комиссия взимается в рамках лимита СБП?",
+        QUESTION,
+    ],
+)
+def test_operator_wins_before_delivery_or_enqueue(bench: Bench, monkeypatch, operator, question):
+    create = bench.tickets.create
+
+    def take_over(arguments):
+        ticket, created = create(arguments)
+        if created:
+            if operator == "reply":
+                bench.desk.reply(ticket.request_id, "Ручной ответ")
+            else:
+                bench.tickets.escalate(
+                    ticket.request_id,
+                    EscalateTicketRequest(
+                        reason="operator_request",
+                        priority=Priority.HIGH,
+                        summary="Ручная проверка",
+                        draft="",
+                    ),
+                )
+        return ticket, created
+
+    monkeypatch.setattr(bench.tickets, "create", take_over)
+    state = bench.send(question)
+    assert any(event.node.value == "auto" for event in state.trace)
+    assert len(state.intents) == (2 if "Также" in question else 0)
+    key = UUID(state.request_id)
+    ticket = bench.tickets.get(key)
+    assert not state.reply_sent and bench.jobs.status(key) is None
+    if operator == "reply":
+        assert ticket.status == "closed" and bench.ticket(state).reply == "Ручной ответ"
+    else:
+        assert (ticket.queue, ticket.status, ticket.summary) == (
+            "human_review",
+            "open",
+            "Ручная проверка",
+        )
+    with closing(sqlite3.connect(bench.path)) as db:
+        assert db.execute("SELECT count(*) FROM sent_replies").fetchone() == (0,)
+
+
+def test_delivery_is_rolled_back_if_closing_fails(bench: Bench):
+    with closing(sqlite3.connect(bench.path)) as db, db:
+        db.execute(
+            "CREATE TRIGGER refuse_close BEFORE UPDATE OF status ON tickets "
+            "WHEN NEW.status = 'auto-resolved' BEGIN SELECT RAISE(ABORT, 'fail'); END"
+        )
+    state = bench.send("Какой лимит на переводы по СБП?")
+    assert not state.reply_sent and state.decision == "escalated"
+    with closing(sqlite3.connect(bench.path)) as db:
+        assert db.execute("SELECT count(*) FROM sent_replies").fetchone() == (0,)
+
+
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:
     state = bench.send()
     key = UUID(state.request_id)

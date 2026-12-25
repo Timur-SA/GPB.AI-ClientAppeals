@@ -240,7 +240,7 @@ class AutoNode(_TicketNode):
             "answer",
         }
     )
-    allowed_tools = frozenset({"create_ticket", "send_reply", "resolve_ticket"})
+    allowed_tools = frozenset({"create_ticket", "send_reply"})
 
     def __init__(self, tools: ToolBox, jobs: JobStore | None = None) -> None:
         super().__init__(tools)
@@ -308,17 +308,13 @@ class AutoNode(_TicketNode):
         )
         if not delivery.delivered or delivery.status != "sent":
             raise RuntimeError("reply delivery failed")
-        resolved = cast(
-            TicketRecord,
-            self.tools.invoke("resolve_ticket", {"request_id": UUID(state.request_id)}),
-        )
         return finalize(
             state.model_copy(
                 update={
                     "decision": ResolutionType.AUTO.value,
                     "ticket_id": ticket.ticket_id,
                     "ticket_queue": ticket.queue,
-                    "ticket_status": resolved.status,
+                    "ticket_status": delivery.ticket_status,
                     "reply_sent": True,
                     "reply_verified": True,
                     "answer": state.intents[0].answer,
@@ -363,17 +359,13 @@ class AutoNode(_TicketNode):
         )
         if not delivery.delivered or delivery.status != "sent":
             raise RuntimeError("reply delivery failed")
-        resolved = cast(
-            TicketRecord,
-            self.tools.invoke("resolve_ticket", {"request_id": UUID(state.request_id)}),
-        )
         return finalize(
             state.model_copy(
                 update={
                     "decision": ResolutionType.AUTO.value,
                     "ticket_id": ticket.ticket_id,
                     "ticket_queue": ticket.queue,
-                    "ticket_status": resolved.status,
+                    "ticket_status": delivery.ticket_status,
                     "reply_sent": True,
                 }
             )
@@ -494,20 +486,25 @@ class EscalatedNode(_TicketNode):
         draft = build_handoff_draft(reason, briefing.entities)
         if state.intents:
             draft = f"{draft}\n\nРазбор по вопросам:\n" + "\n".join(_intent_draft_lines(state))
-        escalated = cast(
-            TicketRecord,
-            self.tools.invoke(
-                "escalate_to_human",
-                {
-                    "request_id": UUID(state.request_id),
-                    "reason": reason.value,
-                    "priority": _escalated_priority(state),
-                    "entities": entities,
-                    "summary": briefing.summary or _ticket_summary(state),
-                    "draft": draft,
-                },
-            ),
-        )
+        # Recovery from a failed delivery must not replace an operator's reply
+        # or escalation, including its manually entered notes and priority.
+        if ticket.status == "closed" or ticket.queue == "human_review" and ticket.escalation_reason:
+            escalated = ticket
+        else:
+            escalated = cast(
+                TicketRecord,
+                self.tools.invoke(
+                    "escalate_to_human",
+                    {
+                        "request_id": UUID(state.request_id),
+                        "reason": reason.value,
+                        "priority": _escalated_priority(state),
+                        "entities": entities,
+                        "summary": briefing.summary or _ticket_summary(state),
+                        "draft": draft,
+                    },
+                ),
+            )
         return finalize(
             state.model_copy(
                 update={
