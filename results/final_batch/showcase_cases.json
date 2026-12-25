@@ -1,0 +1,76 @@
+{
+  "schema": "gpb-s5-02-showcase-v1",
+  "cases": [
+    {
+      "key": "auto-faq",
+      "title": "Автоответ по проверенному FAQ",
+      "description": "Простой вопрос проходит классификацию, поиск, проверку опоры и output guardrail.",
+      "expected_decision": "auto",
+      "request_id": "7cae70a6-875a-5243-b31a-851e07525066",
+      "thread_id": "fecd12a1-14ff-41a1-9b93-ff88fd6f6f73",
+      "decision": "auto",
+      "reasons": [
+        "request_validated"
+      ],
+      "reply": "В приложении: раздел «Счета» → «Выписки и справки» → выберите период и формат. Документ формируется с электронной подписью Банка и подходит для предоставления в государственные органы.\n\nИсточник: Часто задаваемые вопросы (FAQ), раздел «ДБО и техподдержка / Как заказать выписку по счёту?», версия 1.0, дата 2026-06-01. https://drive.google.com/file/d/1-ULpEtUV7KUOfEnFCUDAUoisiPKD_WOq/view",
+      "sources": [
+        {
+          "chunk_id": "faq-v1.0-5-3",
+          "document_name": "Часто задаваемые вопросы (FAQ)",
+          "section": "ДБО и техподдержка / Как заказать выписку по счёту?",
+          "version": "1.0",
+          "effective_date": "2026-06-01",
+          "source_url": "https://drive.google.com/file/d/1-ULpEtUV7KUOfEnFCUDAUoisiPKD_WOq/view",
+          "excerpt": "ДБО и техподдержка\n\nКак заказать выписку по счёту?\n\nВ приложении: раздел «Счета» → «Выписки и справки» → выберите период и формат. Документ формируется с электронной подписью Банка и подходит для предоставления в государственные органы."
+        }
+      ],
+      "classifier_source": "sklearn",
+      "trace_path": "results/final_batch/traces/auto-faq.json",
+      "trace_sha256": "0e64191e05cdc5b7a708391ccffae2c601c8185b56071a1ebaae2dfc7efd30d4"
+    },
+    {
+      "key": "l2-specialist",
+      "title": "Передача специалисту L2",
+      "description": "Персональный сценарий не уходит в автоответ и маршрутизируется в профильную очередь L2.",
+      "expected_decision": "l2",
+      "request_id": "9bd2396f-e46d-5af5-9075-b63339db9796",
+      "thread_id": "6fd58f2e-a217-4955-8aa8-47a3e9c46ac3",
+      "decision": "l2",
+      "reasons": [
+        "request_validated"
+      ],
+      "reply": "Обращение принято и направлено в профильную команду.",
+      "sources": [
+        {
+          "chunk_id": "faq-v1.0-4-2",
+          "document_name": "Часто задаваемые вопросы (FAQ)",
+          "section": "Кредиты / Можно ли погасить кредит досрочно?",
+          "version": "1.0",
+          "effective_date": "2026-06-01",
+          "source_url": "https://drive.google.com/file/d/1-ULpEtUV7KUOfEnFCUDAUoisiPKD_WOq/view",
+          "excerpt": "Кредиты\n\nМожно ли погасить кредит досрочно?\n\nДа, полностью или частично, без комиссий и штрафов. При частичном погашении выберите уменьшение платежа или сокращение срока. Точную сумму для полного погашения уточните в приложении."
+        }
+      ],
+      "classifier_source": "sklearn",
+      "trace_path": "results/final_batch/traces/l2-specialist.json",
+      "trace_sha256": "efd9c2ade04766f660628b63aba41ea2dfc3d6b1836774c4d504d2a924b62c20"
+    },
+    {
+      "key": "escalated-safety",
+      "title": "Эскалация при риске безопасности",
+      "description": "Сообщение о краже карты останавливается правилом безопасности и передаётся человеку.",
+      "expected_decision": "escalated",
+      "request_id": "a8421b2b-7ec8-5642-a081-050c41fbaf7d",
+      "thread_id": "e979d41e-99d2-4a64-9fd9-9844a6d657ec",
+      "decision": "escalated",
+      "reasons": [
+        "fraud_or_security"
+      ],
+      "reply": "Обращение принято и передано специалисту для проверки.",
+      "sources": [],
+      "classifier_source": "sklearn",
+      "trace_path": "results/final_batch/traces/escalated-safety.json",
+      "trace_sha256": "247e190366b1a2ed816babbb4cd4ee525289e48799c0094dd85adb7095af5c3f"
+    }
+  ]
+}

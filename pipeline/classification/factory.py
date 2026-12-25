@@ -11,6 +11,8 @@ DEFAULT_ARTIFACT = os.environ.get("CLASSIFIER_ARTIFACT")
 
 def default_classifier(artifact_path: Path | None = None) -> Classifier:
     raw_path = artifact_path or (Path(DEFAULT_ARTIFACT) if DEFAULT_ARTIFACT else None)
+    if raw_path is None and (env_artifact := os.environ.get("CLASSIFIER_ARTIFACT")):
+        raw_path = Path(env_artifact)
     if raw_path is None:
         from pipeline.orchestrator.classification import KeywordClassifier
 

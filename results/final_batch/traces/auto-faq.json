@@ -1,0 +1,284 @@
+{
+  "request_id": "7cae70a6-875a-5243-b31a-851e07525066",
+  "thread_id": "fecd12a1-14ff-41a1-9b93-ff88fd6f6f73",
+  "decision": "auto",
+  "reasons": [
+    "request_validated"
+  ],
+  "trace": [
+    {
+      "node": "intake",
+      "status": "ok",
+      "edge": "crm",
+      "started_at": "2026-12-25T07:28:13.119483Z",
+      "duration_ms": 2.628,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "decision",
+          "reasons",
+          "text_l2",
+          "text_model",
+          "thread_id"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "prepare_text",
+            "status": "ok",
+            "duration_ms": 0.048
+          }
+        ],
+        "channel": "web_chat",
+        "masked_values": 0,
+        "attachments": 0,
+        "history_turns": 0,
+        "text_length": 30,
+        "processing_degraded": false,
+        "input_snapshot": {
+          "format": "banking_text_v1",
+          "text": "как [СКРЫТО] выписку по счёту ?",
+          "available": true
+        },
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "crm",
+      "status": "ok",
+      "edge": "safety",
+      "started_at": "2026-12-25T07:28:13.124678Z",
+      "duration_ms": 1.022,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "crm_context"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "enrich_client_context",
+            "status": "ok",
+            "duration_ms": 0.967
+          }
+        ],
+        "source": "mock_crm",
+        "segment": "mass",
+        "products": 2,
+        "enriched": true,
+        "degraded": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "safety",
+      "status": "ok",
+      "edge": "classification",
+      "started_at": "2026-12-25T07:28:13.127848Z",
+      "duration_ms": 0.125,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "safety"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "detect_safety_issues",
+            "status": "ok",
+            "duration_ms": 0.097
+          }
+        ],
+        "detector_reasons": [],
+        "blocks": false,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "classification",
+      "status": "ok",
+      "edge": "retrieval",
+      "started_at": "2026-12-25T07:28:13.130639Z",
+      "duration_ms": 8.388,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "classification"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "classify_request",
+            "status": "ok",
+            "duration_ms": 8.351
+          }
+        ],
+        "source": "sklearn",
+        "category": "account_info",
+        "subcategory": "balance_statement",
+        "complexity": "simple",
+        "priority": "low",
+        "sentiment": "neutral",
+        "confidence": 0.7751685242573282,
+        "taxonomy_valid": true,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "retrieval",
+      "status": "ok",
+      "edge": "auto",
+      "started_at": "2026-12-25T07:28:13.142730Z",
+      "duration_ms": 37.461,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "answer",
+          "evidence_excerpt",
+          "grounding",
+          "reply_verified",
+          "retrieved_chunks"
+        ],
+        "decision": "ready_for_processing",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "search_knowledge_base",
+            "status": "ok",
+            "duration_ms": 13.13
+          }
+        ],
+        "products": [
+          "dbo_tech"
+        ],
+        "chunk_ids": [
+          "faq-v1.0-5-3"
+        ],
+        "version": "1.0",
+        "grounding": "supported",
+        "answer_generated": true,
+        "reply_verified": true,
+        "cache_hit": false,
+        "cache_layer": null,
+        "cache_stats": {
+          "lookups": 205,
+          "exact_lookups": 205,
+          "semantic_lookups": 164,
+          "exact_hits": 41,
+          "semantic_hits": 0,
+          "misses": 164,
+          "hit_rate": 0.2,
+          "entries": 2,
+          "similarity_threshold": 0.95
+        },
+        "answerability_threshold": 0.8314122425416424,
+        "sources": [
+          {
+            "chunk_id": "faq-v1.0-5-3",
+            "section": "ДБО и техподдержка / Как заказать выписку по счёту?",
+            "source_url": "https://drive.google.com/file/d/1-ULpEtUV7KUOfEnFCUDAUoisiPKD_WOq/view",
+            "product": "dbo_tech",
+            "version": "1.0",
+            "date": "2026-06-01",
+            "score": 0.0,
+            "bm25_score": 13.86711832181632,
+            "dense_score": 0.9109966158866882,
+            "reranker_score": 6.014780521392822,
+            "answerability_score": 0.965541476859691,
+            "constraints_satisfied": true
+          }
+        ],
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    },
+    {
+      "node": "auto",
+      "status": "ok",
+      "edge": null,
+      "started_at": "2026-12-25T07:28:13.184234Z",
+      "duration_ms": 8.135,
+      "is_stub": false,
+      "details": {
+        "changed": [
+          "decision",
+          "reply_sent",
+          "ticket_id",
+          "ticket_queue",
+          "ticket_status"
+        ],
+        "decision": "auto",
+        "reasons": [
+          "request_validated"
+        ],
+        "tool_calls": [
+          {
+            "name": "create_ticket",
+            "status": "ok",
+            "duration_ms": 2.64
+          },
+          {
+            "name": "send_reply",
+            "status": "ok",
+            "duration_ms": 2.44
+          },
+          {
+            "name": "resolve_ticket",
+            "status": "ok",
+            "duration_ms": 2.19
+          }
+        ],
+        "ticket_id": "45185201-a6d5-428d-aa12-2e167fb0fd36",
+        "queue": "accounts",
+        "ticket_status": "auto-resolved",
+        "reply_generated": true,
+        "reply_verified": true,
+        "reply_sent": true,
+        "cost_rub": 0.0,
+        "cost_scope": "external_calls_only",
+        "cost_status": "no_external_calls",
+        "external_call_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      }
+    }
+  ]
+}
