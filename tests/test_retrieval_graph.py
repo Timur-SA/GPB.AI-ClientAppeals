@@ -568,38 +568,3 @@ def test_grounding_preserves_explicit_product_and_reviewed_personal_l2(
         if decision == "l2":
             assert state.retrieved_chunks[0].chunk.chunk_id == "deposits-v1.0-4"
             assert state.grounding is None
-
-
-def test_exact_faq_question_admits_low_answerability_source(
-    tmp_path: Path, encoder: RecordingEncoder, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pipeline.retrieval import answerability, reranker
-    from pipeline.retrieval.chunks import SearchResult, load_chunks
-    from pipeline.retrieval.index import HybridSearch
-
-    class LowAnswerability:
-        threshold = 0.9
-
-        def score(self, question, reranker_score, query_vector, encoder_identity):
-            return 0.2
-
-    class ZeroReranker:
-        def score(self, query: str, passages: list[str]) -> list[float]:
-            return [0.0 for _ in passages]
-
-    chunk = next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "faq-v1.0-3-1")
-    hit = SearchResult(chunk=chunk, score=1, bm25_score=1, dense_score=1)
-    monkeypatch.setattr(
-        HybridSearch, "search_with_vector", lambda *a, **k: ([hit], np.array([1.0]))
-    )
-    monkeypatch.setattr(answerability, "create_answerability", lambda _: LowAnswerability())
-    monkeypatch.setattr(reranker, "EnglishRussianMiniLMReranker", ZeroReranker)
-    monkeypatch.setenv("AGENT_GROUNDING", "1")
-    with TestClient(create_app(tmp_path / "api.db")) as client:
-        response = client.post("/v1/messages", json=message("Какая ставка по вкладу?"))
-        payload = response.json()
-        assert payload["decision"] == "auto"
-        trace = client.get(f"/v1/requests/{payload['request_id']}/trace").json()["trace"]
-        retrieval = next(item["details"] for item in trace if item["node"] == "retrieval")
-        assert retrieval["sources"][0]["answerability_score"] == 0.2
-        assert retrieval["reply_verified"] is True

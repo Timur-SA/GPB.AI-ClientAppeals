@@ -1,5 +1,4 @@
 from typing import Protocol
-from unicodedata import normalize
 
 from pipeline.classification.sentiment import detect_sentiment
 from pipeline.classification.taxonomy import apply_taxonomy
@@ -14,10 +13,10 @@ class Classifier(Protocol):
 CATEGORY_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("fraud_security", "fraud_report", ("списал",)),
     ("complaint", "service_complaint", ("жалоб", "претензи", "некомпетент", "безобраз")),
-    ("cards", "card_blocked", ("карт", "блокир", "лимит", "кэшбэк", "кешбэк")),
+    ("cards", "card_blocked", ("карт", "блокир", "лимит")),
     ("payments_transfers", "sbp_limit", ("сбп", "перевод", "платеж")),
     ("credits", "loan_payment", ("кредит", "ипотек", "займ", "погаш", "досрочн")),
-    ("deposits", "deposit_rate", ("вклад", "накопительн", "процент", "ставк", "страхован")),
+    ("deposits", "deposit_rate", ("вклад", "накопительн", "процент", "ставк")),
     (
         "dbo_tech",
         "app_error",
@@ -36,7 +35,7 @@ class KeywordClassifier:
     source = "keyword_stub"
 
     def classify(self, text: str, context: CRMClientContext | None) -> Classification:
-        folded = normalize("NFKC", text).casefold().replace("ё", "е")
+        folded = text.casefold()
         security_review = requires_security_review(text)
         matches = [
             (category, subcategory)
