@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 import numpy as np
@@ -25,6 +25,7 @@ from pipeline.orchestrator.splitting import (
     boundary_candidates,
     boundary_features,
 )
+from pipeline.output_guardrail import GuardrailReason, GuardrailVerdict
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, SearchResult, load_chunks
 
 
@@ -241,4 +242,68 @@ def test_all_faq_intents_are_auto_answered(tmp_path: Path) -> None:
     ticket = tickets.get(UUID(final.request_id))
     assert ticket.status == "auto-resolved"
     assert final.reply_sent is True
+    assert_consistent(final, ticket=ticket)
+
+
+def test_consecutive_questions_split_without_conjunctions_even_below_threshold() -> None:
+    text = "Какой лимит по карте? Где выписка?"
+
+    class LowScore:
+        def score(self, features: str) -> float:
+            return 0.26
+
+    result = Splitter(scorer=LowScore(), threshold=0.5).split(text)
+    assert result.is_multi
+    assert result.parts == ("Какой лимит по карте?", "Где выписка?")
+    assert result.boundaries[0].source == "rule"
+
+
+def test_consecutive_questions_are_separate_intents_in_ticket(tmp_path: Path) -> None:
+    final, tickets = run_multi(
+        tmp_path,
+        "Какой лимит по карте? Где оформить кредит?",
+    )
+    assert len(final.intents) == 2
+    assert [intent.text_l2 for intent in final.intents] == [
+        "Какой лимит по карте?",
+        "Где оформить кредит?",
+    ]
+    ticket = tickets.get(UUID(final.request_id))
+    assert "Разбор по вопросам" in ticket.summary
+    assert "1." in ticket.summary and "2." in ticket.summary
+    assert_consistent(final, ticket=ticket)
+
+
+def test_guardrail_rejection_hides_all_multi_intent_answers(tmp_path: Path) -> None:
+    calls = {"count": 0}
+
+    def verdict(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            return GuardrailVerdict(GuardrailReason.PII)
+        return GuardrailVerdict(None)
+
+    with patch(
+        "pipeline.orchestrator.nodes.resolution.check_verified_answer",
+        side_effect=verdict,
+    ):
+        final, tickets = run_multi(
+            tmp_path,
+            "Какой лимит переводов через СБП? Также как получить выписку по счёту?",
+        )
+
+    assert final.decision == "escalated"
+    assert final.reasons == ["system_fallback"]
+    assert all(intent.decision == "escalated" for intent in final.intents)
+    assert all(intent.answer is None for intent in final.intents)
+
+    reply = client_reply(final)
+    assert reply == "Обращение принято и передано специалисту для проверки."
+    assert "Бесплатно" not in reply
+    assert reply_sources(final) == []
+    assert final.reply_sent is False
+
+    ticket = tickets.get(UUID(final.request_id))
+    assert "автоответ отправлен" not in ticket.summary
+    assert "эскалация специалисту" in ticket.summary
     assert_consistent(final, ticket=ticket)

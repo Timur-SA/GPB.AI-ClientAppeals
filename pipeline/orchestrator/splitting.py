@@ -107,6 +107,12 @@ RULE_SPLIT_START = re.compile(
     re.IGNORECASE,
 )
 RULE_SENTENCE_CONJUNCTION = re.compile(r"^\s*(?:и|а)\s+\S", re.IGNORECASE)
+RULE_QUESTION_START = re.compile(
+    r"^\s*(?:как(?:ой|ая|ое|ие|их)?|где|когда|почему|зачем|сколько|что|кто|"
+    r"куда|откуда|можно\s+ли|подскажите|расскажите|скажите|уточните|помогите|"
+    r"объясните|проверьте|прошу|хочу\s+узнать|нужно\s+узнать|нужна\s+информация)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -216,10 +222,18 @@ def boundary_candidates(text: str) -> list[Boundary]:
 
 
 def rule_split(boundary: Boundary) -> bool:
-    """Правило: явный маркер нового вопроса или связка в начале предложения."""
+    """Правило: явный маркер, связка или два соседних вопроса."""
     if RULE_SPLIT_START.match(boundary.right):
         return True
-    return "SENT" in boundary.flags and RULE_SENTENCE_CONJUNCTION.match(boundary.right) is not None
+    if "SENT" not in boundary.flags:
+        return False
+    if RULE_SENTENCE_CONJUNCTION.match(boundary.right) is not None:
+        return True
+    left = boundary.left.rstrip()
+    right = boundary.right.strip()
+    return left.endswith("?") and (
+        right.endswith("?") or RULE_QUESTION_START.match(right) is not None
+    )
 
 
 def _head(text: str, n: int = 3) -> str:
