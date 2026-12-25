@@ -6,7 +6,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from unicodedata import normalize
 
-from pipeline.answers import faq_body
 from pipeline.DataModels import Classification
 from pipeline.retrieval.chunks import Chunk
 from pipeline.retrieval.constraints import covers_quantitative_constraints
@@ -54,7 +53,8 @@ class FAQCard(BaseModel):
             == (self.source_chunk_id, self.product, self.version)
             and source.date <= self.valid_from
             and hashlib.sha256(source.model_dump_json().encode()).hexdigest() == self.source_sha256
-            and self.answer == self.evidence == faq_body(source)
+            and self.answer == self.evidence.replace(" | ", " — ", 1)
+            and self.evidence in source.text
             and covers_quantitative_constraints(query, source)
         )
 
@@ -75,4 +75,18 @@ def match_card(query: str, classification: Classification | None) -> FAQCard | N
     card = _INDEX.get(normalize_question(query))
     if card and classification and card.applicable(query, classification, datetime.now(UTC).date()):
         return card
+    return None
+
+
+def reviewed_excerpt(source: Chunk) -> str | None:
+    """A reviewed primary-document quote may serve as a deterministic FAQ body."""
+    today = datetime.now(UTC).date()
+    for entry in CARDS:
+        if (
+            entry.source_chunk_id == source.chunk_id
+            and entry.valid_from <= today
+            and (entry.valid_to is None or today <= entry.valid_to)
+            and entry.supports(entry.approved_questions[0], source)
+        ):
+            return entry.answer
     return None

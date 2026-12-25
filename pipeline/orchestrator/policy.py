@@ -357,7 +357,8 @@ def auto_answer_ready(state: AgentState) -> bool:
         return False
     chunk = state.retrieved_chunks[0].chunk
     return (
-        chunk.chunk_id.startswith("faq-")
+        (card := match_card(state.text_raw, state.classification)) is not None
+        and card.supports(state.text_raw, chunk)
         and state.answer.chunk_id == chunk.chunk_id
         and state.evidence_excerpt == chunk.text
     )

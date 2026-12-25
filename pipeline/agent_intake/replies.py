@@ -1,6 +1,7 @@
 from pipeline.agent_intake.schemas import ReplySource
 from pipeline.DataModels import AgentState, ResolutionType, TraceStatus
 from pipeline.knowledge_documents import DOCUMENT_NAMES
+from pipeline.retrieval.verified_faq import reviewed_excerpt
 
 
 def _failed_to_escalation(state: AgentState) -> bool:
@@ -27,7 +28,7 @@ def reply_sources(state: AgentState) -> list[ReplySource]:
             version=hit.chunk.version,
             effective_date=hit.chunk.date,
             source_url=hit.chunk.source_url,
-            excerpt=hit.chunk.text,
+            excerpt=reviewed_excerpt(hit.chunk) or "",
         )
         for hit in state.retrieved_chunks
     ]

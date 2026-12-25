@@ -8,6 +8,7 @@ from pipeline.DataModels import (
     TraceStatus,
 )
 from pipeline.orchestrator.policy import escalation_cause
+from pipeline.retrieval.verified_faq import reviewed_excerpt
 
 FINAL_DECISIONS = frozenset(
     {
@@ -117,7 +118,7 @@ def assert_consistent(
                         problems.append("multi-intent auto intent has no classification")
                 if any(
                     len(intent.retrieved_chunks) != 1
-                    or not intent.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
+                    or not reviewed_excerpt(intent.retrieved_chunks[0].chunk)
                     for intent in state.intents
                 ):
                     problems.append("multi-intent auto requires allowed FAQ sources")
@@ -126,7 +127,7 @@ def assert_consistent(
                 if not state.reply_sent:
                     problems.append("auto decision reply was not sent")
                 if not state.retrieved_chunks or any(
-                    not hit.chunk.chunk_id.startswith("faq-") for hit in state.retrieved_chunks
+                    not reviewed_excerpt(hit.chunk) for hit in state.retrieved_chunks
                 ):
                     problems.append("multi-intent auto requires allowed FAQ sources")
                 if state.ticket_status != "auto-resolved":
@@ -143,7 +144,7 @@ def assert_consistent(
                     if not state.reply_verified:
                         problems.append("auto decision reply is not verified")
                     if len(state.retrieved_chunks) != 1 or not (
-                        state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
+                        reviewed_excerpt(state.retrieved_chunks[0].chunk)
                     ):
                         problems.append("auto decision requires exactly one allowed FAQ source")
                 if state.reply_sent == queued:

@@ -48,6 +48,12 @@ def faq_body(chunk: Chunk) -> str | None:
     return answer
 
 
+def approved_body(chunk: Chunk) -> str | None:
+    from pipeline.retrieval.verified_faq import reviewed_excerpt
+
+    return faq_body(chunk) or reviewed_excerpt(chunk)
+
+
 def format_citation(chunk: Chunk) -> str:
     return (
         f"Источник: {document_name(chunk)}, раздел «{chunk.section}», "
@@ -67,7 +73,7 @@ def usage_cost_rub(prompt_tokens: int, completion_tokens: int) -> float:
 def build_faq_answer(
     chunk: Chunk, *, prompt_tokens: int = 0, completion_tokens: int = 0
 ) -> VerifiedAnswer | None:
-    body = faq_body(chunk)
+    body = approved_body(chunk)
     if body is None:
         return None
     text = f"{body}\n\n{format_citation(chunk)}"
@@ -122,7 +128,7 @@ def check_verified_answer(
         and str(answer.source_url) == str(source.source_url)
         and answer.text == expected_text
     )
-    if not citation_matches or faq_body(source) is None:
+    if not citation_matches or approved_body(source) is None:
         return GuardrailVerdict(GuardrailReason.SOURCE_MISMATCH)
     context = ReplyContext(
         classification=classification,
@@ -141,6 +147,6 @@ def check_verified_answer(
     )
     if not verdict.allowed:
         return verdict
-    if answer.body != faq_body(source):
+    if answer.body != approved_body(source):
         return GuardrailVerdict(GuardrailReason.SOURCE_MISMATCH)
     return verdict
