@@ -4,11 +4,19 @@
 # Возврат к работе без очередей:
 #   docker compose -f compose.user2.yml up --build --wait --wait-timeout 900 --remove-orphans
 
+x-budget: &budget
+  OPENROUTER_BUDGET_DB: /app/budget/openrouter.sqlite3
+  OPENROUTER_BUDGET_MICROUSD: "${OPENROUTER_BUDGET_MICROUSD:-0}"
+  OPENROUTER_MAX_CALL_MICROUSD: "${OPENROUTER_MAX_CALL_MICROUSD:-0}"
+
 x-worker: &worker
   build:
     context: .
     dockerfile: Dockerfile.worker
+  volumes:
+    - faq-budget:/app/budget
   environment:
+    <<: *budget
     REDIS_URL: redis://redis:6379/0
     LLM_WORKER_SLOTS: "${LLM_WORKER_SLOTS:-4}"
     OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
@@ -29,7 +37,10 @@ x-worker: &worker
 
 services:
   assistant-api:
+    volumes:
+      - faq-budget:/app/budget
     environment:
+      <<: *budget
       REDIS_URL: redis://redis:6379/0
     depends_on:
       redis:
@@ -54,3 +65,6 @@ services:
   llm-verifier:
     <<: *worker
     command: ["verify"]
+
+volumes:
+  faq-budget:

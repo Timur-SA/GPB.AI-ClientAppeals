@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pipeline.l2.briefing import DraftContext, DraftGenerator
+from pipeline.l2.budget import reserve_call
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +213,7 @@ class OpenRouterDraftGenerator:
             headers=headers,
             method="POST",
         )
+        reserve_call()
         try:
             with build_opener(_NoRedirect()).open(
                 request, timeout=self.config.timeout_seconds
@@ -274,6 +276,8 @@ class OpenRouterDraftGenerator:
             )
             raise RuntimeError("OpenRouter returned empty draft")
         if len(text) > MAX_DRAFT_CHARS:
+            if strict_json:
+                raise ValueError("Oversize JSON verdict")
             text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
         logger.info("OpenRouter draft generated: model=%s chars=%d", self.config.model, len(text))
         return text
@@ -281,10 +285,14 @@ class OpenRouterDraftGenerator:
     def complete_json(self, system: str, user: str) -> dict[str, object]:
         """Запрашивает строгий JSON; невалидный ответ — ошибка, а не согласие."""
         text = self.complete(system, user, strict_json=True)
-        start, end = text.find("{"), text.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError("OpenRouter returned non-JSON answer")
-        value = json.loads(text[start : end + 1])
+
+        def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+            parsed = dict(pairs)
+            if len(parsed) != len(pairs):
+                raise ValueError("Duplicate JSON field")
+            return parsed
+
+        value = json.loads(text, object_pairs_hook=unique_fields)
         if not isinstance(value, dict):
             raise ValueError("OpenRouter returned JSON that is not an object")
         return value

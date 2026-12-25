@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir --only-binary=:all: \
       --extra-index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0+cpu' \
     && pip install --no-cache-dir -r requirements-api.txt -r requirements-ml.txt \
     && useradd --system --uid 10001 --create-home appuser \
-    && install -d -o appuser -g appuser /app/data /app/hf-cache
+    && install -d -o appuser -g appuser /app/data /app/hf-cache /app/budget
 
 COPY --chown=appuser:appuser pipeline ./pipeline
 

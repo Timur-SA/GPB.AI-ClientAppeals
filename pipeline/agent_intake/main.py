@@ -11,6 +11,7 @@ from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
 from pipeline.DataModels import Channel
 from pipeline.knowledge_documents import DOCUMENT_TITLES
+from pipeline.l2.budget import has_budget
 from pipeline.l2.openrouter import draft_generator_from_env
 from pipeline.llm_queue.store import JobStore
 from pipeline.orchestrator.build import build_graph
@@ -158,7 +159,7 @@ def create_app(
         auto_enabled=profile == "production" or (profile == "development" and allow_demo_auto),
         safety_mode=safety_mode,
         l2_draft_generator=l2_draft_generator,
-        llm_jobs=jobs if dispatcher is not None else None,
+        llm_jobs=jobs if dispatcher is not None and has_budget() else None,
     )
     runtime = configured_runtime(safety_mode)
     sessions = Sessions(database_path)

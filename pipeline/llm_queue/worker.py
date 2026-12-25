@@ -158,7 +158,6 @@ class Worker:
 
 async def main(role: str) -> None:
     models = ModelSettings.from_env()
-    models.warn_if_decision_is_unusual()
     slots = int(os.environ.get("LLM_WORKER_SLOTS", "4"))
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True, protocol=2)
     stop = asyncio.Event()

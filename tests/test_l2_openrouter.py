@@ -35,6 +35,13 @@ class Chunk:
     )
 
 
+@pytest.fixture(autouse=True)
+def isolated_budget(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_BUDGET_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("OPENROUTER_BUDGET_MICROUSD", "20")
+    monkeypatch.setenv("OPENROUTER_MAX_CALL_MICROUSD", "10")
+
+
 def openrouter_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("L2_DRAFT_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-secret")
@@ -264,3 +271,38 @@ def test_openrouter_generator_logs_empty_content_with_reasoning(
         generator(context)
     assert "finish_reason=length" in caplog.text
     assert "reasoning_chars=8" in caplog.text
+
+
+def test_openrouter_budget_blocks_before_http_and_counts_failures(monkeypatch):
+    from pipeline.l2.budget import NoBudget
+
+    openrouter_env(monkeypatch)
+    generator = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    opener = Mock()
+    opener.open.side_effect = TimeoutError()
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="request failed"):
+            generator.complete("s", "u")
+    with pytest.raises(NoBudget):
+        generator.complete("s", "u")
+    monkeypatch.setenv("OPENROUTER_BUDGET_MICROUSD", "8000001")
+    with pytest.raises(NoBudget):
+        generator.complete_json("s", "u")
+    assert opener.open.call_count == 2
+
+
+def test_concurrent_reservations_share_one_limit():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from pipeline.l2.budget import NoBudget, reserve_call
+
+    def attempt(_):
+        try:
+            reserve_call()
+        except NoBudget:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert sum(pool.map(attempt, range(10))) == 2
