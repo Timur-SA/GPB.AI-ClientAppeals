@@ -162,6 +162,47 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(at.session_state.view, 'history')
         self.assertFalse(at.exception)
 
+    def test_live_presets_submit_through_api_and_preserve_the_editor(self):
+        at = self.app()
+        at.text_area(key='message_text').set_value('Мой черновик').run()
+        at.text_input(key='client_id').set_value('another-client').run()
+
+        for route, (_, text) in workspace.LIVE_CASES.items():
+            with self.subTest(route=route):
+                result = recorded(route)['result']
+                with patch('api_client.submit', return_value=result) as submit:
+                    at.button(key=f'live_{route}').click().run()
+                endpoint, payload = submit.call_args.args
+                submit.assert_called_once()
+                self.assertEqual(endpoint, workspace.API_URL)
+                self.assertEqual(payload['text'], text)
+                self.assertEqual(payload['client_id'], 'demo-standard')
+                self.assertNotIn('thread_id', payload)
+                self.assertEqual(at.session_state.saved_result['result'], result)
+                self.assertEqual(at.session_state.saved_result['origin'], 'live_demo')
+                self.assertEqual(at.text_area(key='message_text').value, 'Мой черновик')
+                self.assertEqual(at.text_input(key='client_id').value, 'another-client')
+                self.assertFalse(at.exception)
+
+    def test_live_preset_retry_reuses_original_request(self):
+        at = self.app()
+        at.text_area(key='message_text').set_value('Мой черновик').run()
+        timeout = api_client.ApiError('Таймаут', uncertain=True)
+        with patch('api_client.submit', side_effect=timeout) as failed_compose:
+            at.button(key='send_message').click().run()
+        with patch('api_client.submit', side_effect=timeout) as failed:
+            at.button(key='live_auto').click().run()
+        with patch('api_client.submit', return_value=recorded('auto')['result']) as retried:
+            at.button(key='live_auto').click().run()
+        failed.assert_called_once()
+        retried.assert_called_once_with(*failed.call_args.args)
+        self.assertEqual(at.session_state.failed_live_demos, {})
+
+        at.button(key='live_return_to_draft').click().run()
+        with patch('api_client.submit', return_value=recorded('l2')['result']) as retried_compose:
+            at.button(key='send_message').click().run()
+        retried_compose.assert_called_once_with(*failed_compose.call_args.args)
+
     def test_explicit_continue_backs_up_draft_and_restores_it(self):
         at = self.app()
         saved = self.submit(at)
@@ -240,7 +281,9 @@ class WorkspaceTests(unittest.TestCase):
     def test_specialist_details_and_escalation_reason_are_displayed(self):
         at = self.app()
         result = recorded('l2')['result']
-        result['ticket'].update(summary='Перевод списан, но не зачислен', priority='high', entities={'amount': 1500, 'currency': 'RUB'}, draft='Проверяем операцию.')
+        result['ticket'].update(summary='Перевод списан, но не зачислен', priority='high',
+                                entities={'amount': 1500, 'currency': 'RUB', 'dates': [],
+                                          'products': ['payments_transfers']}, draft='Проверяем операцию.')
         at.text_area(key='message_text').set_value('Перевод не пришёл').run()
         with patch('api_client.submit', return_value=result):
             at.button(key='send_message').click().run()
@@ -249,6 +292,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn('Переводы', markup)
         self.assertIn('Высокий', markup)
         self.assertIn('1500', markup)
+        self.assertIn('<dt>Продукты</dt><dd>Переводы и платежи</dd>', markup)
+        self.assertNotIn('<dt>Даты</dt>', markup)
         self.assertIn('Проверяем операцию.', texts)
         result = recorded('escalated')['result']
         result['ticket']['escalation_reason'] = 'fraud_or_security'
