@@ -57,6 +57,19 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(len(result['read_notes']), 2)
         self.assertNotIn('ticket', result)
 
+    def test_ticket_excerpts_stay_private_when_trace_is_unavailable(self):
+        accepted = recorded()['result']
+        ticket = Mock()
+        ticket.json.return_value = {
+            "request_id": accepted["request_id"], "ticket_id": str(uuid4()),
+            "summary": "Непроверенный тариф", "draft": "100 000 в месяц", "draft_reply":"PDF",
+        }
+        with patch("api_client.requests.get", side_effect=[requests.Timeout, ticket]):
+            result = api_client.enrich(ENDPOINT, accepted)
+        self.assertEqual(len(result["read_notes"]), 1)
+        self.assertFalse({"summary","draft","draft_reply"}.intersection(result["ticket"]))
+        self.assertFalse(workspace.documents_for(result))
+
     def test_mismatched_ticket_is_not_displayed(self):
         accepted = recorded()['result']
         response = Mock()

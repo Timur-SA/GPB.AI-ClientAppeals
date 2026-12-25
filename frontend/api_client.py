@@ -106,10 +106,9 @@ def enrich(endpoint, accepted):
         result["sources"] = []
         # The operator desk keeps the full briefing. Do not surface unapproved
         # retrieval excerpts through the ticket summary or draft here.
-        if any(isinstance(e,dict) and e.get("node") in {"retrieval","multi_intent"} for e in events):
-            if isinstance(result.get("ticket"),dict):
-                result["ticket"] = {k:v for k,v in result["ticket"].items()
-                                    if k not in {"summary","draft","draft_reply"}}
+        if isinstance(result.get("ticket"), dict):
+            result["ticket"] = {k: v for k, v in result["ticket"].items()
+                                if k not in {"summary", "draft", "draft_reply"}}
     result["read_notes"] = notes
     return result
 
