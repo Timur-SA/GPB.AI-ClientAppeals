@@ -432,6 +432,13 @@ def create_app(
     def operator_stats(days: Annotated[int, Query(ge=1, le=90)] = 30) -> list[OperatorStat]:
         return desk.stats(days)
 
+    @app.get("/v1/requests/{request_id}/outcome")
+    def get_outcome(request_id: UUID) -> dict[str, str | None]:
+        outcome = traces.outcome(request_id)
+        if outcome is None:
+            raise HTTPException(status_code=404, detail="Outcome not found")
+        return outcome
+
     @app.get(
         "/v1/requests/{request_id}/trace",
         response_model=TraceResponse,

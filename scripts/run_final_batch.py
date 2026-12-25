@@ -69,6 +69,8 @@ SHOWCASE_CASES: tuple[dict[str, str], ...] = (
     },
 )
 _ENV_KEYS = (
+    "L2_DRAFT_PROVIDER",
+    "REDIS_URL",
     "AGENT_PROFILE",
     "AGENT_SAFETY_MODE",
     "CLASSIFIER_ARTIFACT",
@@ -206,7 +208,9 @@ def _prediction_row(
     }
 
 
-def process_batch(client, rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], int]:
+def process_batch(
+    client, rows: list[dict[str, str]], *, diagnostics: list[dict] | None = None
+) -> tuple[list[dict[str, str]], int]:
     predictions: list[dict[str, str]] = []
     batch_count = 0
     for group, content in batches(rows):
@@ -222,6 +226,15 @@ def process_batch(client, rows: list[dict[str, str]]) -> tuple[list[dict[str, st
             raise RuntimeError(f"API rejected {body['rejected']} batch rows")
         for source, item in zip(group, items, strict=True):
             predictions.append(_prediction_row(source, item, require_trusted_profile=True))
+            if diagnostics is not None:
+                key = item["internal_request_id"]
+                trace = client.get(f"/v1/requests/{key}/trace").json()
+                result = trace["trace"][-1]["details"]["faq_diagnostic"]
+                if result["request_id"] != key or (
+                    item["decision"] == "auto" and result["delivery_status"] != "sent"
+                ):
+                    raise RuntimeError("Missing or unfinished batch outcome")
+                diagnostics.append({**result, "request_id": source["request_id"]})
     return predictions, batch_count
 
 
@@ -294,13 +307,15 @@ def run_showcase(client, output_dir: Path) -> list[dict[str, object]]:
         ):
             raise RuntimeError(f"Trace does not match showcase {case['key']}")
         classification = next(
-            (event for event in trace_payload.get("trace", []) if event.get("node") == "classification"),
+            (
+                event
+                for event in trace_payload.get("trace", [])
+                if event.get("node") == "classification"
+            ),
             None,
         )
         if classification is None or classification.get("is_stub"):
-            raise RuntimeError(
-                f"Showcase {case['key']} ran without the trained classifier"
-            )
+            raise RuntimeError(f"Showcase {case['key']} ran without the trained classifier")
         trace_path = trace_dir / f"{case['key']}.json"
         trace_path.write_text(
             json.dumps(trace_payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
@@ -357,6 +372,8 @@ def run_final_batch(args: argparse.Namespace) -> dict[str, Any]:
         _write_profiles(profiles_path, rows)
         saved_env = {key: os.environ.get(key) for key in _ENV_KEYS}
         try:
+            os.environ["L2_DRAFT_PROVIDER"] = "rules"
+            os.environ.pop("REDIS_URL", None)
             os.environ["AGENT_PROFILE"] = args.profile
             os.environ["AGENT_SAFETY_MODE"] = args.safety_mode
             os.environ["CLASSIFIER_ARTIFACT"] = str(classifier_artifact)
@@ -372,7 +389,13 @@ def run_final_batch(args: argparse.Namespace) -> dict[str, Any]:
 
             with TestClient(app) as client:
                 readiness = client.get("/readyz").json()
-                predictions, batch_count = process_batch(client, rows)
+                diagnostics: list[dict] = []
+                predictions, batch_count = process_batch(client, rows, diagnostics=diagnostics)
+                with (args.output_dir / "faq_diagnostics.jsonl").open(
+                    "w", encoding="utf-8"
+                ) as stream:
+                    for record in diagnostics:
+                        print(json.dumps(record, ensure_ascii=False, allow_nan=False), file=stream)
                 predictions_path = args.output_dir / "predictions.csv"
                 write_csv(predictions_path, OUTPUT_COLUMNS, predictions)
                 traces = run_showcase(client, args.output_dir)
@@ -430,6 +453,9 @@ def run_final_batch(args: argparse.Namespace) -> dict[str, Any]:
         },
         "dataset": coverage,
         "batch": {
+            "first_gate_counts": dict(
+                Counter(record["first_blocking_gate"] or "sent" for record in diagnostics)
+            ),
             "batches": batch_count,
             "records": len(predictions),
             "accepted": len(predictions),

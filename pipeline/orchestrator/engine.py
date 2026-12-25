@@ -17,6 +17,7 @@ from pipeline.DataModels import (
     TraceStatus,
 )
 from pipeline.orchestrator.costs import ExternalUsage, capture_external_costs, external_cost_details
+from pipeline.orchestrator.diagnostics import faq_diagnostic
 from pipeline.orchestrator.tools import capture_tool_calls
 from pydantic import JsonValue
 
@@ -64,6 +65,7 @@ class Graph:
     resolve: Callable[[AgentState], Stage]
     start: Stage = Stage.INTAKE
     clock: Callable[[], datetime] = _utc_now
+    auto_enabled: bool = True
 
     def __post_init__(self) -> None:
         self._validate()
@@ -119,6 +121,8 @@ class Graph:
             if describe is not None:
                 details.update(describe(updated))
             details.update(external_cost_details(costs))
+            if not outgoing:
+                details["faq_diagnostic"] = faq_diagnostic(updated, auto_enabled=self.auto_enabled)
             is_stub = self._is_stub(node, updated)
             event = TraceEvent(
                 node=current.stage,

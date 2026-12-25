@@ -57,6 +57,41 @@ class TraceRepository:
                 ),
             )
 
+    def outcome(self, request_id: UUID) -> dict[str, str | None] | None:
+        """Read delivery and closure atomically, independent of the initial trace."""
+        with closing(connect_database(self.path)) as connection:
+            row = connection.execute(
+                """
+                SELECT r.decision, t.status, s.status, j.status, t.queue, o.request_id
+                FROM request_traces r
+                LEFT JOIN tickets t USING(request_id)
+                LEFT JOIN sent_replies s USING(request_id)
+                LEFT JOIN llm_jobs j USING(request_id)
+                LEFT JOIN operator_replies o USING(request_id)
+                WHERE r.request_id = ?
+                """,
+                (str(request_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        decision, ticket, delivery, job, queue, operator = row
+        if queue == "human_review":
+            decision = "escalated"
+        elif decision == "auto":
+            if operator or job in {"failed", "rejected"}:
+                decision = "l2"
+            elif ticket == "queued":
+                decision = "pending"
+            elif ticket != "auto-resolved" or delivery != "sent":
+                decision = "l2"
+        return {
+            "request_id": str(request_id),
+            "decision": decision,
+            "ticket_status": ticket,
+            "delivery_status": delivery,
+            "job_status": job,
+        }
+
     def get(self, request_id: UUID) -> TraceRecord | None:
         with closing(connect_database(self.path)) as connection:
             row = connection.execute(

@@ -142,6 +142,7 @@ def build_graph(
         if Stage.MULTI_INTENT in edges:
             edges[Stage.MULTI_INTENT] |= {Stage.CLARIFY}
     return Graph(
+        auto_enabled=auto_enabled,
         nodes=nodes,
         edges=edges,
         resolve=partial(

@@ -21,7 +21,11 @@ def test_false_resolve_uses_all_auto_as_denominator():
         ]
     )
     report = routing_metrics(
-        frame, [{"decision": value} for value in ("auto", "auto", "escalated")]
+        frame,
+        [
+            {"decision": value, "delivery_status": "sent", "ticket_status": "auto-resolved"}
+            for value in ("auto", "auto", "escalated")
+        ],
     )
 
     assert report["false_resolve"]["rate_among_auto_decisions"] == 1 / 2
@@ -41,3 +45,30 @@ def test_candidate_rejects_mismatched_trace():
 
     with pytest.raises(ValueError, match="Trace does not match"):
         call_candidate("http://testserver", row, None, post=post, get=get)
+
+
+def test_live_collector_requires_matching_sent_and_closed_evidence():
+    from time import perf_counter
+
+    from scripts.run_natural_flow_benchmark import collect_final
+
+    now = perf_counter()
+    statuses = [
+        {"decision": "auto"},
+        {"decision": "auto", "ticket_status": "queued"},
+        {"decision": "auto", "job_status": "ready"},
+        {
+            "decision": "auto",
+            "ticket_status": "auto-resolved",
+            "delivery_status": "sent",
+            "job_status": "failed",
+        },
+        {"decision": "auto", "ticket_status": "auto-resolved", "delivery_status": "sent"},
+        collect_final("", "key", None, deadline=now - 1),
+    ]
+    rows = pd.DataFrame([{"resolution_type": "l2", "priority": "normal"}] * len(statuses))
+    metrics = routing_metrics(rows, statuses)
+    assert metrics["containment"]["rate"] == 1 / 6
+    assert metrics["false_resolve"]["denominator_candidate_auto_decisions"] == 1
+    with pytest.raises(ValueError, match="Outcome"):
+        collect_final("", "key", None, deadline=now + 10, get=lambda *_: {"request_id": "other"})

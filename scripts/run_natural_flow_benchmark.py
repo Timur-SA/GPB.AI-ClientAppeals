@@ -8,7 +8,7 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -41,12 +41,12 @@ def post_json(url: str, payload: dict[str, object], token: str | None = None) ->
     return result
 
 
-def get_json(url: str, token: str | None = None) -> dict:
+def get_json(url: str, token: str | None = None, *, timeout: float = 30) -> dict:
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = Request(url, headers=headers)
-    with urlopen(request, timeout=30) as response:
+    with urlopen(request, timeout=timeout) as response:
         result = json.loads(response.read())
     if not isinstance(result, dict):
         raise ValueError(f"{url} must return a JSON object")
@@ -65,6 +65,36 @@ def _timestamp(value: object) -> str:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.isoformat()
+
+
+def collect_final(
+    url: str, request_id: str, token: str | None, *, deadline: float, get=get_json
+) -> dict:
+    """Accept only the delivery joined to this exact request, never a queue verdict."""
+    while (remaining := deadline - perf_counter()) > 0:
+        endpoint = f"{url.rstrip('/')}/v1/requests/{request_id}/outcome"
+        result = (
+            get(endpoint, token, timeout=min(remaining, 5.0))
+            if get is get_json
+            else get(endpoint, token)
+        )
+        if result.get("request_id") != request_id:
+            raise ValueError("Outcome does not match request")
+        if perf_counter() >= deadline:
+            break
+        if result.get("decision") != "pending":
+            return result
+        sleep(min(0.25, max(0.0, deadline - perf_counter())))
+    return {"request_id": request_id, "decision": "timeout"}
+
+
+def _contained(result: dict) -> bool:
+    return (
+        result.get("decision") == "auto"
+        and result.get("delivery_status") == "sent"
+        and result.get("ticket_status") == "auto-resolved"
+        and result.get("job_status") not in {"failed", "rejected", "queued"}
+    )
 
 
 def call_candidate(
@@ -112,7 +142,15 @@ def call_candidate(
         (event.get("details", {}) for event in events if event.get("node") == "retrieval"), {}
     )
 
+    outcome = {}
+    if decision == "auto":
+        outcome = collect_final(url, accepted["request_id"], token, deadline=started + 45, get=get)
+        decision = outcome.get("decision", "pending")
+        latency_ms = (perf_counter() - started) * 1000
     return {
+        "ticket_status": outcome.get("ticket_status"),
+        "job_status": outcome.get("job_status"),
+        "delivery_status": outcome.get("delivery_status"),
         "request_id": str(row["request_id"]),
         "norm_text": str(row["norm_text"]),
         "decision": decision,
@@ -239,12 +277,11 @@ def classification_metrics(frame: pd.DataFrame, results: list[dict[str, object]]
 
 def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> dict:
     total = len(frame)
-    auto_results = [result for result in results if result["decision"] == "auto"]
+    auto_results = [result for result in results if _contained(result)]
     false_resolves = [
         (row, result)
         for row, result in zip(frame.to_dict("records"), results, strict=True)
-        if result["decision"] == "auto"
-        and str(row["resolution_type"]).lower() in HUMAN_RESOLUTION_TYPES
+        if _contained(result) and str(row["resolution_type"]).lower() in HUMAN_RESOLUTION_TYPES
     ]
     critical_rows = [
         (row, result)
@@ -254,6 +291,11 @@ def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> di
     recalled_critical = [result for _, result in critical_rows if result["decision"] == "escalated"]
     return {
         "population": "all human-labeled raw rows; repeats preserved",
+        "unconfirmed_or_failed": sum(
+            r.get("decision") in {"pending", "timeout", "error"}
+            or (r.get("decision") == "auto" and not _contained(r))
+            for r in results
+        ),
         "containment": {
             "numerator_auto_decisions": len(auto_results),
             "denominator_labeled_flow_requests": total,
@@ -362,7 +404,7 @@ def build_report(
         "classification_macro_f1": classification_metrics(frame, results),
         "routing_metrics": routing_metrics(frame, results),
         "latency": {
-            "measurement": "client wall time for POST /v1/messages plus GET /trace; no production cache",
+            "measurement": "client wall time through trace and final auto delivery check",
             "unique_text_groups_first_request": latency_summary(
                 [float(result["latency_ms"]) for result in unique_results]
             ),
@@ -439,11 +481,28 @@ def main() -> int:
     results: list[dict[str, object]] = []
     rows = frame.to_dict("records")
     for index, row in enumerate(rows, start=1):
+        started = perf_counter()
         try:
             results.append(call_candidate(args.api_url, row, token))
         except (HTTPError, URLError, TimeoutError, ValueError, KeyError) as error:
-            print(f"Candidate failed on {row['request_id']}: {error}", file=sys.stderr)
-            return 2
+            print(
+                f"Candidate failed on {row['request_id']}: {type(error).__name__}", file=sys.stderr
+            )
+            elapsed = (perf_counter() - started) * 1000
+            results.append(
+                {
+                    "request_id": row["request_id"],
+                    "norm_text": row["norm_text"],
+                    "decision": "error",
+                    "classification": {},
+                    "classification_invoked": False,
+                    "classification_ran": False,
+                    "classifier_is_stub": False,
+                    "latency_ms": elapsed,
+                    "post_latency_ms": elapsed,
+                    "classification_duration_ms": 0.0,
+                }
+            )
         if index % 100 == 0 or index == len(rows):
             print(f"[{index}/{len(rows)}] requests measured")
 

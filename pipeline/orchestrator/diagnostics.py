@@ -1,0 +1,113 @@
+"""Allow-listed route telemetry. Never export input, draft, mask map or CRM fields."""
+
+from typing import cast
+
+from pipeline.DataModels import AgentState, Complexity, Stage, TraceStatus
+from pipeline.orchestrator.policy import (
+    PERSONAL_REVIEW_PATTERN,
+    RULES,
+    escalation_rule,
+    is_individual_calculation,
+    requires_l2,
+)
+from pipeline.retrieval.verified_faq import match_card
+from pydantic import JsonValue
+
+
+def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
+    label = state.classification
+    retrieval = next((e.details for e in state.trace if e.node is Stage.RETRIEVAL), {})
+    threshold = retrieval.get("answerability_threshold")
+    first = state.retrieved_chunks[0] if state.retrieved_chunks else None
+    score = first.answerability_score if first else None
+    flags = []
+    if any(e.status is TraceStatus.ERROR for e in state.trace):
+        flags.append("node_failure")
+    for rule in RULES:
+        if rule.name == "missing_classification" and not any(
+            e.node is Stage.CLASSIFICATION for e in state.trace
+        ):
+            continue
+        if rule.decide(state) is not None:
+            flags.append(rule.name)
+    if not auto_enabled:
+        flags.append("profile_disabled")
+    if state.attachments_meta:
+        flags.append("attachment")
+    if label:
+        if label.source != "sklearn":
+            flags.append("classifier_unavailable")
+        if not state.intents and label.complexity is Complexity.COMPLEX:
+            flags.append("complex")
+        if is_individual_calculation(state.text_model) or PERSONAL_REVIEW_PATTERN.search(
+            state.text_model
+        ):
+            flags.append("personal_review")
+        elif not state.intents and requires_l2(state):
+            flags.append("requires_l2")
+    for part in state.intents:
+        if part.decision != "auto":
+            flags.append(f"intent_{part.index}_{part.decision}")
+    if state.grounding == "clarify":
+        flags.append("clarification_required")
+    guardrail = "passed" if state.reply_verified else "not_run"
+    if state.grounding == "unsupported":
+        if not first:
+            flags.append("no_source")
+        if first and first.constraints_satisfied is False:
+            flags.append("quantitative_constraints")
+        if score is not None and isinstance(threshold, (float, int)) and score < threshold:
+            flags.append("answerability")
+        elif first and first.constraints_satisfied is True and score is not None:
+            flags.append("guardrail")
+            guardrail = "rejected"
+    if state.grounding == "supported" and not state.answer:
+        flags.append("no_verified_faq")
+    if state.ticket_status == "queued":
+        flags.append("pending_delivery")
+    if state.decision == "escalated":
+        reason = escalation_rule(state)
+        if reason == "insufficient_evidence":
+            reason = next(
+                (
+                    x
+                    for x in ("no_source", "quantitative_constraints", "answerability", "guardrail")
+                    if x in flags
+                ),
+                reason,
+            )
+        if reason:
+            flags.insert(0, reason)
+    if state.reply_sent:
+        flags = []
+    elif not flags:
+        flags.append(state.decision)
+    card = match_card(state.text_raw, label)
+    return cast(
+        JsonValue,
+        {
+            "request_id": state.request_id,
+            "classification": label.model_dump(
+                mode="json", include={"category", "subcategory", "complexity", "priority", "source"}
+            )
+            if label
+            else None,
+            "category_confidence": label.confidence if label else None,
+            "crm_status": "degraded"
+            if state.crm_degraded
+            else ("available" if state.crm_context else "missing"),
+            "safety_flags": [r.value for r in state.safety.reasons] if state.safety else [],
+            "first_blocking_gate": flags[0] if flags else None,
+            "all_blocking_flags": list(dict.fromkeys(flags)),
+            "retrieval_source_id": first.chunk.chunk_id if first else None,
+            "faq_id": card.faq_id
+            if card and state.answer and card.source_chunk_id == state.answer.chunk_id
+            else None,
+            "answerability_score": score,
+            "answerability_threshold": threshold,
+            "cache_hit_type": state.cache_layer,
+            "guardrail_result": guardrail,
+            "resolution_type": state.decision,
+            "delivery_status": "sent" if state.reply_sent else state.ticket_status or "not_sent",
+        },
+    )
