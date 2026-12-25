@@ -62,7 +62,9 @@ class TraceRepository:
         with closing(connect_database(self.path)) as connection:
             row = connection.execute(
                 """
-                SELECT r.decision, t.status, s.status, j.status, t.queue, o.request_id
+                SELECT r.decision, t.status, s.status, j.status, t.queue, o.request_id,
+                       json_extract(r.trace_json, '$[#-1].details.faq_diagnostic.faq_id'),
+                       json_extract(r.trace_json, '$[#-1].details.faq_diagnostic.first_blocking_gate')
                 FROM request_traces r
                 LEFT JOIN tickets t USING(request_id)
                 LEFT JOIN sent_replies s USING(request_id)
@@ -74,22 +76,30 @@ class TraceRepository:
             ).fetchone()
         if row is None:
             return None
-        decision, ticket, delivery, job, queue, operator = row
+        decision, ticket, delivery, job, queue, operator, faq_id, gate = row
         if queue == "human_review":
+            if decision != "escalated":
+                gate = "manual_escalation"
             decision = "escalated"
         elif decision == "auto":
-            if operator or job in {"failed", "rejected"}:
-                decision = "l2"
+            if job in {"failed", "rejected"}:
+                decision, gate = "l2", f"verification_{job}"
+            elif operator:
+                decision, gate = "l2", "operator_reply"
             elif ticket == "queued":
-                decision = "pending"
+                decision, gate = "pending", "pending_delivery"
             elif ticket != "auto-resolved" or delivery != "sent":
-                decision = "l2"
+                decision, gate = "l2", "delivery_incomplete"
+            else:
+                gate = None
         return {
             "request_id": str(request_id),
             "decision": decision,
             "ticket_status": ticket,
             "delivery_status": delivery,
             "job_status": job,
+            "faq_id": faq_id,
+            "first_blocking_gate": gate,
         }
 
     def get(self, request_id: UUID) -> TraceRecord | None:

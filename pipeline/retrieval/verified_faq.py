@@ -92,9 +92,11 @@ def reviewed_excerpt(source: Chunk) -> str | None:
     return None
 
 
-def live_candidate(query: str, classification: Classification | None, source: Chunk) -> bool:
+def live_candidate(
+    query: str, classification: Classification | None, source: Chunk
+) -> FAQCard | None:
     """Only a constrained paraphrase may proceed to independent live verification."""
     question = normalize_question(query)
     core = re.sub(r"^(?:подскажите|скажите|уточните)(?:,? пожалуйста)?,? +", "", question)
     card = match_card(core, classification)
-    return bool(core != question and card and card.supports(question, source))
+    return card if core != question and card and card.supports(question, source) else None

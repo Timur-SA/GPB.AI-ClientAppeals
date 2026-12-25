@@ -258,8 +258,11 @@ class JobStore:
             and result.verified
             and chunk
             and answer
-            and result.text.strip() == answer.body
-            and live_candidate(source.question, source.classification, chunk)
+            and (card := live_candidate(source.question, source.classification, chunk))
+            # Only the exact verified quote can be rendered with the approved
+            # table separator. Never normalize or splice model-supplied facts.
+            and result.text.strip() == card.evidence
+            and answer.body == card.answer
             and check_verified_answer(
                 answer, chunk, source.classification, sensitive_values=source.sensitive_values
             ).allowed

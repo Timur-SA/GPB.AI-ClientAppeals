@@ -112,7 +112,9 @@ class FakeModels:
 class Bench:
     """Сервис с настоящим графом и базой. Поиск и классификатор заменены."""
 
-    def __init__(self, path: Path, *, complexity: Complexity = Complexity.SIMPLE) -> None:
+    def __init__(
+        self, path: Path, *, complexity: Complexity = Complexity.SIMPLE, source: Chunk | None = None
+    ) -> None:
         self.path = path
         history = SQLiteHistory(path)
         self.tickets = TicketRepository(path)
@@ -122,7 +124,7 @@ class Bench:
         sessions = Sessions(path)
         search = Mock()
         search.search_with_vector.return_value = (
-            [SearchResult(chunk=faq_chunk(), score=1, bm25_score=1, dense_score=1)],
+            [SearchResult(chunk=source or faq_chunk(), score=1, bm25_score=1, dense_score=1)],
             np.array([1.0]),
         )
         search.encoder.identity = "contract-test"
@@ -233,30 +235,24 @@ def test_faq_is_queued_generated_verified_and_sent(bench: Bench) -> None:
     assert bench.redis.xlen(RESULTS) == 0
 
 
-def test_rejected_answer_returns_to_generation_with_remark(bench: Bench) -> None:
+def test_rejected_fixed_answer_is_terminal(bench: Bench) -> None:
     state = bench.send()
+    key = UUID(state.request_id)
+    pending = bench.traces.outcome(key)
+    assert pending and pending["faq_id"] == "sbp_limits"
+    assert pending["first_blocking_gate"] == "pending_delivery"
     bench.dispatcher.step()
-    bench.work("generate", FakeLLM())  # FAQ-черновик
-    bench.work("verify", FakeLLM(bad("Потеряно условие про лимит.")))
-
-    second = FakeLLM(faq_chunk().text.split("\n\n", 2)[2].strip())
-    bench.work("generate", second)
-    assert "Потеряно условие про лимит." in second.prompts[0]
-    assert faq_chunk().text.split("\n\n", 2)[2].strip() in second.prompts[0]
-    bench.work("verify", FakeLLM(OK))
+    llm = FakeLLM(
+        bad("Потеряно условие про лимит."), faq_chunk().text.split("\n\n", 2)[2].strip(), OK
+    )
+    bench.work("generate", llm)
+    bench.work("verify", llm)
+    assert bench.redis.xlen(FAQ_GENERATE) == bench.redis.xlen(FAQ_VERIFY) == 0
     bench.dispatcher.step()
-    assert bench.ticket(state).status == "auto-resolved"
-
-
-def test_answer_rejected_twice_goes_to_operator(bench: Bench) -> None:
-    state = bench.send()
-    bench.dispatcher.step()
-    bench.work("generate", FakeLLM())  # FAQ-черновик
-    bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
-    bench.work("generate", FakeLLM("Неверный ответ."))
-    bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
-    bench.dispatcher.step()
-
+    assert len(llm.prompts) == 1
+    outcome = bench.traces.outcome(key)
+    assert outcome and outcome["faq_id"] == "sbp_limits"
+    assert outcome["first_blocking_gate"] == "verification_rejected"
     ticket = bench.ticket(state)
     assert (ticket.route, ticket.status, ticket.llm_status) == ("l2", "open", "rejected")
     assert ticket.reply is None
@@ -275,7 +271,7 @@ def test_exact_faq_question_uses_typical_answer_without_generation(bench: Bench)
     assert bench.ticket(state).reply == expected.text
 
 
-@pytest.mark.parametrize("failure", ["generate", "verify", "nonsense", "expired"])
+@pytest.mark.parametrize("failure", ["verify", "nonsense", "expired"])
 def test_llm_failure_is_fail_closed_to_l2(bench: Bench, failure: str) -> None:
     state = bench.send()
     down = [RuntimeError("down")] * 3
@@ -289,10 +285,6 @@ def test_llm_failure_is_fail_closed_to_l2(bench: Bench, failure: str) -> None:
         elif failure == "nonsense":
             bench.work("generate", FakeLLM())
             bench.work("verify", FakeLLM("Отлично!", "Отлично!", "Отлично!"))
-        else:
-            bench.work("generate", FakeLLM())
-            bench.work("verify", FakeLLM(bad("Нужна большая модель.")))
-            bench.work("generate", FakeLLM(*down))
     bench.dispatcher.step()
     ticket = bench.ticket(state)
     assert (ticket.route, ticket.status) == ("l2", "open")
@@ -465,6 +457,7 @@ def test_late_verified_result_cannot_win_before_expiry_sweep(bench: Bench):
     assert bench.ticket(state).reply is None
     outcome = bench.traces.outcome(key)
     assert outcome and outcome["decision"] == "l2"
+    assert outcome["first_blocking_gate"] == "verification_failed"
 
 
 @pytest.mark.parametrize(
@@ -489,15 +482,13 @@ def test_schema_failure_never_retries_or_sends(bench: Bench, verdict):
     assert bench.ticket(state).reply is None
 
 
-def test_summary_requires_a_new_verification_and_cannot_loop(bench: Bench):
+def test_summary_is_terminal(bench: Bench):
     state = bench.send()
     bench.dispatcher.step()
     verdict = json.dumps(json.loads(OK) | {"verdict": "summarize"})
     bench.work("generate", FakeLLM())
-    bench.work("verify", FakeLLM(verdict, "Нельзя отправлять напрямую"))
-    assert bench.redis.xlen(FAQ_GENERATE) == 1
-    bench.work("generate", FakeLLM("Повторный ответ."))
     bench.work("verify", FakeLLM(verdict))
+    assert bench.redis.xlen(FAQ_GENERATE) == 0
     bench.dispatcher.step()
     assert bench.ticket(state).status == "open"
     assert not bench.ticket(state).reply
@@ -507,14 +498,39 @@ def test_summary_requires_a_new_verification_and_cannot_loop(bench: Bench):
 @pytest.mark.parametrize("body", ["Комиссия составляет 999 рублей.", "Переводы бесплатны всегда."])
 def test_even_an_approved_invention_cannot_be_delivered(bench: Bench, body):
     state = bench.send()
-    bench.dispatcher.step()
-    bench.work("generate", FakeLLM())
-    bench.work("verify", FakeLLM(bad("Отклонено.")))
-    bench.work("generate", FakeLLM(body))
-    bench.work("verify", FakeLLM(OK))
-    bench.dispatcher.step()
+    bench.jobs.finish(
+        JobResult(request_id=UUID(state.request_id), outcome="ready", verified=True, text=body)
+    )
     assert bench.ticket(state).status == "open"
     assert not bench.ticket(state).reply
+
+
+@pytest.mark.parametrize("alter", ["exact", "altered", "failed"])
+def test_verified_fee_table_is_formatted_only_after_exact_match(tmp_path, alter):
+    source = next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "transfers-v1.0-2-1")
+    bench = Bench(tmp_path / "fee.db", source=source)
+    state = bench.send("Подскажите, какова комиссия за переводы через СБП?")
+    assert state.ticket_status == "queued"
+    bench.dispatcher.step()
+    quote = "Комиссия | 0 ₽ в пределах лимита, далее 0,5% (макс. 1 500 ₽ за перевод)"
+    assert quote in source.text
+    generator = FakeLLM(
+        RuntimeError("down")
+        if alter == "failed"
+        else quote.replace("0,5%", "0,9%")
+        if alter == "altered"
+        else quote
+    )
+    bench.work("generate", generator)
+    bench.work("verify", FakeLLM(OK))
+    bench.dispatcher.step()
+    ticket = bench.ticket(state)
+    assert len(generator.prompts) == 1
+    if alter != "exact":
+        assert ticket.status == "open" and ticket.reply is None
+    else:
+        assert ticket.status == "auto-resolved"
+        assert ticket.reply.startswith(quote.replace(" | ", " — "))
 
 
 def test_guarded_outcome_is_sent_once_and_closed(bench: Bench):
@@ -526,7 +542,9 @@ def test_guarded_outcome_is_sent_once_and_closed(bench: Bench):
     bench.dispatcher.step()
     assert not bench.jobs.finish(JobResult(request_id=key, outcome="failed"))
     outcome = bench.traces.outcome(key)
-    assert outcome and (
+    assert outcome and outcome["faq_id"] == "sbp_limits"
+    assert outcome["first_blocking_gate"] is None
+    assert (
         outcome["decision"],
         outcome["ticket_status"],
         outcome["delivery_status"],
@@ -545,15 +563,10 @@ def test_outbox_and_stream_duplicates_run_each_faq_phase_once(bench, monkeypatch
     bench.dispatcher.step()
     assert bench.redis.xlen(FAQ_GENERATE) == 2
     bench.work("generate", llm)
-    for stream, role in [
-        (FAQ_VERIFY, "verify"),
-        (FAQ_GENERATE, "generate"),
-        (FAQ_VERIFY, "verify"),
-    ]:
-        [(unused_id, fields)] = bench.redis.xrange(stream)
-        bench.redis.xadd(stream, fields)
-        bench.work(role, llm)
-    assert len(llm.prompts) == 3
+    [(unused_id, fields)] = bench.redis.xrange(FAQ_VERIFY)
+    bench.redis.xadd(FAQ_VERIFY, fields)
+    bench.work("verify", llm)
+    assert len(llm.prompts) == 1
     assert bench.redis.xlen(RESULTS) == 1
     bench.dispatcher.step()
     assert bench.ticket(state).status == "open"

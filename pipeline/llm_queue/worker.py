@@ -89,7 +89,7 @@ class Worker:
                 step = self._verify if stream == FAQ_VERIFY else self._generate
                 remaining = job.expires_at - time.time()
                 try:
-                    if remaining <= 0:
+                    if remaining <= 0 or job.faq_tried:  # obsolete replacement job
                         raise TimeoutError
                     # Claim each phase before even entering the model thread. Redis
                     # message IDs change across outbox retries. A lost worker after
@@ -143,17 +143,8 @@ class Worker:
             return RESULTS, JobResult(
                 request_id=job.request_id, outcome="ready", verified=True, text=job.draft
             )
-        # "summarize" is a rejection too. The sole replacement must pass verification.
-        if job.mode == "faq" and not job.faq_tried:
-            remark = verdict.remark or "Ответ не прошёл проверку."
-            return FAQ_GENERATE, job.model_copy(
-                update={
-                    "mode": "llm",
-                    "faq_tried": True,
-                    "remark": remark,
-                    "draft": "",
-                }
-            )
+        # A fixed source quote cannot be corrected by regenerating it.
+        # Negative verification (including summarize) is terminal.
         return RESULTS, JobResult(request_id=job.request_id, outcome="rejected")
 
     async def _draft(self, job: DraftJob) -> tuple[str, Any]:

@@ -11,7 +11,7 @@ from pipeline.orchestrator.policy import (
     is_individual_calculation,
     requires_l2,
 )
-from pipeline.retrieval.verified_faq import match_card
+from pipeline.retrieval.verified_faq import live_candidate, match_card
 from pydantic import JsonValue
 
 
@@ -62,10 +62,12 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
         elif first and first.constraints_satisfied is True and score is not None:
             flags.append("guardrail")
             guardrail = "rejected"
-    if state.grounding == "supported" and not state.answer:
-        flags.append("no_verified_faq")
-    if state.ticket_status == "queued":
+    pending = state.ticket_status == "queued"
+    if pending:
         flags.append("pending_delivery")
+        guardrail = "pending"
+    elif state.grounding == "supported" and not state.answer:
+        flags.append("no_verified_faq")
     if state.decision == "escalated":
         # Reproduce the graph's stage order. Global rules take precedence at
         # classification, while a safety block can finish before classification.
@@ -93,7 +95,11 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
         flags = []
     elif not flags:
         flags.append(state.decision)
-    card = match_card(state.text_raw, label)
+    card = (
+        live_candidate(state.text_raw, label, first.chunk)
+        if pending and first
+        else match_card(state.text_raw, label)
+    )
     return cast(
         JsonValue,
         {
@@ -112,7 +118,8 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
             "all_blocking_flags": list(dict.fromkeys(flags)),
             "retrieval_source_id": first.chunk.chunk_id if first else None,
             "faq_id": card.faq_id
-            if card and state.answer and card.source_chunk_id == state.answer.chunk_id
+            if card
+            and (pending or (state.answer and card.source_chunk_id == state.answer.chunk_id))
             else None,
             "answerability_score": score,
             "answerability_threshold": threshold,
