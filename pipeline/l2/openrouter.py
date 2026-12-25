@@ -219,9 +219,7 @@ class OpenRouterDraftGenerator:
         text = content.strip()
         if len(text) > MAX_DRAFT_CHARS:
             text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
-        logger.info(
-            "OpenRouter draft generated: model=%s chars=%d", self.config.model, len(text)
-        )
+        logger.info("OpenRouter draft generated: model=%s chars=%d", self.config.model, len(text))
         return text
 
 
