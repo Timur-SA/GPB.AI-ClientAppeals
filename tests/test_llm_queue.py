@@ -473,3 +473,46 @@ def test_guarded_outcome_is_sent_once_and_closed(bench: Bench):
     ) == ("auto", "auto-resolved", "sent")
     with closing(sqlite3.connect(bench.path)) as db:
         assert db.execute("SELECT COUNT(*) FROM sent_replies").fetchone() == (1,)
+
+
+def test_outbox_and_stream_duplicates_run_each_faq_phase_once(bench, monkeypatch):
+    state = bench.send()
+    llm = FakeLLM(bad("unsupported"), "replacement", bad("unsupported"))
+    with monkeypatch.context() as patch:
+        patch.setattr(bench.jobs, "mark_published", Mock(side_effect=OSError))
+        with pytest.raises(OSError):
+            bench.dispatcher.step()
+    bench.dispatcher.step()
+    assert bench.redis.xlen(FAQ_GENERATE) == 2
+    bench.work("generate", llm)
+    for stream, role in [
+        (FAQ_VERIFY, "verify"),
+        (FAQ_GENERATE, "generate"),
+        (FAQ_VERIFY, "verify"),
+    ]:
+        [(unused_id, fields)] = bench.redis.xrange(stream)
+        bench.redis.xadd(stream, fields)
+        bench.work(role, llm)
+    assert len(llm.prompts) == 3
+    assert bench.redis.xlen(RESULTS) == 1
+    bench.dispatcher.step()
+    assert bench.ticket(state).status == "open"
+
+
+def test_lost_worker_after_model_call_fails_closed_without_replay(bench, monkeypatch):
+    state = bench.send()
+    bench.dispatcher.step()
+    bench.work("generate", FakeLLM())
+    llm = FakeLLM(OK)
+    with monkeypatch.context() as patch:
+        patch.setattr(fakeredis.FakeAsyncRedis, "pipeline", Mock(side_effect=RedisDown))
+        with pytest.raises(RedisDown):
+            bench.work("verify", llm)
+    monkeypatch.setattr("pipeline.llm_queue.worker.ABANDONED_MS", 0)
+    bench.work("verify", llm)
+    assert len(llm.prompts) == 1
+    assert bench.redis.xlen(RESULTS) == 0
+    bench.age(46)
+    bench.dispatcher.step()
+    assert bench.ticket(state).status == "open"
+    assert bench.ticket(state).reply is None

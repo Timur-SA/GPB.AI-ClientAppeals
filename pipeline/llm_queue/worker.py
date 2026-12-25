@@ -91,8 +91,17 @@ class Worker:
                 try:
                     if remaining <= 0:
                         raise TimeoutError
+                    # Claim each phase before even entering the model thread. Redis
+                    # message IDs change across outbox retries. A lost worker after
+                    # a claim must time out to L2, never repeat a paid call.
+                    phase = f"{stream}:{job.request_id}:{int(job.faq_tried)}"
                     async with asyncio.timeout(remaining):
-                        target, message = await step(job)
+                        if await self.redis.set(
+                            f"faq:started:{phase}", "1", nx=True, px=int(remaining * 1000) + 1000
+                        ):
+                            target, message = await step(job)
+                        else:
+                            target, message = None, None
                 except TimeoutError:
                     target, message = (
                         RESULTS,
