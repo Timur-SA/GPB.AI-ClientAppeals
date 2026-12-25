@@ -11,6 +11,7 @@ from pipeline.DataModels import (
     AgentState,
     Classification,
     ClientSegment,
+    IntentResult,
     SafetyVerdict,
     Stage,
     TraceEvent,
@@ -49,6 +50,7 @@ class Checkpoint(BaseModel):
     cache_hit: bool = False
     cache_layer: str | None = None
     retrieved_chunks: list[SearchResult] = Field(default_factory=list)
+    intents: list[IntentResult] = Field(default_factory=list)
 
     @classmethod
     def capture(cls, state: AgentState, next_stage: Stage | None) -> Checkpoint:
@@ -78,6 +80,7 @@ class Checkpoint(BaseModel):
             cache_hit=state.cache_hit,
             cache_layer=state.cache_layer,
             retrieved_chunks=state.retrieved_chunks,
+            intents=state.intents,
         )
 
 

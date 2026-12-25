@@ -72,6 +72,7 @@ class IntakeService:
             # Повторяем проверку до продолжения незавершённых вычислений.
             if checkpoint is not None and checkpoint.next_stage in {
                 Stage.CLASSIFICATION,
+                Stage.MULTI_INTENT,
                 Stage.RETRIEVAL,
                 Stage.AUTO,
                 Stage.L2,
@@ -87,6 +88,7 @@ class IntakeService:
                         "clarification": None,
                         "evidence_excerpt": None,
                         "retrieved_chunks": [],
+                        "intents": [],
                         "trace": [
                             event
                             for event in state.trace

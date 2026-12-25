@@ -11,12 +11,14 @@ from pipeline.DataModels import (
     Complexity,
     EscalationReason,
     Priority,
+    ResolutionType,
     Stage,
     TraceStatus,
 )
 from pipeline.l2.briefing import has_reviewed_scenario
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
+from pipeline.orchestrator.splitting import RuleSplitter, Splitter
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -330,8 +332,43 @@ def auto_answer_ready(state: AgentState) -> bool:
     )
 
 
+GLOBAL_RULE_NAMES = frozenset(
+    {
+        "intake_degraded",
+        "safety_gate",
+        "missing_classification",
+        "vip_segment",
+        "crm_unavailable",
+    }
+)
+
+
+def global_escalation_cause(state: AgentState) -> EscalationReason | None:
+    """Клиентские проверки, которые эскалируют обращение целиком до декомпозиции."""
+    for rule in RULES:
+        if rule.name not in GLOBAL_RULE_NAMES:
+            continue
+        reason = rule.decide(state)
+        if reason is not None:
+            if rule.name == "invalid_taxonomy" and (amount := _large_amount(state)) is not None:
+                return amount
+            return reason
+    return None
+
+
+def is_multi_intent_request(state: AgentState, splitter: Splitter | None = None) -> bool:
+    if not state.text_model.strip():
+        return False
+    return (splitter or RuleSplitter()).split(state.text_model).is_multi
+
+
 def resolve(
-    state: AgentState, *, retrieval_enabled: bool = False, auto_enabled: bool = True
+    state: AgentState,
+    *,
+    retrieval_enabled: bool = False,
+    auto_enabled: bool = True,
+    clarify_enabled: bool = False,
+    splitter: Splitter | None = None,
 ) -> Stage:
     if state.stage is Stage.INTAKE:
         return Stage.CRM
@@ -341,6 +378,32 @@ def resolve(
         if state.safety is not None and state.safety.blocks:
             return Stage.ESCALATED
         return Stage.CLASSIFICATION
+
+    if state.stage is Stage.CLASSIFICATION:
+        if global_escalation_cause(state) is not None:
+            return Stage.ESCALATED
+        if (
+            retrieval_enabled
+            and splitter is not None
+            and state.classification is not None
+            and is_multi_intent_request(state, splitter)
+        ):
+            return Stage.MULTI_INTENT
+
+    if state.stage is Stage.MULTI_INTENT:
+        if not state.intents:
+            return Stage.L2
+        if any(i.decision == ResolutionType.ESCALATED.value for i in state.intents):
+            return Stage.ESCALATED
+        if escalation_cause(state) is not None:
+            return Stage.ESCALATED
+        if any(i.decision == ResolutionType.L2.value for i in state.intents):
+            return Stage.L2
+        if any(i.decision == ResolutionType.CLARIFY.value for i in state.intents):
+            return Stage.CLARIFY if clarify_enabled else Stage.L2
+        if all(i.decision == ResolutionType.AUTO.value for i in state.intents):
+            return Stage.AUTO if auto_enabled else Stage.L2
+        return Stage.L2
 
     if escalation_cause(state) is not None:
         return Stage.ESCALATED
