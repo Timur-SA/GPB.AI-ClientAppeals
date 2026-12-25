@@ -75,7 +75,7 @@ $env:AGENT_DB_PATH = "data/local-demo.sqlite3"
 
 ```powershell
 $env:AGENT_API_URL = "http://127.0.0.1:8000/v1/messages"
-.venv\Scripts\python.exe -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+.venv\Scripts\python.exe -m streamlit run frontend/cabinet.py --server.address 127.0.0.1 --server.port 8501
 ```
 
 На Linux/macOS создайте окружение `python3.14 -m venv .venv`, используйте
@@ -131,7 +131,7 @@ python -m unittest discover -s frontend/tests -v
 ## API
 
 Основная точка входа — `pipeline/agent_intake/main.py:app`;
-интерфейс — `frontend/app.py`, пакетный клиент — `scripts/run_dataset_batch.py`.
+сайт со входом для оператора и клиента — `frontend/cabinet.py`, прежняя форма обращения — `frontend/app.py`, пакетный клиент — `scripts/run_dataset_batch.py`.
 
 | Метод и путь | Назначение |
 | --- | --- |
@@ -144,6 +144,8 @@ python -m unittest discover -s frontend/tests -v
 | `GET /v1/tickets/{request_id}` | Тикет по обращению |
 | `POST /v1/tickets` | Идемпотентное создание тикета |
 | `POST /v1/tickets/{request_id}/route`, `POST /v1/tickets/{request_id}/escalate` | Маршрутизация и передача человеку |
+| `POST /v1/tickets/{request_id}/reply` | Ответ оператора: сохраняется локально, тикет закрывается |
+| `GET /v1/operator/tickets`, `GET /v1/operator/stats` | Очередь с архивом и метрики кабинета оператора |
 | `GET /v1/crm/{client_id}` | Контекст mock-CRM |
 | `GET /v1/documents/{key}?version=1.0` | Семь учебных HTML-документов |
 

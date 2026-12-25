@@ -232,7 +232,9 @@ class TicketRepository:
             cursor = connection.execute(
                 """
                 UPDATE tickets SET queue = 'human_review', escalation_reason = ?, priority = ?,
-                    entities_json = ?, summary = ?, draft = ? WHERE request_id = ?
+                    entities_json = ?, summary = ?, draft = ?,
+                    status = CASE WHEN status = 'auto-resolved' THEN 'open' ELSE status END
+                WHERE request_id = ?
                 """,
                 (
                     request.reason,
