@@ -40,6 +40,8 @@ class IntakeService:
         batch_profile: CRMClientContext | None = None,
         inline: bool = False,
     ) -> AgentState:
+        if batch_profile is not None and not inline:
+            raise ValueError("Trusted batch profiles require inline processing")
         if batch_profile is not None and batch_profile.client_id != message.client_id:
             raise ValueError("Batch profile belongs to a different client")
         request_id = message.request_id or uuid4()
@@ -65,7 +67,8 @@ class IntakeService:
         canonical = message.model_copy(update={"request_id": request_id})
         fingerprint_data = canonical.model_dump_json()
         # A queued live result must never be replayed as a completed inline response.
-        if inline:
+        # Trusted batches already have a distinct, backward-compatible fingerprint.
+        if inline and batch_profile is None:
             fingerprint_data += "\ninline"
         if batch_profile is not None:
             fingerprint_data += "\n" + batch_profile.model_dump_json()

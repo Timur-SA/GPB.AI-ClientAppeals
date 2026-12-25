@@ -137,20 +137,9 @@ def create_app(
         reranker = EnglishRussianMiniLMReranker()
         answerability = create_answerability(retrieval.encoder)
     retrieval_version = os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0")
-    l2_draft_generator = draft_generator_from_env()
-    # Без REDIS_URL всё работает как раньше: запрос ждёт нейросеть.
+    # Only workers need provider credentials in queue mode.
     redis_url = os.environ.get("REDIS_URL", "").strip()
-    if redis_url:
-        from pipeline.llm_queue.models import ModelSettings
-
-        try:
-            model_settings = ModelSettings.from_env()
-        except ValueError as error:
-            raise ValueError(
-                "Очередям REDIS_URL нужны модели OpenRouter: OPENROUTER_API_KEY, "
-                "OPENROUTER_BASE_URL, SUMMARY_MODEL и GENERATION_MODELS"
-            ) from error
-        model_settings.warn_if_decision_is_unusual()
+    l2_draft_generator = None if redis_url else draft_generator_from_env()
     jobs = JobStore(database_path)
     dispatcher = None
     if redis_url:
