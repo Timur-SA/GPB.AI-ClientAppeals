@@ -1,6 +1,7 @@
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from hmac import compare_digest
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -196,6 +197,17 @@ def create_app(
     app.state.intake_service = service
     app.state.ticket_repository = tickets
     app.state.trace_repository = traces
+    operator_token = os.environ.get("AGENT_OPERATOR_TOKEN", "").strip()
+
+    def can_read_draft(request: Request) -> bool:
+        supplied = request.headers.get("Authorization", "")
+        return bool(
+            operator_token
+            and compare_digest(supplied.encode(), f"Bearer {operator_token}".encode())
+        )
+
+    def ticket_response(ticket: TicketRecord, request: Request) -> TicketRecord:
+        return ticket if can_read_draft(request) else ticket.model_copy(update={"draft": ""})
 
     @app.get("/healthz", include_in_schema=False)
     def healthcheck() -> dict[str, str | bool | None]:
@@ -354,11 +366,11 @@ def create_app(
         response_model=TicketRecord,
         summary="Создать тикет идемпотентно по request_id",
     )
-    def create_ticket(payload: TicketCreate, response: Response) -> TicketRecord:
+    def create_ticket(payload: TicketCreate, response: Response, request: Request) -> TicketRecord:
         with sessions.lock(payload.request_id):
             result = ticket_tools.create_ticket.invoke(payload.model_dump(mode="python"))
         response.status_code = status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
-        return TicketRecord(**result.model_dump(exclude={"created"}))
+        return ticket_response(TicketRecord(**result.model_dump(exclude={"created"})), request)
 
     @app.post(
         "/v1/tickets/{request_id}/route",
@@ -366,10 +378,15 @@ def create_app(
         summary="Направить тикет в продуктовую очередь",
         responses={404: {"model": ErrorResponse, "description": "Тикет не найден"}},
     )
-    def route_ticket(request_id: UUID, payload: RouteTicketRequest) -> TicketRecord:
+    def route_ticket(
+        request_id: UUID, payload: RouteTicketRequest, request: Request
+    ) -> TicketRecord:
         try:
-            return ticket_tools.route_ticket.invoke(
-                {"request_id": request_id, "product": payload.product}
+            return ticket_response(
+                ticket_tools.route_ticket.invoke(
+                    {"request_id": request_id, "product": payload.product}
+                ),
+                request,
             )
         except TicketNotFound as error:
             raise HTTPException(status_code=404, detail="Ticket not found") from error
@@ -380,10 +397,15 @@ def create_app(
         summary="Передать тикет специалисту с причиной эскалации",
         responses={404: {"model": ErrorResponse, "description": "Тикет не найден"}},
     )
-    def escalate_ticket(request_id: UUID, payload: EscalateTicketRequest) -> TicketRecord:
+    def escalate_ticket(
+        request_id: UUID, payload: EscalateTicketRequest, request: Request
+    ) -> TicketRecord:
         try:
-            return ticket_tools.escalate_to_human.invoke(
-                {"request_id": request_id, **payload.model_dump(mode="python")}
+            return ticket_response(
+                ticket_tools.escalate_to_human.invoke(
+                    {"request_id": request_id, **payload.model_dump(mode="python")}
+                ),
+                request,
             )
         except TicketNotFound as error:
             raise HTTPException(status_code=404, detail="Ticket not found") from error
@@ -394,9 +416,9 @@ def create_app(
         summary="Получить тикет по request_id",
         responses={404: {"model": ErrorResponse, "description": "Тикет не найден"}},
     )
-    def get_ticket(request_id: UUID) -> TicketRecord:
+    def get_ticket(request_id: UUID, request: Request) -> TicketRecord:
         try:
-            return tickets.get(request_id)
+            return ticket_response(tickets.get(request_id), request)
         except TicketNotFound as error:
             raise HTTPException(status_code=404, detail="Ticket not found") from error
 
@@ -409,22 +431,30 @@ def create_app(
             409: {"model": ErrorResponse, "description": "На тикет уже ответили"},
         },
     )
-    def reply_ticket(request_id: UUID, payload: OperatorReplyRequest) -> TicketRecord:
+    def reply_ticket(
+        request_id: UUID, payload: OperatorReplyRequest, request: Request
+    ) -> TicketRecord:
         try:
             desk.reply(request_id, payload.text)
         except TicketNotFound as error:
             raise HTTPException(status_code=404, detail="Ticket not found") from error
         except ReplyConflict as error:
             raise HTTPException(status_code=409, detail="Ticket is already answered") from error
-        return tickets.get(request_id)
+        return ticket_response(tickets.get(request_id), request)
 
     @app.get(
         "/v1/operator/tickets",
         response_model=OperatorTickets,
         summary="Очередь обращений для кабинета оператора",
     )
-    def operator_tickets(limit: Annotated[int, Query(ge=1, le=1000)] = 300) -> OperatorTickets:
-        return desk.tickets(limit)
+    def operator_tickets(
+        request: Request, limit: Annotated[int, Query(ge=1, le=1000)] = 300
+    ) -> OperatorTickets:
+        result = desk.tickets(limit)
+        if not can_read_draft(request):
+            for ticket in result.tickets:
+                ticket.draft = ""
+        return result
 
     @app.get(
         "/v1/operator/stats",

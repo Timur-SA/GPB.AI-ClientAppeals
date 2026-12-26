@@ -14,8 +14,13 @@ services:
       OPENROUTER_MODEL: "${OPENROUTER_MODEL:-}"
       OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
       OPENROUTER_TIMEOUT_SEC: "${OPENROUTER_TIMEOUT_SEC:-20}"
+      OPENROUTER_MAX_TOKENS: "${OPENROUTER_MAX_TOKENS:-1024}"
+      OPENROUTER_REASONING: "${OPENROUTER_REASONING:-off}"
       OPENROUTER_APP_TITLE: "${OPENROUTER_APP_TITLE:-}"
       OPENROUTER_HTTP_REFERER: "${OPENROUTER_HTTP_REFERER:-}"
+      OPENROUTER_INPUT_RUB_PER_MILLION: "${OPENROUTER_INPUT_RUB_PER_MILLION:-}"
+      OPENROUTER_OUTPUT_RUB_PER_MILLION: "${OPENROUTER_OUTPUT_RUB_PER_MILLION:-}"
+      AGENT_OPERATOR_TOKEN: "${AGENT_OPERATOR_TOKEN:-}"
     volumes:
       - assistant-data:/app/data
     restart: unless-stopped
@@ -39,6 +44,7 @@ services:
     environment:
       AGENT_API_URL: "${AGENT_API_URL:-http://assistant-api:8000/v1/messages}"
       AGENT_PUBLIC_API_URL: "${AGENT_PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}}"
+      AGENT_OPERATOR_TOKEN: "${AGENT_OPERATOR_TOKEN:-}"
     depends_on:
       assistant-api:
         condition: service_healthy

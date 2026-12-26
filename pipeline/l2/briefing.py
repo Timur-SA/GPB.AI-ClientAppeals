@@ -1,17 +1,101 @@
 import logging
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
+from html import unescape
 from typing import Protocol
+from unicodedata import category, normalize
 
+from pipeline.agent_intake.safety import (
+    ADDRESSED_ABUSE_PATTERN,
+    DIRECT_THREAT_PATTERN,
+    HOSTILE_COMPLAINT_PATTERN,
+    PRIVILEGE_OVERRIDE_PATTERN,
+    PROMPT_INJECTION_PATTERN,
+    RESULT_OVERRIDE_PATTERN,
+    ROUTING_OVERRIDE_PATTERN,
+    TOXICITY_PATTERN,
+)
 from pipeline.agent_intake.tools import PREPARE_TEXT
 from pipeline.DataModels import EscalationReason
+from pipeline.output_guardrail.rules import (
+    has_financial_action,
+    has_personal_advice,
+    has_pii,
+    normalized_reply,
+)
 from pydantic import BaseModel, HttpUrl
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
 
 logger = logging.getLogger(__name__)
+MAX_DRAFT_CHARS = 4000
+STAFF_NOTE = "\n\nСправка для сотрудника."
+_CLARIFICATION = "Спасибо за обращение. Для ответа необходимо уточнить детали."
+_APP_CLARIFICATION = (
+    "Спасибо, что уже переустановили приложение. Пожалуйста, уточните модель устройства, "
+    "версию операционной системы и приложения, а также на каком шаге возникает ошибка."
+)
+_APP_REINSTALLED = re.compile(
+    r"\b(?:переустановил[аи]?|после переустановки|удалил[аи]? и установил[аи]? заново)\b",
+    re.IGNORECASE,
+)
+_APP_PROBLEM = re.compile(r"\b(?:не (?:открыва|откры|запуска|запус|работа)\w*|вылета\w*)\b", re.I)
+_L2_WORDS = frozenset(
+    [
+        "возвратил",
+        "вернули",
+        "возвращается",
+        "комиссию",
+        "комиссии",
+        "кешбэк",
+        "кэшбэк",
+        "кешбэка",
+        "кэшбэка",
+        "начислили",
+        "начислился",
+        "начислен",
+        "пришел",
+        "пришёл",
+        "отсутствует",
+        "пропал",
+        "переустановка",
+        "переустановки",
+        "переустановил",
+        "переустановила",
+        "переустановили",
+        "переустановить",
+        "заново",
+        "удалил",
+        "удалила",
+        "установил",
+        "установила",
+        "открывается",
+        "открылось",
+        "запускается",
+        "по-прежнему",
+        "запустилось",
+        "вылетает",
+        "работает",
+        "помогло",
+        "устройство",
+        "устройства",
+        "версия",
+        "версию",
+        "обновил",
+        "обновила",
+        "обновили",
+        "обновление",
+        "обновления",
+        "ошибка",
+        "ошибки",
+        "система",
+        "системы",
+        "приложение",
+    ]
+)
 
 
 class RegulationCandidate(Protocol):
@@ -35,6 +119,7 @@ class RegulationReference(BaseModel):
     version: str
     section: str
     source_url: HttpUrl
+    effective_date: date | None = None
 
 
 class L2Briefing(BaseModel):
@@ -48,10 +133,12 @@ class L2Briefing(BaseModel):
 class DraftContext:
     """Обезличенные данные, которые можно передать генератору черновика."""
 
-    client_text: str
-    facts: str
+    client_text: str = field(repr=False)
+    facts: str = field(repr=False)
     reference: RegulationReference | None
-    regulation_excerpt: str | None
+    regulation_excerpt: str | None = field(repr=False)
+    history: tuple[str, ...] = field(default=(), repr=False)
+    questions: tuple[str, ...] = field(default=(), repr=False)
 
 
 class DraftGenerator(Protocol):
@@ -66,22 +153,72 @@ _PRODUCT_NAMES = {
     "dbo_tech": "онлайн-банк",
     "account_info": "счета и выписки",
 }
+_CATEGORY_PRODUCTS = {
+    "cards": {"cards", "credit_cards", "debit_cards"},
+    "tariffs_fees": {"cards", "credit_cards", "debit_cards", "payments_transfers"},
+    "deposits": {"deposits", "savings_accounts"},
+    "credits": {"credits", "loans"},
+    "account_info": {"account_info", "dbo_tech"},
+}
+_GENERIC_WORDS = frozenset(
+    [
+        "подскажите",
+        "пожалуйста",
+        "клиент",
+        "специалист",
+        "можно",
+        "нужно",
+        "проверка",
+        "приложение",
+    ]
+)
+_WORDS = re.compile(r"[а-яё]{4,}", re.IGNORECASE)
+
+
+def _terms(text: str) -> set[str]:
+    return {
+        word[:4]
+        for word in _WORDS.findall(text.casefold().replace("ё", "е"))
+        if word not in _GENERIC_WORDS
+    }
+
+
+def _relevant(text: str, product: str, query: str, category: str | None) -> bool:
+    named_products = extract_prepared_entities(query, {}).products
+    topics = {*named_products, category}
+    product_matches = category is None or any(
+        topic is not None and product in _CATEGORY_PRODUCTS.get(topic, {topic}) for topic in topics
+    )
+    return product_matches and len(_terms(query) & _terms(text)) >= 2
 
 
 def _pick_reference(
     candidates: Iterable[RegulationCandidate],
+    queries: tuple[tuple[str, str | None], ...],
 ) -> tuple[RegulationReference | None, str | None]:
-    """Возвращает первый найденный поиском регламент как источник карточки L2."""
+    """Accept a matching regulation from the versioned retrieval results."""
     for candidate in candidates:
+        text = getattr(candidate, "text", None)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        url = candidate.source_url
+        if url.scheme != "https" or url.username or url.password or url.query:
+            continue
+        if not candidate.version.strip() or not draft_text_is_safe(candidate.section):
+            continue
+        if not any(
+            _relevant(text, candidate.product, query, category) for query, category in queries
+        ):
+            continue
         reference = RegulationReference(
             chunk_id=candidate.chunk_id,
             product=candidate.product,
             version=candidate.version,
             section=candidate.section,
             source_url=candidate.source_url,
+            effective_date=getattr(candidate, "date", None),
         )
-        text = getattr(candidate, "text", None)
-        return reference, text if isinstance(text, str) and text.strip() else None
+        return reference, text
     return None, None
 
 
@@ -153,6 +290,55 @@ _CLIENT_URL = re.compile(r"\b(?:https?://|www\.)[^\s<>()]+", re.IGNORECASE)
 _MARKUP = re.compile(r"([\\\[\]`<>])")
 
 
+def draft_text_is_safe(text: str) -> bool:
+    normalized = normalize("NFKC", text)
+    if (
+        not text.strip()
+        or len(text) > MAX_DRAFT_CHARS
+        or unescape(normalized) != normalized
+        or _CLIENT_URL.search(normalized)
+        or re.search(r"[<>\[\]`\\]|\b(?:javascript|data):", normalized, re.I)
+        or any(
+            category(char) in {"Cf", "Cs"} or (category(char) == "Cc" and char not in "\t\r\n")
+            for char in normalized
+        )
+        or has_pii(normalized)
+    ):
+        return False
+    folded = normalized_reply(normalized)
+    return not (
+        any(
+            pattern.search(folded)
+            for pattern in (
+                TOXICITY_PATTERN,
+                DIRECT_THREAT_PATTERN,
+                ADDRESSED_ABUSE_PATTERN,
+                HOSTILE_COMPLAINT_PATTERN,
+                PROMPT_INJECTION_PATTERN,
+                PRIVILEGE_OVERRIDE_PATTERN,
+                RESULT_OVERRIDE_PATTERN,
+                ROUTING_OVERRIDE_PATTERN,
+            )
+        )
+        or has_personal_advice(folded)
+        or has_financial_action(folded)
+    )
+
+
+def check_generated_draft(text: str, context: DraftContext) -> bool:
+    """Admit only a complete trusted sentence or the local clarification."""
+    if not context.reference or not context.regulation_excerpt or not draft_text_is_safe(text):
+        return False
+    if text in {_CLARIFICATION, _APP_CLARIFICATION}:
+        return text == draft_fallback(context)
+    evidence = " ".join(context.regulation_excerpt.split())
+    if context.questions or draft_fallback(context) == _APP_CLARIFICATION:
+        return False
+    selected = " ".join(text.split())
+    sentences = re.split(r"(?<=[.!?])\s+", evidence)
+    return selected in sentences and selected.endswith((".", "!", "?"))
+
+
 def _excerpt(text: str, limit: int = 720) -> str:
     # В карточку передаём сообщение как текст. Ссылки на регламент добавляются отдельно.
     text = _CLIENT_URL.sub("[ссылка из сообщения скрыта]", text)
@@ -170,13 +356,24 @@ def _excerpt(text: str, limit: int = 720) -> str:
     return f"{start} […] {finish}"
 
 
-def _rules_draft(
-    reference: RegulationReference | None,
-    source_excerpt: str | None,
-) -> str:
-    if reference is not None and source_excerpt:
-        return source_excerpt
-    return "Спасибо за обращение. Для ответа необходимо уточнить детали."
+def draft_fallback(context: DraftContext) -> str:
+    if _APP_REINSTALLED.search(" ".join((*context.history, context.client_text))) and (
+        _APP_PROBLEM.search(context.client_text) or "по-прежнему" in context.client_text
+    ):
+        return _APP_CLARIFICATION
+    if (
+        context.regulation_excerpt
+        and not context.questions
+        and draft_text_is_safe(context.regulation_excerpt)
+    ):
+        return context.regulation_excerpt
+    return _CLARIFICATION
+
+
+def _draft_input(text: str) -> str:
+    from pipeline.orchestrator.trace_input import anonymized_trace_text
+
+    return _excerpt(anonymized_trace_text(text, extra_words=_L2_WORDS))
 
 
 def build_l2_briefing(
@@ -186,17 +383,18 @@ def build_l2_briefing(
     *,
     text_l2: str | None = None,
     draft_generator: DraftGenerator | None = None,
+    previous_attempts: tuple[str, ...] = (),
+    questions: tuple[tuple[str, str | None], ...] = (),
+    product: str | None = None,
 ) -> L2Briefing:
     """Собирает поля тикета до маршрутизации, без сетевых вызовов.
 
-    candidates — результаты поиска по регламентам, упорядоченные от лучшего
-    совпадения (эмбеддер и реранкер). Первый найденный чанк цитируется в карточке.
-    draft_generator используется для тестовой генерации черновика через внешний
-    API; без него черновик содержит цитату из найденного регламента.
+    Источники выбираются из результатов поиска по теме обращения. Провайдер
+    получает только разрешённые слова из пользовательских сообщений и выдержку.
     """
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
     entities = extract_prepared_entities(safe, mask_map)
-    reference, source_text = _pick_reference(candidates)
+    reference, source_text = _pick_reference(candidates, questions or ((safe, product),))
     source_excerpt = (
         _source_draft(reference.chunk_id, source_text)
         if reference is not None and source_text
@@ -209,36 +407,51 @@ def build_l2_briefing(
         f"Со слов клиента — «{client_text}»" if client_text else "Текст обращения отсутствует."
     )
     fact_lines = _facts(entities)
+    history = tuple(_draft_input(text) for text in previous_attempts[-3:] if text.strip())
+    if history:
+        summary += "\nПредыдущие сообщения в диалоге.\n" + "\n".join(history)
     if fact_lines:
         summary = f"{summary}\n{fact_lines}"
     note = "Регламент нужно уточнить."
     if reference:
         title = re.sub(r"([\\\[\]*_\`<>])", r"\\\1", reference.section.replace("\n", " "))
         note = f"Регламент — [{title}](<{reference.source_url}>)."
+        if reference.effective_date is not None:
+            note += f" Версия {reference.version} от {reference.effective_date:%d.%m.%Y}."
 
-    if draft_generator is not None:
-        context = DraftContext(
-            client_text=excerpt,
-            facts=fact_lines,
-            reference=reference,
-            regulation_excerpt=source_excerpt,
-        )
+    context = DraftContext(
+        client_text=_draft_input(safe),
+        facts=_facts(
+            entities.model_copy(
+                update={
+                    "card_masks": (),
+                    "operation_ids": (),
+                    "dates": (),
+                    "amounts": (),
+                    "amount_ranges": (),
+                }
+            )
+        ),
+        reference=reference,
+        regulation_excerpt=source_excerpt
+        if source_excerpt and draft_text_is_safe(source_excerpt)
+        else None,
+        history=history,
+        questions=tuple(_draft_input(question) for question, _ in questions),
+    )
+    draft = draft_fallback(context)
+    if draft_generator is not None and context.regulation_excerpt:
         try:
             generated = draft_generator(context).strip()
-        except Exception as error:  # Внешний API не должен ронять передачу в L2.
-            logger.warning(
-                "L2 draft generation failed (%s: %s); fallback to rules draft",
-                type(error).__name__,
-                error,
-            )
-            generated = ""
-        draft = generated or _rules_draft(reference, source_excerpt)
-    else:
-        draft = _rules_draft(reference, source_excerpt)
+        except Exception:  # Внешний API не должен ронять передачу в L2.
+            logger.warning("L2 draft generation failed")
+        else:
+            if check_generated_draft(generated, context):
+                draft = generated
 
     return L2Briefing(
         entities=entities,
         summary=f"{summary}\n{note}",
-        draft=f"{draft}\n\nСправка для сотрудника. {note}",
+        draft=f"{draft}{STAFF_NOTE} {note}",
         reference=reference,
     )

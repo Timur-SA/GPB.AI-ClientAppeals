@@ -94,7 +94,7 @@ def test_sensitive_values_and_internal_tags_never_appear_in_briefing() -> None:
 
 def test_customer_example_uses_real_mask_and_cautious_description() -> None:
     result = build_l2_briefing(
-        "12 декабря отправил 3 500 ₽ с карты **** 1234. Деньги списали, получатель их не увидел.",
+        "Перевод не дошёл. 12 декабря отправил 3 500 ₽ с карты **** 1234. Деньги списали, получатель их не увидел.",
         {},
         [Chunk()],
     )
@@ -201,7 +201,7 @@ def test_currencyless_money_remains_currencyless_and_dates_unchanged() -> None:
     assert money.currency is None
     assert result.entities.dates == ("12 декабря",)
     assert "валюта не указана" in result.summary
-    assert result.reference
+    assert result.reference is None
 
 
 def test_prepared_operator_text_is_reused_and_tag_is_replaced_only_with_mask() -> None:

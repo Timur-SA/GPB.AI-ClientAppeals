@@ -15,6 +15,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import process_time
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from exp.classification_baseline import build_pipeline, build_train
@@ -194,7 +195,10 @@ def run_flow(flow):
         response.raise_for_status()
         return response.json()
 
-    with TemporaryDirectory(prefix="sprint4-benchmark-") as temp:
+    with (
+        TemporaryDirectory(prefix="sprint4-benchmark-") as temp,
+        patch.dict(os.environ, {"L2_DRAFT_PROVIDER": "rules", "REDIS_URL": ""}),
+    ):
         os.environ["AGENT_DB_PATH"] = str(Path(temp) / "agent.sqlite3")
         from pipeline.agent_intake.main import app
 

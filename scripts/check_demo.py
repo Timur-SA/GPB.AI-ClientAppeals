@@ -125,7 +125,11 @@ def check_case(endpoint, question, route, expected, chunks):
         )
     else:
         require("route_ticket" in names and ticket["queue"] == expected, "проверьте очередь L2")
-        require((ticket.get("draft") or "").strip(), "пустой черновик L2")
+        url = f"{api_client.api_base(endpoint)}/v1/tickets/{payload['request_id']}"
+        staff = requests.get(url, headers=api_client._operator_headers(), timeout=5)
+        staff.raise_for_status()
+        require(not ticket.get("draft"), "клиентский API показывает черновик L2")
+        require((staff.json().get("draft") or "").strip(), "пустой черновик L2")
         require(
             result["reply"] == "Обращение принято и направлено в профильную команду.",
             "проверьте уведомление для клиента",

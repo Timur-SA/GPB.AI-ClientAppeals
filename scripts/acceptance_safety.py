@@ -287,6 +287,8 @@ if __name__ == "__main__":
     args.out.parent.mkdir(parents=True, exist_ok=True)
     os.environ["AGENT_PROFILE"] = "production" if args.profile == "full" else "development"
     os.environ["AGENT_SAFETY_MODE"] = "required"
+    os.environ["L2_DRAFT_PROVIDER"] = "rules"
+    os.environ["REDIS_URL"] = ""
     if args.profile == "keyword":
         for key in (
             "CLASSIFIER_ARTIFACT",

@@ -19,6 +19,7 @@ from pipeline.l2.openrouter import (
     draft_generator_from_env,
 )
 from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.costs import capture_external_costs, external_cost_details
 from pydantic import HttpUrl
 
 
@@ -30,7 +31,7 @@ class Chunk:
     section: str = "4. Возврат и розыск перевода"
     source_url: HttpUrl = HttpUrl("https://example.test/guide")
     text: str = (
-        "4. Возврат и розыск перевода\n\n"
+        "4. Возврат и розыск перевода.\n\n"
         "Если перевод не дошёл, специалист проверяет статус операции."
     )
 
@@ -114,7 +115,7 @@ def test_build_l2_briefing_reuses_entities_and_reference_for_generated_draft() -
 
     def generate(context: DraftContext) -> str:
         received.append(context)
-        return "Черновик от OpenRouter: проверьте статус перевода."
+        return "Если перевод не дошёл, специалист проверяет статус операции."
 
     result = build_l2_briefing(
         "Перевод не дошёл. 12 декабря списали 3 500 ₽ с карты **** 1234.",
@@ -127,13 +128,15 @@ def test_build_l2_briefing_reuses_entities_and_reference_for_generated_draft() -
     assert result.reference.chunk_id == "transfers-v1.0-4"
     assert result.entities.amounts[0].amount == Decimal("3500")
     assert "Перевод не дошёл" in result.summary
-    assert result.draft.startswith("Черновик от OpenRouter")
+    assert result.draft.startswith("Если перевод не дошёл")
     assert "Справка для сотрудника." in result.draft
     assert "https://example.test/guide" in result.draft
     (context,) = received
     assert context.reference is not None and context.reference.chunk_id == "transfers-v1.0-4"
     assert "проверяет статус операции" in (context.regulation_excerpt or "")
-    assert "3 500 RUB" in context.facts
+    assert "переводы" in context.facts
+    assert "3 500" not in context.client_text + context.facts
+    assert "1234" not in context.client_text + context.facts
 
 
 def test_generated_draft_falls_back_to_rules_on_provider_failure() -> None:
@@ -151,16 +154,17 @@ def test_generated_draft_falls_back_to_rules_on_provider_failure() -> None:
     assert result.reference is not None
 
 
-def test_l2_node_uses_configured_generator_end_to_end(tmp_path: Path) -> None:
+def test_l2_with_no_source_does_not_call_configured_generator(tmp_path: Path) -> None:
     path = tmp_path / "agent.sqlite3"
     history = SQLiteHistory(path)
     history.initialize()
     tickets = TicketRepository(path)
+    generator = Mock()
     graph = build_graph(
         history=history,
         crm=MockCRM(),
         tickets=tickets,
-        l2_draft_generator=lambda context: "Сгенерированный черновик L2.",
+        l2_draft_generator=generator,
     )
     state = AgentState(
         request_id=str(uuid4()),
@@ -180,8 +184,9 @@ def test_l2_node_uses_configured_generator_end_to_end(tmp_path: Path) -> None:
 
     assert final.decision == "l2"
     ticket = tickets.get(UUID(final.request_id))
-    assert ticket.draft.startswith("Сгенерированный черновик L2.")
+    assert "уточнить детали" in ticket.draft
     assert "Справка для сотрудника." in ticket.draft
+    generator.assert_not_called()
 
 
 def test_openrouter_config_reads_reasoning_and_max_tokens(
@@ -234,7 +239,7 @@ def test_openrouter_generator_joins_content_parts(monkeypatch: pytest.MonkeyPatc
     assert generator(context) == "Проверьте\nстатус перевода."
 
 
-def test_openrouter_generator_logs_empty_content_with_reasoning(
+def test_empty_content_keeps_usage_without_logging_reasoning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     openrouter_env(monkeypatch)
@@ -260,7 +265,62 @@ def test_openrouter_generator_logs_empty_content_with_reasoning(
         reference=None,
         regulation_excerpt=None,
     )
-    with caplog.at_level("WARNING"), pytest.raises(RuntimeError, match="empty draft"):
+    with (
+        capture_external_costs() as costs,
+        caplog.at_level("WARNING"),
+        pytest.raises(RuntimeError, match="empty draft"),
+    ):
         generator(context)
-    assert "finish_reason=length" in caplog.text
-    assert "reasoning_chars=8" in caplog.text
+    assert "empty draft" in caplog.text
+    assert "Думаю" not in caplog.text
+    assert "512" not in caplog.text
+    assert external_cost_details(costs) == {
+        "cost_rub": None,
+        "cost_scope": "external_calls_only",
+        "cost_status": "unknown",
+        "external_call_count": 1,
+        "prompt_tokens": None,
+        "completion_tokens": 512,
+    }
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Вам гарантирован возврат комиссии завтра.",
+        "Здравствуйте, мой телефон 89991234567.",
+        "Перейдите по ссылке https://example.test/path",
+        "<think>данные клиента</think>",
+    ],
+)
+def test_unsafe_or_ungrounded_output_keeps_local_draft(output: str) -> None:
+    text = "Перевод не дошёл."
+    local = build_l2_briefing(text, {}, [Chunk()])
+    generator = Mock(return_value=output)
+    actual = build_l2_briefing(text, {}, [Chunk()], draft_generator=generator)
+    generator.assert_called_once()
+    assert actual.draft == local.draft
+
+
+def test_provider_receives_only_anonymized_parts_and_prior_attempts() -> None:
+    generator = Mock(return_value="")
+    result = build_l2_briefing(
+        "Нужен возврат комиссии за перевод, перевод не дошёл. Не начислили кэшбэк.",
+        {},
+        [Chunk()],
+        previous_attempts=("Обновил приложение. Иван Иванович, 123456789",),
+        questions=(
+            ("Нужен возврат комиссии за перевод, перевод не дошёл", "payments_transfers"),
+            ("Не начислили кэшбэк, мой email test@example.test", "cards"),
+        ),
+        draft_generator=generator,
+    )
+    (context,) = generator.call_args.args
+    assert "обновил приложение" in context.history[0]
+    assert "возврат комиссии" in context.questions[0]
+    assert "начислили кэшбэк" in context.questions[1]
+    assert not any(
+        secret in str(context.history + context.questions)
+        for secret in ("иван", "123456789", "example.test")
+    )
+    assert "Предыдущие сообщения" in result.summary

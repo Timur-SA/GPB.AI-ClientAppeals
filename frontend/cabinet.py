@@ -112,7 +112,7 @@ def workspace():
     error, role = None, state['role']
     if role:
         try:
-            data = api_client.operator_data(API_URL)
+            data = api_client.operator_data(API_URL, include_draft=role == 'operator')
             state['data'] = client_data(data) if role == 'client' else data
         except api_client.ApiError as failure:
             error = str(failure)
