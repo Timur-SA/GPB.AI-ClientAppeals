@@ -5,7 +5,6 @@ from typing import cast
 
 from pipeline.answers import build_faq_answer, check_verified_answer
 from pipeline.DataModels import AgentState, Complexity
-from pipeline.l2.briefing import regulation_filters
 from pipeline.l2.entities import redact_residual_numbers
 from pipeline.orchestrator.clarification import is_card_limit_question
 from pipeline.orchestrator.policy import requires_l2
@@ -30,19 +29,19 @@ ACCOUNT_INFO_PRODUCTS = frozenset({"dbo_tech"})
 
 def _filters(
     state: AgentState, version: str, *, explicit_products: bool = False
-) -> tuple[frozenset[str], frozenset[str] | None]:
+) -> tuple[frozenset[str] | None, frozenset[str] | None]:
     assert state.classification is not None
     if state.classification.complexity is Complexity.COMPLEX or requires_l2(state):
-        products, chunks = regulation_filters(state.text_l2 or state.text_model, version)
-        if chunks:
-            return products, chunks
+        # L2 ищет регламент по всему корпусу эмбеддером, без привязки к категории:
+        # классификатор может ошибаться или тема может быть составной.
+        return None, None
     category = state.classification.category
     if category == "account_info":
         return ACCOUNT_INFO_PRODUCTS, ACCOUNT_INFO_CHUNKS
     if not explicit_products:
         return PRODUCT_GROUPS.get(category, frozenset({category})), None
-    # Explicit product names disambiguate generic classifier categories. Keep
-    # reviewed L2 documents above, and do not widen a specific product to a loan.
+    # Explicit product names disambiguate generic classifier categories.
+    # Do not widen a specific product to a loan.
     question = (state.resolved_question or state.text_model).casefold()
     if state.resolved_question is not None:
         # A short reply resolves the operation, but not the card type. Do not
@@ -123,6 +122,7 @@ class RetrievalNode:
         )
         assert state.classification is not None
         if check_grounding:
+            assert products is not None
             cached = self.faq_cache.lookup_exact(
                 query,
                 category=state.classification.category,
@@ -165,11 +165,12 @@ class RetrievalNode:
         hits = [
             hit
             for hit in result.hits
-            if hit.chunk.product in products
+            if (products is None or hit.chunk.product in products)
             and hit.chunk.version == self.version
             and (chunks is None or hit.chunk.chunk_id in chunks)
         ]
         if check_grounding:
+            assert products is not None
             cached = self.faq_cache.lookup_semantic(
                 result.query_vector,
                 encoder_identity=result.encoder_identity,
@@ -301,7 +302,14 @@ class RetrievalNode:
             state, self.version, explicit_products=self.answerability is not None
         )
         return {
-            "products": [*sorted(products)],
+            "products": cast(
+                JsonValue,
+                (
+                    [*sorted(products)]
+                    if products is not None
+                    else sorted({hit.chunk.product for hit in state.retrieved_chunks})
+                ),
+            ),
             "chunk_ids": [*sorted(chunks)] if chunks is not None else None,
             "version": self.version,
             "grounding": state.grounding,

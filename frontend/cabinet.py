@@ -163,8 +163,9 @@ def workspace():
     error, stats_error, role = None, None, state['role']
     if role:
         def load_tickets():
-            data = api_client.operator_tickets(API_URL)
-            return client_data(data) if role == 'client' else data
+            if role == 'client':
+                return client_data(api_client.client_tickets(API_URL, CLIENT_ID))
+            return api_client.operator_tickets(API_URL)
 
         error = refresh(state, 'data', TICKETS_TTL, load_tickets)
         if role == 'operator':

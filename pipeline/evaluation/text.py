@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import re
+from unicodedata import normalize
 
 # Порядок важен: счёт (40817***1234) проверяется раньше карты (**** 1234),
 # иначе он частично совпадёт с шаблоном карты.
@@ -37,7 +38,8 @@ def normalize_text(text: str) -> str:
     строку. Это позволяет группировать тексты по шаблонам, не смешивая
     разные формулировки, и строить разбиение без утечки.
     """
-    result = str(text).lower()
+    # Preserve ё in the learned classifier vocabulary.
+    result = normalize("NFKC", str(text)).lower()
     for pattern, replacement in PII_PATTERNS:
         result = pattern.sub(replacement, result)
     return WHITESPACE.sub(" ", result).strip()

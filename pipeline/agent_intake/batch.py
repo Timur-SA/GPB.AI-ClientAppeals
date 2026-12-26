@@ -192,7 +192,7 @@ class BatchProcessor:
                         else "Trusted profile not found for request and client"
                     ),
                 )
-            state = self.intake.accept(message, batch_profile=profile)
+            state = self.intake.accept(message, batch_profile=profile, inline=True)
         except (ThreadNotFound, RequestConflict) as error:
             if isinstance(error, ThreadNotFound):
                 detail = "Thread not found"

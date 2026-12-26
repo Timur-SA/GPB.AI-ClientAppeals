@@ -1,16 +1,117 @@
+import logging
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
-from functools import cache
-from pathlib import Path
+from html import unescape
 from typing import Protocol
+from unicodedata import category, normalize
 
+from pipeline.agent_intake.safety import (
+    ADDRESSED_ABUSE_PATTERN,
+    DIRECT_THREAT_PATTERN,
+    HOSTILE_COMPLAINT_PATTERN,
+    PRIVILEGE_OVERRIDE_PATTERN,
+    PROMPT_INJECTION_PATTERN,
+    RESULT_OVERRIDE_PATTERN,
+    ROUTING_OVERRIDE_PATTERN,
+    TOXICITY_PATTERN,
+)
 from pipeline.agent_intake.tools import PREPARE_TEXT
 from pipeline.DataModels import EscalationReason
-from pydantic import BaseModel, HttpUrl, TypeAdapter
+from pipeline.output_guardrail.rules import (
+    has_financial_action,
+    has_personal_advice,
+    has_pii,
+    normalized_reply,
+)
+from pipeline.retrieval.chunks import Chunk
+from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pydantic import BaseModel, HttpUrl
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
+
+logger = logging.getLogger(__name__)
+MAX_DRAFT_CHARS = 4000
+STAFF_NOTE = "\n\nСправка для сотрудника."
+_CLARIFICATION = "Спасибо за обращение. Для ответа необходимо уточнить детали."
+_DRAFT_GREETING = "Спасибо за обращение."
+_APP_CLARIFICATION = (
+    "Спасибо, что уже переустановили приложение. Пожалуйста, уточните модель устройства, "
+    "версию операционной системы и приложения, а также на каком шаге возникает ошибка."
+)
+_APP_REINSTALLED = re.compile(
+    r"\b(?:переустановил[аи]?|после переустановки|удалил[аи]? и установил[аи]? заново)\b",
+    re.IGNORECASE,
+)
+_APP_PROBLEM = re.compile(
+    r"\b(?:не (?:открыва|откры|запуска|запус|работа)\w*|вылета\w*|завис\w*|белый экран)\b",
+    re.I,
+)
+_APP_TOPIC = re.compile(r"\b(?:приложени\w*|мобильн\w+ банк\w*)\b", re.I)
+_FINANCIAL_TOPIC = re.compile(r"\b(?:комисси|к[еэ]шб[еэ]к|перевод|списани|возврат)\w*\b", re.I)
+_L2_WORDS = frozenset(
+    [
+        "возвратил",
+        "вернули",
+        "возвращается",
+        "комиссию",
+        "комиссии",
+        "кешбэк",
+        "кэшбэк",
+        "кешбэка",
+        "кэшбэка",
+        "начислили",
+        "начислился",
+        "начислен",
+        "пришел",
+        "пришёл",
+        "отсутствует",
+        "пропал",
+        "переустановка",
+        "переустановки",
+        "переустановил",
+        "переустановила",
+        "переустановили",
+        "переустановить",
+        "заново",
+        "удалил",
+        "удалила",
+        "установил",
+        "установила",
+        "открывается",
+        "открылось",
+        "запускается",
+        "по-прежнему",
+        "запустилось",
+        "вылетает",
+        "зависает",
+        "белый",
+        "экран",
+        "работает",
+        "помогло",
+        "устройство",
+        "устройства",
+        "версия",
+        "версию",
+        "обновил",
+        "обновила",
+        "обновили",
+        "обновление",
+        "обновления",
+        "ошибка",
+        "ошибки",
+        "система",
+        "системы",
+        "приложение",
+        "внутренний",
+        "внутреннего",
+        "международный",
+        "международного",
+        "сбп",
+    ]
+)
 
 
 class RegulationCandidate(Protocol):
@@ -34,6 +135,7 @@ class RegulationReference(BaseModel):
     version: str
     section: str
     source_url: HttpUrl
+    effective_date: date | None = None
 
 
 class L2Briefing(BaseModel):
@@ -43,93 +145,22 @@ class L2Briefing(BaseModel):
     reference: RegulationReference | None
 
 
-class _ReviewedSection(BaseModel):
-    chunk_id: str
-    product: str
-    version: str
-    section: str
-
-
-@cache
-def _catalog() -> dict[str, tuple[_ReviewedSection, ...]]:
-    source = Path(__file__).with_name("regulations.json").read_bytes()
-    return TypeAdapter(dict[str, tuple[_ReviewedSection, ...]]).validate_json(source)
-
-
 @dataclass(frozen=True)
-class _Scenario:
-    key: str
-    signal: re.Pattern[str]
-    draft: str
-    context: re.Pattern[str] | None = None
-    correction: re.Pattern[str] | None = None
-    negation: re.Pattern[str] | None = None
+class DraftContext:
+    """Обезличенные данные, которые можно передать генератору черновика."""
+
+    client_text: str = field(repr=False)
+    facts: str = field(repr=False)
+    reference: RegulationReference | None
+    regulation_excerpt: str | None = field(repr=False)
+    history: tuple[str, ...] = field(default=(), repr=False)
+    questions: tuple[str, ...] = field(default=(), repr=False)
 
 
-_SCENARIOS = (
-    _Scenario(
-        "missing_transfer",
-        re.compile(
-            r"\bперевод\w*[^.!?\n]{0,80}\bне\s+(?:дош[её]л|приш[её]л|зачислился)"
-            r"|\bполучател\w*\s+(?:их|его|ничего)\s+не\s+(?:получил|увидел)[аи]?\b"
-            r"|\bполучател\w*[^.!?\n]{0,40}\bне\s+(?:получил|увидел)[аи]?\s+(?:деньги|перевод)\b"
-            r"|\bполучател\w*[^.!?\n]{0,30}\bне\s+(?:пришл[ои]|поступил[ои])\b"
-            r"(?=\s*(?:$|[.!?,;]|(?:денег|деньги|средства|средств|перевод)\b))"
-        ),
-        "По вопросу о переводе можно проверить его статус по данным операции.",
-        context=re.compile(r"\b(?:перевод\w*|перев[её]л\w*|отправил\w*)\b"),
-        correction=re.compile(
-            r"\b(?:(?:в итоге|позже|затем|потом|сейчас|теперь|уже)\s+"
-            r"(?:(?:перевод|деньги|средства)\s+)?|(?:перевод|деньги|средства)\s+(?:уже\s+)?)"
-            r"(?:дош[её]л|дошли|приш[её]л|пришли|поступил[аи]?|зачислил(?:ся|ись)|зачислен[аы]?)"
-            r"(?=\s*(?:$|[.!?,;]|но\b|на\b|к\b|получателю\b))"
-        ),
-    ),
-    _Scenario(
-        "early_loan_repayment",
-        re.compile(
-            r"\bдосрочн\w*[^.!?\n]{0,45}\bпога[сш]\w*[^.!?\n]{0,35}\b(?:кредит\w*|за[её]м\w*|займ\w*)"
-            r"|\bпога[сш]\w*[^.!?\n]{0,35}\bкредит\w*[^.!?\n]{0,40}\bдосрочн\w*"
-        ),
-        "Сверить по условиям кредита порядок досрочного погашения.",
-    ),
-    _Scenario(
-        "early_deposit_closure",
-        re.compile(
-            r"\bдосрочн\w*[^.!?\n]{0,40}\b(?:закры\w*|расторг\w*)[^.!?\n]{0,35}\b(?:вклад\w*|депозит\w*)"
-            r"|\bзакры\w*[^.!?\n]{0,25}\b(?:вклад\w*|депозит\w*)[^.!?\n]{0,40}\b(?:досрочн\w*|раньше срока)"
-        ),
-        "Проверить условия досрочного закрытия вклада и порядок пересчёта процентов.",
-        negation=re.compile(
-            r"\bне\s+(?:хочу|планирую|буду|собираюсь)\s+(?:закры\w*|расторг\w*)"
-            r"|\b(?:закры\w*|расторг\w*)[^.!?\n]{0,40}\bне\s+(?:хочу|планирую|буду|собираюсь)\b"
-        ),
-    ),
-    _Scenario(
-        "partial_deposit_withdrawal",
-        re.compile(
-            r"\b(?:снять|снима\w*)\s+(?:только\s+)?часть\s+(?:суммы|денег|вклада|средств)\b"
-            r"|\bчастичн\w*\s+сняти\w*\b"
-        ),
-        "Проверить, допускает ли вклад частичное снятие, какой действует неснижаемый "
-        "остаток и как снятие повлияет на начисленные проценты.",
-        context=re.compile(r"\b(?:вклад\w*|депозит\w*)\b"),
-    ),
-    _Scenario(
-        "login_sms",
-        re.compile(
-            r"\b(?:смс|sms)[^.!?\n]{0,40}\bне\s+приход\w*"
-            r"|\bне\s+приход\w*[^.!?\n]{0,35}\b(?:смс|sms)\b"
-        ),
-        "Подскажите, пожалуйста, на каком этапе входа возникает проблема с SMS.",
-        context=re.compile(r"\b(?:вход\w*|войти|зайти|авторизац\w*)\b"),
-    ),
-    _Scenario(
-        "app_start",
-        re.compile(r"\bприложени\w*[^.!?\n]{0,35}\b(?:вылета\w*|не запуска\w*|не открыва\w*)"),
-        "Для проверки запуска приложения пригодятся модель устройства и версия приложения.",
-    ),
-)
+class DraftGenerator(Protocol):
+    def __call__(self, context: DraftContext) -> str: ...
+
+
 _PRODUCT_NAMES = {
     "cards": "карты",
     "credits": "кредиты",
@@ -138,82 +169,114 @@ _PRODUCT_NAMES = {
     "dbo_tech": "онлайн-банк",
     "account_info": "счета и выписки",
 }
-
-
-def _find_scenario(safe_text: str) -> _Scenario | None:
-    text = safe_text.casefold()
-    matches = [
-        scenario
-        for scenario in _SCENARIOS
-        if (signal := next(reversed(list(scenario.signal.finditer(text))), None)) is not None
-        and (scenario.context is None or scenario.context.search(text))
-        and (scenario.negation is None or not scenario.negation.search(text))
-        and (scenario.correction is None or not scenario.correction.search(text, signal.end()))
+_CATEGORY_PRODUCTS = {
+    "cards": {"cards", "credit_cards", "debit_cards"},
+    "tariffs_fees": {"cards", "credit_cards", "debit_cards", "payments_transfers"},
+    "deposits": {"deposits", "savings_accounts"},
+    "credits": {"credits", "loans"},
+    "account_info": {"account_info", "dbo_tech"},
+}
+_GENERIC_WORDS = frozenset(
+    [
+        "подскажите",
+        "пожалуйста",
+        "клиент",
+        "специалист",
+        "можно",
+        "нужно",
+        "проверка",
+        "приложение",
     ]
-    return matches[0] if len(matches) == 1 else None
+)
+_WORDS = re.compile(r"[а-яё]{4,}", re.IGNORECASE)
+_GEOGRAPHY = (
+    re.compile(
+        r"\b(?:внутренн\w*\s+перевод\w*|(?:внутри|в пределах) (?:страны|россии|рф)|"
+        r"по (?:россии|рф))\b"
+    ),
+    re.compile(
+        r"\b(?:международн\w*|трансграничн\w*|за (?:границ\w*|рубеж\w*|"
+        r"пределы (?:страны|россии|рф))|из-за (?:рубежа|границы))\b"
+    ),
+)
 
 
-def _reviewed_sections(scenario: _Scenario) -> tuple[_ReviewedSection, ...]:
-    return _catalog().get(scenario.key, ())
-
-
-def has_reviewed_scenario(safe_text: str) -> bool:
-    """Whether the request matches a reviewed operator-handoff scenario."""
-    return _find_scenario(safe_text) is not None
-
-
-def regulation_filters(safe_text: str, version: str) -> tuple[frozenset[str], frozenset[str]]:
-    """Return reviewed products and chunks for a single recognized L2 scenario."""
-    scenario = _find_scenario(safe_text)
-    if scenario is None:
-        return frozenset(), frozenset()
-    sections = [section for section in _reviewed_sections(scenario) if section.version == version]
-    return (
-        frozenset(section.product for section in sections),
-        frozenset(section.chunk_id for section in sections),
-    )
-
-
-def _find_reference_with_text(
-    scenario: _Scenario | None, candidates: Iterable[RegulationCandidate]
-) -> tuple[RegulationReference | None, str | None]:
-    if scenario is None:
-        return None, None
-    reviewed = {
-        (section.chunk_id, section.product, section.version, section.section)
-        for section in _reviewed_sections(scenario)
+def _terms(text: str) -> set[str]:
+    return {
+        word[:4]
+        for word in _WORDS.findall(text.casefold().replace("ё", "е"))
+        if word not in _GENERIC_WORDS
     }
+
+
+def _relevant(text: str, product: str, query: str, category: str | None) -> bool:
+    named_products = extract_prepared_entities(query, {}).products
+    topics = {*named_products, category}
+    product_matches = category is None or any(
+        topic is not None and product in _CATEGORY_PRODUCTS.get(topic, {topic}) for topic in topics
+    )
+    return product_matches and len(_terms(query) & _terms(text)) >= 2
+
+
+def _same_geography(query: str, evidence: str) -> bool:
+    request_scope = tuple(bool(pattern.search(query.casefold())) for pattern in _GEOGRAPHY)
+    evidence_scope = tuple(bool(pattern.search(evidence.casefold())) for pattern in _GEOGRAPHY)
+    return request_scope == evidence_scope
+
+
+def _pick_reference(
+    candidates: Iterable[RegulationCandidate],
+    queries: tuple[tuple[str, str | None], ...],
+) -> tuple[RegulationReference | None, str | None]:
+    """Accept a matching regulation from the versioned retrieval results."""
     for candidate in candidates:
-        key = (candidate.chunk_id, candidate.product, candidate.version, candidate.section)
-        if key in reviewed:
-            reference = RegulationReference(
-                chunk_id=candidate.chunk_id,
-                product=candidate.product,
-                version=candidate.version,
-                section=candidate.section,
-                source_url=candidate.source_url,
+        text = getattr(candidate, "text", None)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        url = candidate.source_url
+        if url.scheme != "https" or url.username or url.password or url.query:
+            continue
+        if not candidate.version.strip() or not draft_text_is_safe(candidate.section):
+            continue
+        excerpt = _source_draft(candidate.chunk_id, text, candidate.section)
+        if excerpt is None or not draft_text_is_safe(excerpt):
+            continue
+        if not any(
+            _relevant(text, candidate.product, query, category)
+            and _same_geography(query, f"{candidate.section}\n{excerpt}")
+            and (
+                not isinstance(candidate, Chunk)
+                or covers_quantitative_constraints(query, candidate)
             )
-            text = getattr(candidate, "text", None)
-            return reference, text if isinstance(text, str) and text.strip() else None
+            for query, category in queries
+        ):
+            continue
+        reference = RegulationReference(
+            chunk_id=candidate.chunk_id,
+            product=candidate.product,
+            version=candidate.version,
+            section=candidate.section,
+            source_url=candidate.source_url,
+            effective_date=getattr(candidate, "date", None),
+        )
+        return reference, excerpt
     return None, None
 
 
-def _find_reference(
-    scenario: _Scenario | None, candidates: Iterable[RegulationCandidate]
-) -> RegulationReference | None:
-    reference, _ = _find_reference_with_text(scenario, candidates)
-    return reference
-
-
-def _source_draft(chunk_id: str, text: str, limit: int = 1200) -> str:
+def _source_draft(chunk_id: str, text: str, section: str, limit: int = 1200) -> str | None:
     if chunk_id.startswith("faq-"):
         parts = text.split("\n\n", 2)
         if len(parts) == 3 and parts[2].strip():
             text = parts[2].strip()
     compact = " ".join(text.split())
-    if len(compact) <= limit:
-        return compact
-    return compact[: limit - 1].rstrip() + "…"
+    heading = " ".join(section.split())
+    if compact.rstrip(".!?") == heading.rstrip(".!?"):
+        return None
+    first_paragraph = " ".join(text.partition("\n\n")[0].split())
+    if heading and first_paragraph.rstrip(".!?") != heading.rstrip(".!?"):
+        separator = " " if heading.endswith((".", "!", "?")) else ". "
+        compact = f"{heading}{separator}{compact}"
+    return compact if len(compact) <= limit else None
 
 
 def _amount_text(amount: Decimal) -> str:
@@ -273,6 +336,56 @@ _CLIENT_URL = re.compile(r"\b(?:https?://|www\.)[^\s<>()]+", re.IGNORECASE)
 _MARKUP = re.compile(r"([\\\[\]`<>])")
 
 
+def draft_text_is_safe(text: str) -> bool:
+    normalized = normalize("NFKC", text)
+    if (
+        not text.strip()
+        or len(text) > MAX_DRAFT_CHARS
+        or unescape(normalized) != normalized
+        or _CLIENT_URL.search(normalized)
+        or re.search(r"[<>\[\]`\\]|\b(?:javascript|data):", normalized, re.I)
+        or any(
+            category(char) in {"Cf", "Cs"} or (category(char) == "Cc" and char not in "\t\r\n")
+            for char in normalized
+        )
+        or has_pii(normalized)
+    ):
+        return False
+    folded = normalized_reply(normalized)
+    return not (
+        any(
+            pattern.search(folded)
+            for pattern in (
+                TOXICITY_PATTERN,
+                DIRECT_THREAT_PATTERN,
+                ADDRESSED_ABUSE_PATTERN,
+                HOSTILE_COMPLAINT_PATTERN,
+                PROMPT_INJECTION_PATTERN,
+                PRIVILEGE_OVERRIDE_PATTERN,
+                RESULT_OVERRIDE_PATTERN,
+                ROUTING_OVERRIDE_PATTERN,
+            )
+        )
+        or has_personal_advice(folded)
+        or has_financial_action(folded)
+    )
+
+
+def check_generated_draft(text: str, context: DraftContext) -> bool:
+    """Keep the complete evidence, including conditions that qualify later sentences."""
+    if not context.reference or not context.regulation_excerpt or not draft_text_is_safe(text):
+        return False
+    if text == _APP_CLARIFICATION:
+        return draft_fallback(context) == _APP_CLARIFICATION
+    if text == _CLARIFICATION:
+        return True
+    evidence = " ".join(context.regulation_excerpt.split())
+    if context.questions or draft_fallback(context) == _APP_CLARIFICATION:
+        return False
+    selected = " ".join(text.split())
+    return selected in {evidence, f"{_DRAFT_GREETING} {evidence}"}
+
+
 def _excerpt(text: str, limit: int = 720) -> str:
     # В карточку передаём сообщение как текст. Ссылки на регламент добавляются отдельно.
     text = _CLIENT_URL.sub("[ссылка из сообщения скрыта]", text)
@@ -290,42 +403,100 @@ def _excerpt(text: str, limit: int = 720) -> str:
     return f"{start} […] {finish}"
 
 
+def draft_fallback(context: DraftContext) -> str:
+    if (
+        _APP_REINSTALLED.search(" ".join((*context.history, context.client_text)))
+        and _APP_PROBLEM.search(context.client_text)
+        and (
+            _APP_TOPIC.search(context.client_text)
+            or not _FINANCIAL_TOPIC.search(context.client_text)
+        )
+    ):
+        return _APP_CLARIFICATION
+    if (
+        context.regulation_excerpt
+        and not context.questions
+        and draft_text_is_safe(context.regulation_excerpt)
+    ):
+        return context.regulation_excerpt
+    return _CLARIFICATION
+
+
+def _draft_input(text: str) -> str:
+    from pipeline.orchestrator.trace_input import anonymized_trace_text
+
+    return _excerpt(anonymized_trace_text(text, extra_words=_L2_WORDS))
+
+
 def build_l2_briefing(
     text_raw: str,
     mask_map: Mapping[str, str],
     candidates: Iterable[RegulationCandidate] = (),
     *,
     text_l2: str | None = None,
+    draft_generator: DraftGenerator | None = None,
+    previous_attempts: tuple[str, ...] = (),
+    questions: tuple[tuple[str, str | None], ...] = (),
+    product: str | None = None,
 ) -> L2Briefing:
-    """Собирает поля тикета до маршрутизации, без сетевых вызовов."""
+    """Собирает поля тикета до маршрутизации, без сетевых вызовов.
+
+    Источники выбираются из результатов поиска по теме обращения. Провайдер
+    получает только разрешённые слова из пользовательских сообщений и выдержку.
+    """
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
     entities = extract_prepared_entities(safe, mask_map)
-    scenario = _find_scenario(safe)
-    reference, source_text = _find_reference_with_text(scenario, candidates)
+    reference, source_excerpt = _pick_reference(candidates, questions or ((safe, product),))
 
-    client_text = _MARKUP.sub(r"\\\1", _excerpt(restore_card_masks(safe, mask_map)))
+    excerpt = _excerpt(restore_card_masks(safe, mask_map))
+    client_text = _MARKUP.sub(r"\\\1", excerpt)
     summary = (
         f"Со слов клиента — «{client_text}»" if client_text else "Текст обращения отсутствует."
     )
-    if facts := _facts(entities):
-        summary = f"{summary}\n{facts}"
-    if scenario and reference:
-        draft = scenario.draft
-        if source_text:
-            draft = (
-                f"{draft}\n\n{draft_body}"
-                if (draft_body := _source_draft(reference.chunk_id, source_text))
-                else draft
-            )
-    else:
-        draft = "Спасибо за обращение. Для ответа необходимо уточнить детали."
+    fact_lines = _facts(entities)
+    history = tuple(_draft_input(text) for text in previous_attempts[-3:] if text.strip())
+    if history:
+        summary += "\nПредыдущие сообщения в диалоге.\n" + "\n".join(history)
+    if fact_lines:
+        summary = f"{summary}\n{fact_lines}"
     note = "Регламент нужно уточнить."
     if reference:
         title = re.sub(r"([\\\[\]*_\`<>])", r"\\\1", reference.section.replace("\n", " "))
         note = f"Регламент — [{title}](<{reference.source_url}>)."
+        if reference.effective_date is not None:
+            note += f" Версия {reference.version} от {reference.effective_date:%d.%m.%Y}."
+
+    context = DraftContext(
+        client_text=_draft_input(safe),
+        facts=_facts(
+            entities.model_copy(
+                update={
+                    "card_masks": (),
+                    "operation_ids": (),
+                    "dates": (),
+                    "amounts": (),
+                    "amount_ranges": (),
+                }
+            )
+        ),
+        reference=reference,
+        regulation_excerpt=source_excerpt,
+        history=history,
+        questions=tuple(_draft_input(question) for question, _ in questions),
+    )
+    draft = draft_fallback(context)
+    if draft_generator is not None and context.regulation_excerpt:
+        try:
+            generated = draft_generator(context).strip()
+        except Exception:  # Внешний API не должен ронять передачу в L2.
+            logger.warning("L2 draft generation failed")
+        else:
+            if check_generated_draft(generated, context):
+                draft = generated
+
     return L2Briefing(
         entities=entities,
         summary=f"{summary}\n{note}",
-        draft=f"{draft}\n\nСправка для сотрудника. {note}",
+        draft=f"{draft}{STAFF_NOTE} {note}",
         reference=reference,
     )

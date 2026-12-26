@@ -30,7 +30,7 @@ _TOKEN = re.compile(r"\[СКРЫТО\]|[^\W_]+(?:[-_][^\W_]+)*|[.!?,\n₽]|[^\s]
 _HIDDEN = "[СКРЫТО]"
 
 
-def anonymized_trace_text(text_model: str) -> str:
+def anonymized_trace_text(text_model: str, *, extra_words: frozenset[str] = frozenset()) -> str:
     text = normalize("NFKC", text_model)
     text = URL_PATTERN.sub(_HIDDEN, text)
     text = REDACTION_PATTERN.sub(_HIDDEN, text)
@@ -38,7 +38,7 @@ def anonymized_trace_text(text_model: str) -> str:
     parts: list[str] = []
     for token in _TOKEN.findall(text):
         word = token.casefold()
-        if word in _PUBLIC_WORDS or token in {".", "!", "?", ",", "\n"}:
+        if word in _PUBLIC_WORDS or word in extra_words or token in {".", "!", "?", ",", "\n"}:
             parts.append(word)
         elif not parts or parts[-1] != _HIDDEN:
             parts.append(_HIDDEN)

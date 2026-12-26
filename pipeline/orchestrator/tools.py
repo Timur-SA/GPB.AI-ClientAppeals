@@ -147,7 +147,7 @@ class SearchArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(repr=False)
-    products: frozenset[str]
+    products: frozenset[str] | None = None
     version: str
     chunk_ids: frozenset[str] | None = None
 

@@ -8,6 +8,7 @@ from pipeline.agent_intake.tickets import TicketRepository, TicketTools
 from pipeline.agent_intake.tools import PREPARE_TEXT, Tool
 from pipeline.classification.factory import default_classifier
 from pipeline.DataModels import Stage
+from pipeline.l2.briefing import DraftGenerator
 from pipeline.orchestrator.classification import Classifier
 from pipeline.orchestrator.engine import Graph
 from pipeline.orchestrator.nodes import (
@@ -61,6 +62,7 @@ def build_graph(
     auto_enabled: bool = True,
     safety_mode: str | None = None,
     splitter: Splitter | None = None,
+    l2_draft_generator: DraftGenerator | None = None,
 ) -> Graph:
     if (reranker is not None or answerability is not None) and retrieval is None:
         raise ValueError("Для проверки источников нужен индекс поиска")
@@ -99,7 +101,10 @@ def build_graph(
             resolve_clarification=answerability is not None,
         ),
         Stage.AUTO: AutoNode(registry.toolbox(AutoNode.name, AutoNode.allowed_tools)),
-        Stage.L2: L2Node(registry.toolbox(L2Node.name, L2Node.allowed_tools)),
+        Stage.L2: L2Node(
+            registry.toolbox(L2Node.name, L2Node.allowed_tools),
+            l2_draft_generator,
+        ),
         Stage.ESCALATED: EscalatedNode(
             registry.toolbox(EscalatedNode.name, EscalatedNode.allowed_tools)
         ),

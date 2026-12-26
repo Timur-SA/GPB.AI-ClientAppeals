@@ -82,6 +82,8 @@ _ENV_KEYS = (
     "AGENT_FAQ_CACHE_THRESHOLD",
     "SPLITTER_ARTIFACT",
     "SPLITTER_THRESHOLD",
+    "L2_DRAFT_PROVIDER",
+    "REDIS_URL",
 )
 
 
@@ -366,6 +368,8 @@ def run_final_batch(args: argparse.Namespace) -> dict[str, Any]:
             os.environ["AGENT_GROUNDING"] = "1"
             os.environ["AGENT_BATCH_PROFILE_CSV"] = str(profiles_path)
             os.environ["AGENT_DB_PATH"] = str(db_path)
+            os.environ["L2_DRAFT_PROVIDER"] = "rules"
+            os.environ["REDIS_URL"] = ""
             create_app = _neutral_import_create_app(db_path)
             app = create_app(db_path, profile=args.profile, allow_demo_auto=True)
             from fastapi.testclient import TestClient

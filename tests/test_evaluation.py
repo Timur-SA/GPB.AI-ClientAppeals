@@ -120,6 +120,11 @@ def test_normalize_text_collapses_pii() -> None:
     assert "<sum>" in normalize_text(first)
 
 
+def test_normalize_text_applies_nfkc_and_preserves_yo() -> None:
+    assert normalize_text("Платёж № １") == normalize_text("ПЛАТЁЖ № 1")
+    assert normalize_text("счёт") != normalize_text("счет")
+
+
 def test_dedupe_templates_keeps_single_representative(original: pd.DataFrame) -> None:
     deduped = dedupe_templates(original, label="category")
 

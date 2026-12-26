@@ -7,14 +7,12 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from pipeline.l2.briefing import STAFF_NOTE
 from pipeline.l2.entities import restore_card_masks
 from pipeline.storage import connect_database
 from pydantic import BaseModel, ConfigDict
 
 from .tickets import NonBlankString, TicketNotFound
-
-# Всё после этой пометки в черновике предназначено сотруднику, а не клиенту.
-STAFF_NOTE = "\n\nСправка для сотрудника."
 
 type Route = Literal["auto", "l2", "hitl"]
 
@@ -89,11 +87,28 @@ class OperatorDesk:
                 """
             )
 
-    def tickets(self, limit: int) -> OperatorTickets:
+    def tickets(
+        self, limit: int, *, include_l2: bool = True, client_id: str | None = None
+    ) -> OperatorTickets:
         """Очередь и архив: не больше limit записей в каждой части, новые выше."""
+        scope = """
+            (? IS NULL OR t.client_id = ?)
+            AND (? OR (
+                COALESCE(r.decision, '') != 'l2'
+                AND (t.status IN ('auto-resolved', 'queued') OR t.queue = 'human_review'
+                     OR r.decision = 'auto')
+            ))
+        """
+        filters = (client_id, client_id, include_l2)
         with closing(connect_database(self.path)) as connection:
             total, open_total = connection.execute(
-                "SELECT COUNT(*), COUNT(CASE WHEN status = 'open' THEN 1 END) FROM tickets"
+                f"""
+                SELECT COUNT(*), COUNT(CASE WHEN t.status = 'open' THEN 1 END)
+                FROM tickets AS t
+                LEFT JOIN request_traces AS r ON r.request_id = t.request_id
+                WHERE {scope}
+                """,
+                filters,
             ).fetchone()
             rows = [
                 row
@@ -109,11 +124,11 @@ class OperatorDesk:
                 LEFT JOIN request_traces AS r ON r.request_id = t.request_id
                 LEFT JOIN operator_replies AS o ON o.request_id = t.request_id
                 LEFT JOIN sent_replies AS s ON s.request_id = t.request_id
-                WHERE t.status {state} 'open'
+                WHERE t.status {state} 'open' AND {scope}
                 ORDER BY julianday(COALESCE(o.sent_at, m.timestamp)) DESC, t.rowid DESC
                 LIMIT ?
                 """,
-                    (limit,),
+                    (*filters, limit),
                 )
             ]
         return OperatorTickets(
