@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 from pipeline.classification.model import save_artifact, train_classifier
+from pipeline.classification.support import support_examples
 from pipeline.evaluation import load_holdout_split, load_synthetic_train
 
 
@@ -29,6 +30,7 @@ def main() -> None:
         split.train,
         synthetic,
         dedupe=not args.keep_duplicates,
+        support=support_examples(),
     )
     save_artifact(artifact, args.out)
     print(

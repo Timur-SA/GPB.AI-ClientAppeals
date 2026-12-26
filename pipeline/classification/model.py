@@ -60,6 +60,7 @@ def train_classifier(
     model_names: dict[str, str] | None = None,
     seed: int = 42,
     dedupe: bool = True,
+    support: pd.DataFrame | None = None,
 ) -> ClassifierArtifact:
     assert_no_target_leakage(FEATURE_COLUMNS)
     original = _with_norm_text(original)
@@ -70,6 +71,14 @@ def train_classifier(
         for target in TARGETS
     }
 
+    if support is not None:
+        if (set(original.norm_text) | set(synthetic.norm_text)) & set(support.norm_text):
+            raise ValueError("Support examples overlap existing training data")
+        # Different task labels require separate supervision. Keep priority and
+        # subcategory heads on their original data, including all critical examples.
+        for target in ("category", "complexity"):
+            extra = support.dropna(subset=[target])
+            frames[target] = pd.concat([frames[target], extra], ignore_index=True)
     models = {**SELECTED_MODELS, **(model_names or {})}
     pipelines: dict[str, Pipeline] = {}
     for target in TARGETS:
@@ -85,6 +94,8 @@ def train_classifier(
         pipelines[target] = pipeline
 
     combined = _with_norm_text(pd.concat([original, synthetic], ignore_index=True))
+    if support is not None:
+        combined = pd.concat([combined, support], ignore_index=True)
     taxonomy = {
         str(category): frozenset(group["subcategory"].dropna().astype(str))
         for category, group in combined.groupby("category")
