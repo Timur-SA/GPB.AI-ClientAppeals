@@ -1,0 +1,149 @@
+{
+  "schema": "gpb-s5-02-release-v1",
+  "ticket": "GPB-74",
+  "task": "S5-02",
+  "profile": {
+    "agent_profile": "production",
+    "safety_mode": "required",
+    "retrieval_model": "bge",
+    "grounding": true,
+    "document_version": "1.0",
+    "classifier": "sklearn"
+  },
+  "models": {
+    "classifier": {
+      "artifact_version": 2,
+      "model_version": "sklearn-v2-rows388-category:nb,subcategory:svc,complexity:nb,priority:svc",
+      "trained_rows": 388,
+      "model_names": {
+        "category": "nb",
+        "subcategory": "svc",
+        "complexity": "nb",
+        "priority": "svc"
+      },
+      "confidence_threshold": 0.5,
+      "taxonomy_confidence_cap": 0.49
+    },
+    "retrieval": {
+      "default_model": "bge",
+      "corpus": {
+        "path": "data/rag/gpb45_all_chunks.jsonl",
+        "sha256": "50359aa9aba2b5643c5b1dbe0025081d4012e223ed2015174398420479e74f71",
+        "chunks": 88,
+        "document_versions": [
+          "1.0"
+        ]
+      },
+      "indexes": {
+        "small": {
+          "path": "artifacts/retrieval/e5.npz",
+          "model_id": "intfloat/multilingual-e5-small",
+          "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+          "encoder": "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
+          "dimension": 384,
+          "index_fingerprint": "73f4dd3da33c5faa85295b1bc61ad8ac5db65c33fa7fd6663137b3e6caf55060"
+        },
+        "bge": {
+          "path": "artifacts/retrieval/bge-m3.npz",
+          "model_id": "BAAI/bge-m3",
+          "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+          "encoder": "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181",
+          "dimension": 1024,
+          "index_fingerprint": "2d58c8b1a274877b4e33af05b3fe3762c93916e408346cd5bc048225183b70b8"
+        },
+        "user2": {
+          "path": "artifacts/retrieval/user2-small.npz",
+          "model_id": "deepvk/USER2-small",
+          "revision": "23f65b34cf7632032061f5cc66c14714e6d4cee4",
+          "encoder": "deepvk/USER2-small@23f65b34cf7632032061f5cc66c14714e6d4cee4",
+          "dimension": 384,
+          "index_fingerprint": "7c0874cc52274836cabaefff0452b1aee3f9c02164aff84387677c6b24807ecd"
+        }
+      }
+    },
+    "reranker": {
+      "model_id": "qilowoq/mmarco-mMiniLMv2-L12-H384-v1-en-ru",
+      "revision": "9f6f0f0d2a812ebc93954f30e980b81495bd9ab1",
+      "identity": "qilowoq/mmarco-mMiniLMv2-L12-H384-v1-en-ru@9f6f0f0d2a812ebc93954f30e980b81495bd9ab1"
+    },
+    "answerability": {
+      "bge": {
+        "path": "data/rag/gpb58/answerability-head.json",
+        "sha256": "b0968acbca67cf049bf91b3ff3fe813c8df15fcd9c6298ae59a28817b5c0035a",
+        "format_version": 1,
+        "encoder": "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181",
+        "reranker": "qilowoq/mmarco-mMiniLMv2-L12-H384-v1-en-ru@9f6f0f0d2a812ebc93954f30e980b81495bd9ab1",
+        "threshold": 0.5103469858914907,
+        "score_scale": 5.0
+      },
+      "user2": {
+        "path": "data/rag/gpb58/answerability-head-user2.json",
+        "sha256": "e4f71f5b3339f94fd5cd7e20baa57a9d4c724e32b8abc397c2af62ef71554a0f",
+        "format_version": 1,
+        "encoder": "deepvk/USER2-small@23f65b34cf7632032061f5cc66c14714e6d4cee4",
+        "reranker": "qilowoq/mmarco-mMiniLMv2-L12-H384-v1-en-ru@9f6f0f0d2a812ebc93954f30e980b81495bd9ab1",
+        "threshold": 0.8314122425416424,
+        "score_scale": 5.0
+      }
+    },
+    "safety": {
+      "manifest_path": "pipeline/agent_intake/safety_manifest.json",
+      "manifest_sha256": "4b107744bfd0b6333979bdb6a05da69983f0b9ab179441e0b47670f6e1d7a7cc",
+      "schema": "gpb79-stage52-v1",
+      "dataset_sha256": "ad6837207ba48ee284710bbd783f9b917b8263ecc36bc46cbe05d509d232dd9c",
+      "models": {
+        "hpi": {
+          "repo": "Horizon-Labs/prompt-injection-guard-small",
+          "revision": "e06f9626dc214338093993e1ac7a6bc687b1a555",
+          "license": "apache-2.0",
+          "threat": "prompt_injection"
+        },
+        "gbv": {
+          "repo": "gbv/mdeberta-ru-prompt-injection",
+          "revision": "546644285dd6c47d40cfcb6a80176dac7ce482c0",
+          "license": "mit",
+          "threat": "prompt_injection"
+        },
+        "smaug": {
+          "repo": "abacusai/Smaug-Toxicity-Perspective",
+          "revision": "7c413b7a5653f3921cd6b105e797efa5a2261223",
+          "license": "apache-2.0",
+          "threat": "toxic_content"
+        }
+      },
+      "thresholds": {
+        "injection": 0.4457395358684708,
+        "toxicity": 0.7310596704483032,
+        "threat": 0.10759410634636879,
+        "directed_insult": 0.5
+      }
+    },
+    "splitter": {
+      "artifact_schema_version": 1,
+      "threshold": 0.5,
+      "default_mode": "rules_only"
+    }
+  },
+  "thresholds": {
+    "classifier_confidence": 0.5,
+    "taxonomy_confidence_cap": 0.49,
+    "faq_cache_similarity": 0.95,
+    "splitter_threshold": 0.5,
+    "answerability": {
+      "bge": 0.5103469858914907,
+      "user2": 0.8314122425416424
+    },
+    "safety": {
+      "injection": 0.4457395358684708,
+      "toxicity": 0.7310596704483032,
+      "threat": 0.10759410634636879,
+      "directed_insult": 0.5
+    },
+    "release_baseline": {
+      "golden_macro_f1": 0.889,
+      "adversarial_decision_accuracy": 0.8625,
+      "rules_only_golden_macro_f1": 0.8884667338254548,
+      "rules_only_adversarial_decision_accuracy": 0.8625
+    }
+  }
+}

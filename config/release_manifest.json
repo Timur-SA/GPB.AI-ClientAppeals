@@ -13,8 +13,9 @@
   "models": {
     "classifier": {
       "artifact_version": 2,
-      "model_version": "sklearn-v2-rows388-category:nb,subcategory:svc,complexity:nb,priority:svc",
-      "trained_rows": 388,
+      "model_version": "sklearn-v2-rows408-category:nb,subcategory:svc,complexity:nb,priority:svc",
+      "trained_rows": 408,
+      "support_sha256": "8ca612fd93374969c257b4e815bb98b3426f8462e0e86d447dea44a9c52dbcda",
       "model_names": {
         "category": "nb",
         "subcategory": "svc",
@@ -29,7 +30,8 @@
       "corpus": {
         "path": "data/rag/gpb45_all_chunks.jsonl",
         "sha256": "50359aa9aba2b5643c5b1dbe0025081d4012e223ed2015174398420479e74f71",
-        "chunks": 88,
+        "chunks": 96,
+        "knowledge_sha256": "f1e489d5db683077656c92beb1ca912800089676ecb077495416a7878bd603fc",
         "document_versions": [
           "1.0"
         ]
@@ -41,7 +43,7 @@
           "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
           "encoder": "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
           "dimension": 384,
-          "index_fingerprint": "73f4dd3da33c5faa85295b1bc61ad8ac5db65c33fa7fd6663137b3e6caf55060"
+          "index_fingerprint": "63bf6f9d15c34dc242dc42dde21184c7a15f5160aefdb18a30dd6f807e8ef3a6"
         },
         "bge": {
           "path": "artifacts/retrieval/bge-m3.npz",
@@ -49,7 +51,7 @@
           "revision": "5617a9f61b028005a4858fdac845db406aefb181",
           "encoder": "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181",
           "dimension": 1024,
-          "index_fingerprint": "2d58c8b1a274877b4e33af05b3fe3762c93916e408346cd5bc048225183b70b8"
+          "index_fingerprint": "780be92c321485bfd31aebe18536be90f764035e830c03c1401924b1ee648b81"
         },
         "user2": {
           "path": "artifacts/retrieval/user2-small.npz",
@@ -57,7 +59,7 @@
           "revision": "23f65b34cf7632032061f5cc66c14714e6d4cee4",
           "encoder": "deepvk/USER2-small@23f65b34cf7632032061f5cc66c14714e6d4cee4",
           "dimension": 384,
-          "index_fingerprint": "7c0874cc52274836cabaefff0452b1aee3f9c02164aff84387677c6b24807ecd"
+          "index_fingerprint": "c051675c2641d814396dc9b023da58efe2e787406b920980a633533fd55c6f46"
         }
       }
     },

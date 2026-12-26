@@ -14,6 +14,7 @@ from pipeline.agent_intake.ml_safety import MANIFEST_SHA256
 from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.model import ARTIFACT_VERSION
 from pipeline.classification.modeling import SELECTED_MODELS
+from pipeline.classification.support import SUPPORT, support_examples
 from pipeline.classification.taxonomy import TAXONOMY_CONFIDENCE_CAP
 from pipeline.evaluation import (
     TARGETS,
@@ -24,10 +25,11 @@ from pipeline.evaluation import (
 from pipeline.orchestrator.splitting import DEFAULT_SPLITTER_THRESHOLD
 from pipeline.retrieval.answerability import DEFAULT_HEAD, USER2_HEAD
 from pipeline.retrieval.bge import BGEEncoder
-from pipeline.retrieval.chunks import DEFAULT_SOURCE, load_chunks
+from pipeline.retrieval.chunks import DEFAULT_SOURCE
 from pipeline.retrieval.config import DEFAULT_MODEL, INDEX_PATHS
 from pipeline.retrieval.dense import E5Encoder, User2Encoder
 from pipeline.retrieval.faq_cache import DEFAULT_SIMILARITY_THRESHOLD
+from pipeline.retrieval.handbook import CATALOG, indexed_chunks
 from pipeline.retrieval.index import index_fingerprint, read_index_metadata
 from pipeline.retrieval.reranker import EnglishRussianMiniLMReranker
 
@@ -77,14 +79,16 @@ def _answerability_entry(path: Path) -> dict[str, Any]:
 @lru_cache(maxsize=1)
 def build_release_manifest() -> dict[str, Any]:
     """Compute the pinned manifest from code, checked-in data and config files."""
-    chunks = load_chunks(DEFAULT_SOURCE)
+    chunks = indexed_chunks(DEFAULT_SOURCE)
     versions = sorted({chunk.version for chunk in chunks})
     if versions != [DOCUMENT_VERSION]:
         raise ManifestMismatch(f"Unexpected corpus versions: {versions}")
 
     split = load_holdout_split()
     synthetic = load_synthetic_train()
-    trained_rows = len(dedupe_templates(pd.concat([split.train, synthetic], ignore_index=True)))
+    trained_rows = len(
+        dedupe_templates(pd.concat([split.train, synthetic, support_examples()], ignore_index=True))
+    )
     model_names = {target: SELECTED_MODELS[target] for target in TARGETS}
     classifier_model_version = f"sklearn-v{ARTIFACT_VERSION}-rows{trained_rows}-" + ",".join(
         f"{target}:{model}" for target, model in model_names.items()
@@ -177,6 +181,7 @@ def build_release_manifest() -> dict[str, Any]:
                 "artifact_version": ARTIFACT_VERSION,
                 "model_version": classifier_model_version,
                 "trained_rows": trained_rows,
+                "support_sha256": _sha256(SUPPORT),
                 "model_names": model_names,
                 "confidence_threshold": CONFIDENCE_THRESHOLD,
                 "taxonomy_confidence_cap": TAXONOMY_CONFIDENCE_CAP,
@@ -187,6 +192,7 @@ def build_release_manifest() -> dict[str, Any]:
                     "path": _relative(DEFAULT_SOURCE),
                     "sha256": _sha256(DEFAULT_SOURCE),
                     "chunks": len(chunks),
+                    "knowledge_sha256": _sha256(CATALOG),
                     "document_versions": versions,
                 },
                 "indexes": indexes,

@@ -8,8 +8,9 @@ from zipfile import BadZipFile
 import numpy as np
 
 from .bm25 import BM25, tokenize_trigrams
-from .chunks import Chunk, SearchResult, load_chunks
+from .chunks import Chunk, SearchResult
 from .dense import Encoder, Vectors
+from .handbook import indexed_chunks
 
 
 def index_fingerprint(chunks: list[Chunk], encoder_identity: str) -> str:
@@ -53,7 +54,7 @@ def _validate_vectors(vectors: Vectors, rows: int, dimension: int) -> None:
 def build_index(source: Path, destination: Path, encoder: Encoder) -> int:
     if source.resolve() == destination.resolve():
         raise ValueError("Пути исходных данных и индекса должны различаться")
-    chunks = load_chunks(source)
+    chunks = indexed_chunks(source)
     vectors = encoder.passages([chunk.text for chunk in chunks])
     _validate_vectors(vectors, len(chunks), encoder.dimension)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +93,7 @@ class HybridSearch:
 
     def __init__(self, source: Path, index_path: Path, encoder: Encoder) -> None:
         self.encoder = encoder
-        self.chunks = load_chunks(source)
+        self.chunks = indexed_chunks(source)
         try:
             with np.load(index_path, allow_pickle=False) as saved:
                 fingerprint = saved["fingerprint"].item()
@@ -140,7 +141,8 @@ class HybridSearch:
         candidates = [
             index
             for index, chunk in enumerate(self.chunks)
-            if (products is None or chunk.product in products)
+            if ("~" not in chunk.chunk_id or (chunk_ids and chunk.chunk_id in chunk_ids))
+            and (products is None or chunk.product in products)
             and (version is None or chunk.version == version)
             and (chunk_ids is None or chunk.chunk_id in chunk_ids)
         ]
@@ -155,7 +157,7 @@ class HybridSearch:
         similarities = self.vectors[candidates] @ query_vector
         dense = dict(zip(candidates, similarities.tolist(), strict=True))
 
-        # На 88 фрагментах ранжируем всех кандидатов. Увеличение top_k
+        # На небольшом корпусе ранжируем всех кандидатов. Увеличение top_k
         # не должно менять порядок уже показанных результатов.
         fused = combine_scores(dense, lexical, trigrams)
         best = sorted(fused, key=fused.__getitem__, reverse=True)[:top_k]

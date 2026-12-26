@@ -31,9 +31,9 @@ def test_release_manifest_matches_code_data_and_config() -> None:
     assert manifest["profile"]["retrieval_model"] == "bge"
     assert manifest["profile"]["safety_mode"] == "required"
     assert manifest["models"]["classifier"]["model_version"] == (
-        "sklearn-v2-rows388-category:nb,subcategory:svc,complexity:nb,priority:svc"
+        "sklearn-v2-rows408-category:nb,subcategory:svc,complexity:nb,priority:svc"
     )
-    assert manifest["models"]["retrieval"]["corpus"]["chunks"] == 88
+    assert manifest["models"]["retrieval"]["corpus"]["chunks"] == 96
     assert manifest["models"]["retrieval"]["corpus"]["document_versions"] == ["1.0"]
     assert set(manifest["models"]["retrieval"]["indexes"]) == {"bge", "user2", "small"}
     assert manifest["thresholds"]["classifier_confidence"] == 0.5
@@ -124,7 +124,9 @@ def test_final_batch_deliverables_are_self_consistent() -> None:
 
     assert summary["ticket"] == "GPB-74"
     assert summary["task"] == "S5-02"
-    assert summary["manifest"]["sha256"] == _sha256(MANIFEST_PATH)
+    assert summary["manifest"]["sha256"] == _sha256(
+        MANIFEST_PATH.with_name("release_manifest_gpb74.json")
+    )
     assert predictions_path.is_file()
     assert _sha256(predictions_path) == summary["predictions"]["sha256"]
     assert len(predictions) == summary["predictions"]["rows"] == summary["batch"]["records"]

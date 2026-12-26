@@ -9,6 +9,7 @@ from unicodedata import normalize
 from pipeline.DataModels import Classification
 from pipeline.retrieval.chunks import Chunk
 from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.handbook import excerpt
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 
@@ -112,6 +113,8 @@ def match_card(query: str, classification: Classification | None) -> FAQCard | N
 
 def reviewed_excerpt(source: Chunk) -> str | None:
     """A reviewed primary-document quote may serve as a deterministic FAQ body."""
+    if "~" in source.chunk_id:
+        return excerpt(source)
     today = datetime.now(UTC).date()
     for entry in CARDS:
         if (
