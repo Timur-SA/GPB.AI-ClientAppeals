@@ -231,3 +231,44 @@ def test_welcome_screen_is_not_a_complaint(tmp_path, classifier):
     assert not LEGAL_PATTERN.search("Добро пожаловать")
     for verb in ("пожаловаться", "пожаловалась", "пожаловался", "пожалуемся", "пожалуюсь"):
         assert LEGAL_PATTERN.search(verb)
+
+
+def test_demo_contract_cold_and_warm_without_external_calls(tmp_path, classifier, monkeypatch):
+    import sys
+
+    from fastapi.testclient import TestClient
+    from pipeline.agent_intake import main as api
+
+    pytest.importorskip("requests")
+    from scripts import check_demo
+
+    def local_graph(**kwargs):
+        probe = LexicalProbe()
+        kwargs.update(
+            classifier=classifier, retrieval=probe, reranker=probe, answerability=StressHead()
+        )
+        return build_graph(**kwargs)
+
+    monkeypatch.setattr(api, "build_graph", local_graph)
+    monkeypatch.setenv("AGENT_SAFETY_MODE", "rules_only")
+    monkeypatch.setenv("L2_DRAFT_PROVIDER", "rules")
+    monkeypatch.delenv("AGENT_PUBLIC_API_URL", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    app = api.create_app(tmp_path / "demo.db", profile="development", allow_demo_auto=True)
+    with TestClient(app) as client:
+
+        def get(url, **kwargs):
+            return client.get(url.removeprefix("http://127.0.0.1:8000"))
+
+        def post(url, json, **kwargs):
+            return client.post(url.removeprefix("http://127.0.0.1:8000"), json=json)
+
+        monkeypatch.setattr(check_demo.requests, "get", get)
+        monkeypatch.setattr(check_demo.requests, "post", post)
+        monkeypatch.setattr(sys, "argv", ["check_demo"])
+        with pytest.raises(SystemExit, match="safety_mode=required"):
+            check_demo.main()
+        monkeypatch.setattr(sys, "argv", ["check_demo", "--rules-only"])
+        assert len(check_demo.CASES) == 9
+        check_demo.main()
+        check_demo.main()
