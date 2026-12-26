@@ -179,7 +179,14 @@ class Worker:
             try:
                 return await asyncio.to_thread(call, *arguments)
             except Exception as error:
-                logger.warning("LLM call failed (%d/%d): %s", attempt, TRIES, type(error).__name__)
+                detail = " ".join(str(error).split())[:300]
+                logger.warning(
+                    "LLM call failed (%d/%d): %s%s",
+                    attempt,
+                    TRIES,
+                    type(error).__name__,
+                    f": {detail}" if detail else "",
+                )
                 if attempt < TRIES:
                     await asyncio.sleep(self.pause * attempt)
         return None

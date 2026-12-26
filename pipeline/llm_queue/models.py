@@ -13,6 +13,8 @@ from pipeline.l2.openrouter import (
     OpenRouterDecisionsGenerator,
     OpenRouterDraftGenerator,
     config_with_model,
+    ensure_chat_model,
+    is_decisions_model,
 )
 
 logger = logging.getLogger(__name__)
@@ -22,7 +24,7 @@ def decision_api_for_model(model: str) -> str:
     """Выбирает протокол decision-модели: Decisions API или обычный chat completions."""
     configured = os.environ.get("DECISION_MODEL_API", "").strip().casefold()
     if configured in {"", "auto"}:
-        return "decisions" if model.casefold().endswith("-decisions") else "chat"
+        return "decisions" if is_decisions_model(model) else "chat"
     if configured not in {"chat", "decisions"}:
         raise ValueError("DECISION_MODEL_API должен быть auto, chat или decisions")
     return configured
@@ -45,19 +47,38 @@ class ModelSettings:
     @classmethod
     def from_env(cls) -> ModelSettings:
         base = OpenRouterConfig.from_env(model_var="SUMMARY_MODEL")
+        summary_role = (
+            "SUMMARY_MODEL" if os.environ.get("SUMMARY_MODEL", "").strip() else "OPENROUTER_MODEL"
+        )
+        ensure_chat_model(summary_role, base.model)
         raw_generation = os.environ.get("GENERATION_MODELS", "").strip()
+        generation_role = "GENERATION_MODELS" if raw_generation else summary_role
         if not raw_generation:
             raw_generation = base.model
         models = [item.strip() for item in raw_generation.split(",") if item.strip()]
         if not models:
             raise ValueError("GENERATION_MODELS не задаёт ни одной модели")
+        for model in models:
+            ensure_chat_model(generation_role, model)
         decision_model = os.environ.get("DECISION_MODEL", "").strip()
         if not decision_model:
             logger.warning("DECISION_MODEL не задана; используется SUMMARY_MODEL=%s", base.model)
             decision_model = base.model
         decision_config = config_with_model(base, decision_model)
+        decision_api = decision_api_for_model(decision_model)
+        if decision_api == "decisions":
+            if base.model.casefold() == decision_model.casefold():
+                raise ValueError(
+                    f"DECISION_MODEL={decision_model} работает через Decisions API и не может "
+                    "использоваться как SUMMARY_MODEL; укажите обычную chat-модель"
+                )
+            if any(model.casefold() == decision_model.casefold() for model in models):
+                raise ValueError(
+                    f"DECISION_MODEL={decision_model} работает через Decisions API и не может "
+                    "использоваться в GENERATION_MODELS; укажите другую модель"
+                )
         decision: OpenRouterDraftGenerator | OpenRouterDecisionsGenerator
-        if decision_api_for_model(decision_model) == "decisions":
+        if decision_api == "decisions":
             decision = OpenRouterDecisionsGenerator(decision_config)
         else:
             decision = OpenRouterDraftGenerator(decision_config)

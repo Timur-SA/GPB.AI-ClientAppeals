@@ -437,6 +437,15 @@ def test_queue_write_failure_keeps_l2_ticket(
     assert "hidden database context" not in caplog.text
 
 
+def test_worker_logs_llm_failure_detail(l2: Bench, caplog: pytest.LogCaptureFixture) -> None:
+    l2.send(L2_QUESTION)
+    l2.dispatcher.step()
+    with caplog.at_level("WARNING"):
+        l2.work("generate", FakeLLM(*[RuntimeError("HTTP 401: invalid_api_key")] * 3))
+
+    assert "LLM call failed (3/3): RuntimeError: HTTP 401: invalid_api_key" in caplog.text
+
+
 @pytest.mark.parametrize("provider_fails", [True, False])
 def test_l2_preserves_local_draft_during_redis_outage_and_worker_failure(
     l2: Bench, provider_fails: bool

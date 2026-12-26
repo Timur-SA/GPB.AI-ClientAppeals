@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
 import pytest
@@ -455,6 +456,73 @@ def test_openrouter_decisions_rejects_chat_completion_response(
 
     with pytest.raises(RuntimeError, match="malformed response"):
         client.decide("state", {"q": {"type": "noul", "instructions": "?"}})
+
+
+def test_openrouter_http_error_reports_status_and_redacts_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openrouter_env(monkeypatch)
+    generator = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    error = HTTPError(
+        "https://openrouter.example.test/api/v1/chat/completions",
+        401,
+        "Unauthorized",
+        {},
+        io.BytesIO(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "invalid_api_key",
+                        "message": "No auth credentials found for sk-or-test-secret",
+                    }
+                }
+            ).encode("utf-8")
+        ),
+    )
+    opener = Mock()
+    opener.open.side_effect = error
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+    context = DraftContext(
+        client_text="Перевод не дошёл.",
+        facts="",
+        reference=None,
+        regulation_excerpt=None,
+    )
+
+    with pytest.raises(RuntimeError, match=r"HTTP 401: invalid_api_key: No auth") as raised:
+        generator(context)
+
+    assert "sk-or-test-secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("summary", "generation"),
+    [
+        ("openai/gpt-6-luna-decisions", "openai/gpt-6-luna"),
+        ("openai/gpt-6-luna", "openai/gpt-6-luna-decisions"),
+    ],
+)
+def test_model_settings_rejects_decisions_model_for_text_roles(
+    monkeypatch: pytest.MonkeyPatch, summary: str, generation: str
+) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_MODEL", summary)
+    monkeypatch.setenv("GENERATION_MODELS", generation)
+    monkeypatch.setenv("DECISION_MODEL", "openai/gpt-6-luna-decisions")
+
+    with pytest.raises(ValueError, match="Decisions-модель"):
+        ModelSettings.from_env()
+
+
+def test_draft_generator_rejects_decisions_model_from_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_MODEL", "openai/gpt-6-luna-decisions")
+    monkeypatch.delenv("SUMMARY_MODEL", raising=False)
+
+    with pytest.raises(ValueError, match="OPENROUTER_MODEL=.*Decisions-модель"):
+        draft_generator_from_env()
 
 
 def test_model_settings_auto_selects_decisions_api(
