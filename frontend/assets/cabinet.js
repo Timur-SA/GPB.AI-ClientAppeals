@@ -237,6 +237,9 @@ document.addEventListener('submit', e => {
 const KEY = 'cabinet-token'; // сеанс вкладки, чтобы обновление страницы не требовало входа
 let TOKEN = null, ROLE; try { TOKEN = sessionStorage.getItem(KEY); } catch {}
 const keep = t => { TOKEN = t || null; try { t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY); } catch {} };
+// Ссылка из QR-кода: ключ стоит после #, поэтому не попадает в журналы сервера
+let QR = null; try { QR = parent.location.hash.match(/^#qr=([\w-]{20,})$/)?.[1] || null; } catch {}
+if (QR) keep();
 const asked = type => [...SENT.values()].some(x => x.type === type);
 function login() {
   if (asked('login')) return; const l = $('#lname').value, p = $('#lpass').value;
@@ -409,11 +412,13 @@ addEventListener('message', e => {
   const { data, data_version, stats, stats_version, stats_error, clients, results, error, evaluation, role } = args; let secret = false;
   for (const r of results) {
     const a = SENT.get(r.id); if (!['login', 'session', 'logout'].includes(a?.type)) continue; SENT.delete(r.id); secret = true;
-    if (a.type === 'login') { if (r.error) { $('#lerr').textContent = r.error; $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').select(); } else keep(r.token); } else if (r.error || a.type === 'logout') keep();
+    if (a.login === 'qr') { QR = null; parent.history.replaceState(null, '', parent.location.pathname + parent.location.search); }
+    if (a.type === 'login') { if (r.error) { $('#lerr').textContent = a.login === 'qr' ? 'QR-код больше не действует. Войдите по логину и паролю' : r.error; $('#lgo').disabled = false; $('#lgo').textContent = 'Войти'; $('#lpass').select(); } else keep(r.token); } else if (r.error || a.type === 'logout') keep();
   }
   if (secret) flush(); // пароль не должен оставаться в последнем сообщении
   // Соединение прервалось: сервер забыл роль, но ключ сеанса ещё есть
   if (!role && TOKEN) { if (!asked('session')) ask({ type: 'session', token: TOKEN }); return; }
+  if (!role && QR) { if (!asked('login')) ask({ type: 'login', login: 'qr', password: QR }); return; }
   const fresh = (role || null) !== ROLE; if (fresh) enter(role || null);
   if (!role) return;
   const queueChanged = data_version !== ticketVersion, statsChanged = stats_version !== statsVersion;

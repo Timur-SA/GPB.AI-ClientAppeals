@@ -288,7 +288,7 @@ class CabinetTests(unittest.TestCase):
     def test_saved_accounts_have_only_hashes(self):
         accounts = json.loads(auth.ACCOUNTS.read_text(encoding='utf-8'))
         self.assertEqual({name: sorted(item) for name, item in accounts.items()},
-                         {'operator': ['hash', 'role', 'salt'], 'client': ['hash', 'role', 'salt']})
+                         {name: ['hash', 'role', 'salt'] for name in ('operator', 'client', 'qr')})
 
 
 if __name__ == '__main__':

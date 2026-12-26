@@ -8,5 +8,10 @@
     "role": "client",
     "salt": "0803def829ad0a02b1d1a9611f743124",
     "hash": "d4ce1e0cc42f80a0d795a7a63e504c01215f6587444500bb6155f44ca65c3289"
+  },
+  "qr": {
+    "role": "operator",
+    "salt": "8ef698babdffe98440487911b053f326",
+    "hash": "3991502b3ccf571e4f787f0df84dd86138517d374d45f7b5fe9043dd7bd0262e"
   }
 }
