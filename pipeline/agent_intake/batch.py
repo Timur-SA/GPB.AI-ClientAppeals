@@ -190,6 +190,32 @@ class BatchProcessor:
                 request_id=source_id if isinstance(source_id, str) else None,
                 error=detail,
             )
+        # accept() deliberately replays the original receipt. A manual handoff
+        # can since have reopened the ticket. Export a single current snapshot
+        # without modifying that receipt or attempting to send the answer again.
+        delivery = "sent" if state.reply_sent else "not_sent"
+        if self.intake.traces is not None:
+            outcome = self.intake.traces.outcome(UUID(state.request_id))
+            if outcome is None:
+                return BatchItemResult(
+                    line=line,
+                    status="rejected",
+                    request_id=state.request_id,
+                    error="Missing persisted outcome",
+                )
+            delivery = outcome["delivery_status"] or "not_sent"
+            decision = outcome["decision"]
+            reasons = state.reasons
+            if decision != state.decision:
+                reasons = [outcome["first_blocking_gate"] or "delivery_incomplete"]
+            state = state.model_copy(
+                update={
+                    "decision": decision,
+                    "reasons": reasons,
+                    "ticket_status": outcome["ticket_status"],
+                    "reply_sent": decision == "auto" and delivery == "sent",
+                }
+            )
         classification = state.classification
         cause = state.reasons[0] if state.decision == "escalated" else None
         return BatchItemResult(
@@ -206,7 +232,7 @@ class BatchProcessor:
             thread_id=state.thread_id,
             decision=state.decision,
             ticket_status=state.ticket_status,
-            delivery_status="sent" if state.reply_sent else "not_sent",
+            delivery_status=delivery,
             reasons=state.reasons,
             clarification=state.clarification,
         )

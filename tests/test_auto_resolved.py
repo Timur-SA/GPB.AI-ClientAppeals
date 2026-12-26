@@ -117,6 +117,23 @@ def test_batch_exposes_confirmed_auto_delivery(tmp_path):
             "sent",
             "auto-resolved",
         )
+        key = item["internal_request_id"]
+        client.post(
+            f"/v1/tickets/{key}/escalate",
+            json={"reason": "operator_request", "priority": "high", "summary": "", "draft": ""},
+        ).raise_for_status()
+        repeated = client.post(
+            "/v1/batch", json={"format": "jsonl", "content": json.dumps(payload)}
+        ).json()["items"][0]
+        current = client.get(f"/v1/requests/{key}/outcome").json()
+        for field in ("decision", "delivery_status", "ticket_status"):
+            assert repeated[field] == current[field]
+        assert repeated["decision"] == "escalated" and repeated["ticket_status"] == "open"
+        assert repeated["reply"] != item["reply"]
+        assert repeated["escalation_reason"] == "manual_escalation"
+        assert client.get(f"/v1/requests/{key}/trace").json()["decision"] == "auto"
+        with closing(sqlite3.connect(tmp_path / "agent.sqlite3")) as db:
+            assert db.execute("SELECT count(*) FROM sent_replies").fetchone() == (1,)
 
 
 def test_auto_requires_verified_answer_and_sent_reply() -> None:
