@@ -36,6 +36,7 @@ from pipeline.retrieval.answerability import Answerability
 from pipeline.retrieval.reranker import Reranker
 
 if TYPE_CHECKING:
+    from pipeline.llm_queue.store import JobStore
     from pipeline.retrieval.index import HybridSearch
 
 EDGES = {
@@ -63,6 +64,7 @@ def build_graph(
     safety_mode: str | None = None,
     splitter: Splitter | None = None,
     l2_draft_generator: DraftGenerator | None = None,
+    llm_jobs: JobStore | None = None,
 ) -> Graph:
     if (reranker is not None or answerability is not None) and retrieval is None:
         raise ValueError("Для проверки источников нужен индекс поиска")
@@ -100,10 +102,11 @@ def build_graph(
             registry.toolbox(ClassificationNode.name, ClassificationNode.allowed_tools),
             resolve_clarification=answerability is not None,
         ),
-        Stage.AUTO: AutoNode(registry.toolbox(AutoNode.name, AutoNode.allowed_tools)),
+        Stage.AUTO: AutoNode(registry.toolbox(AutoNode.name, AutoNode.allowed_tools), llm_jobs),
         Stage.L2: L2Node(
             registry.toolbox(L2Node.name, L2Node.allowed_tools),
             l2_draft_generator,
+            llm_jobs,
         ),
         Stage.ESCALATED: EscalatedNode(
             registry.toolbox(EscalatedNode.name, EscalatedNode.allowed_tools)

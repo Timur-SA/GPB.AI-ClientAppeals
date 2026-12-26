@@ -11,9 +11,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
-from pipeline.DataModels import Channel, ResolutionType
+from pipeline.DataModels import Channel, ResolutionType, Stage
 from pipeline.knowledge_documents import DOCUMENT_TITLES
 from pipeline.l2.openrouter import draft_generator_from_env
+from pipeline.llm_queue.store import JobStore
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.classification import KeywordClassifier
 from pipeline.orchestrator.traces import TraceRepository
@@ -139,6 +140,19 @@ def create_app(
         answerability = create_answerability(retrieval.encoder)
     retrieval_version = os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0")
     l2_draft_generator = draft_generator_from_env()
+    # REDIS_URL включает очередь только вместе с явно выбранным OpenRouter.
+    redis_url = os.environ.get("REDIS_URL", "").strip()
+    if redis_url and l2_draft_generator is None:
+        raise ValueError("Очередям REDIS_URL нужна нейросеть: задайте L2_DRAFT_PROVIDER=openrouter")
+    jobs = JobStore(database_path)
+    dispatcher = None
+    if redis_url:
+        from pipeline.llm_queue.dispatcher import Dispatcher
+
+        try:
+            dispatcher = Dispatcher.from_url(redis_url, jobs)
+        except ValueError:
+            raise ValueError("Некорректный REDIS_URL для очереди L2") from None
     graph = build_graph(
         history=history,
         crm=crm,
@@ -151,6 +165,7 @@ def create_app(
         auto_enabled=profile == "production" or (profile == "development" and allow_demo_auto),
         safety_mode=safety_mode,
         l2_draft_generator=l2_draft_generator,
+        llm_jobs=jobs if dispatcher is not None else None,
     )
     runtime = configured_runtime(safety_mode)
     sessions = Sessions(database_path)
@@ -175,7 +190,12 @@ def create_app(
         traces.initialize()
         sessions.initialize()
         desk.initialize()
+        jobs.initialize()
+        if dispatcher is not None:
+            dispatcher.start()
         yield
+        if dispatcher is not None:
+            dispatcher.stop()
 
     app = FastAPI(title="Assistant Message Intake", version="0.1.1", lifespan=lifespan)
     app.state.intake_service = service
@@ -303,6 +323,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Thread not found") from error
 
         assert state.thread_id is not None  # IntakeService validates this invariant.
+        job_status = jobs.status(UUID(state.request_id))
         return AcceptedMessage(
             request_id=UUID(state.request_id),
             thread_id=state.thread_id,
@@ -311,6 +332,8 @@ def create_app(
             clarification=state.clarification,
             reply=client_reply(state),
             sources=reply_sources(state),
+            ticket_id=state.ticket_id if job_status is not None else None,
+            status=job_status,
         )
 
     @app.post(
@@ -355,6 +378,7 @@ def create_app(
             sources=reply_sources(state),
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
+            status=jobs.status(UUID(state.request_id)),
         )
 
     def replay_long_message(request: Request, body: dict[str, Any]) -> AcceptedMessage | None:
@@ -520,6 +544,11 @@ def create_app(
         record = traces.get(request_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Trace not found")
+        l2_event = next((event for event in record.trace if event.node is Stage.L2), None)
+        if l2_event is not None:
+            usage = jobs.draft_usage(request_id)
+            if usage is not None:
+                l2_event.details.update(usage)
         return TraceResponse.model_validate(record.model_dump(mode="python"))
 
     return app

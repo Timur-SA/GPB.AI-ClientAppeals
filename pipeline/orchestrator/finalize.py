@@ -138,13 +138,18 @@ def assert_consistent(
                     problems.append("auto decision has no verified answer")
                 if not state.reply_verified:
                     problems.append("auto decision reply is not verified")
-                if not state.reply_sent:
-                    problems.append("auto decision reply was not sent")
+                queued = state.ticket_status == "queued"
+                if state.reply_sent == queued:
+                    problems.append(
+                        "queued reply is marked as sent"
+                        if queued
+                        else "auto decision reply was not sent"
+                    )
                 if len(state.retrieved_chunks) != 1 or not (
                     state.retrieved_chunks[0].chunk.chunk_id.startswith("faq-")
                 ):
                     problems.append("auto decision requires exactly one allowed FAQ source")
-                if state.ticket_status != "auto-resolved":
+                if state.ticket_status not in {"auto-resolved", "queued"}:
                     problems.append("auto decision ticket is not auto-resolved")
     elif state.decision == ResolutionType.ESCALATED.value:
         cause = escalation_cause(state)

@@ -257,7 +257,7 @@ def retry_failed_submission(failed):
 
 
 PRIORITIES = {'low': 'Низкий', 'normal': 'Обычный', 'high': 'Высокий', 'urgent': 'Срочный', 'critical': 'Критический'}
-TICKET_STATUSES = {'open': 'Открыт', 'auto-resolved': 'Решён автоматически', 'closed': 'Закрыт'}
+TICKET_STATUSES = {'open': 'Открыт', 'queued': 'Готовим ответ', 'auto-resolved': 'Решён автоматически', 'closed': 'Закрыт'}
 COMPLEXITIES = {'simple': 'Типовой вопрос', 'complex': 'Нужна дополнительная проверка', 'escalation': 'Требуется участие человека'}
 STEPS = {'intake': 'Приём сообщения', 'crm': 'Проверка данных клиента', 'safety': 'Проверка безопасности',
          'classification': 'Определение темы', 'retrieval': 'Поиск по документам', 'knowledge': 'Поиск по документам',

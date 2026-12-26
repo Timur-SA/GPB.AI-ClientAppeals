@@ -61,11 +61,14 @@ class AcceptedMessage(BaseModel):
     clarification: str | None = None
     reply: str
     sources: list[ReplySource] = Field(default_factory=list)
+    ticket_id: UUID | None = None
+    status: str | None = Field(
+        default=None, description="queued, пока ответ или черновик готовит нейросеть"
+    )
 
 
 class ChannelAcceptedMessage(AcceptedMessage):
     channel: Channel
-    ticket_id: UUID | None = None
     ticket_queue: str | None = None
 
 

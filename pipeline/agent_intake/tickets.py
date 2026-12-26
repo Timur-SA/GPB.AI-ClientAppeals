@@ -233,7 +233,7 @@ class TicketRepository:
                 """
                 UPDATE tickets SET queue = 'human_review', escalation_reason = ?, priority = ?,
                     entities_json = ?, summary = ?, draft = ?,
-                    status = CASE WHEN status = 'auto-resolved' THEN 'open' ELSE status END
+                    status = CASE WHEN status IN ('auto-resolved', 'queued') THEN 'open' ELSE status END
                 WHERE request_id = ?
                 """,
                 (

@@ -56,7 +56,7 @@ main{flex:1;width:100%;max-width:1520px;margin:0 auto;padding:24px 32px 28px;dis
 .files svg{width:16px;height:18px}.files span{padding-right:6px;margin-right:1px;border-right:1px solid var(--blue)}
 .mini{width:92px;height:56px}
 .st{text-align:center}.st b{display:inline-block;font-weight:600;font-size:16px;line-height:1.2;padding:8px 16px;border-radius:10px;min-width:150px;--c:#fbd8d2;background:var(--c);color:#8f1c12}
-.st.autosent b{--c:#c3ecf0;color:#07505c}.st.sent b,.st.hold b{--c:#c9edd1;color:#14552f}
+.st.autosent b{--c:#c3ecf0;color:#07505c}.st.prep b{--c:#fce3a8;color:#5f4300}.st.sent b,.st.hold b{--c:#c9edd1;color:#14552f}
 .none{padding:48px 20px;text-align:center;color:var(--mut)}.none b{display:block;color:var(--ink);font-size:18px}
 @container queue (max-width:720px){
  .qhead{padding:18px 16px 12px}.find{margin-left:0;flex:1 1 100%}.list{padding-inline:16px}.legend{padding-inline:16px}
@@ -80,7 +80,7 @@ main{flex:1;width:100%;max-width:1520px;margin:0 auto;padding:24px 32px 28px;dis
 .dset select,.dset input:not([type=file]){height:46px;width:100%;border:1px solid var(--edge);border-radius:10px;background:#fff;padding:0 12px;color:var(--ink)}
 .dset [type=file]{position:absolute;opacity:0;inset:24px 0 auto;height:46px;width:100%;cursor:pointer}.dset [type=file]:focus-visible+.btn{outline:3px solid var(--blue);outline-offset:2px}
 .derr{color:var(--red-t);font-weight:600;margin-top:12px}
-.dres{display:flex;flex-wrap:wrap;gap:2px 18px;margin-top:12px;padding:14px 18px;border-radius:12px;background:#dbe6fd}.dres b{flex-basis:100%;font-weight:600;font-size:19px}.dres.auto{background:#c3ecf0}.dres.escalated{background:#fbd8d2}.dres.clarify{background:#fce3a8}
+.dres{display:flex;flex-wrap:wrap;gap:2px 18px;margin-top:12px;padding:14px 18px;border-radius:12px;background:#dbe6fd}.dres b{flex-basis:100%;font-weight:600;font-size:19px}.dres.auto{background:#c3ecf0}.dres.escalated{background:#fbd8d2}.dres.clarify,.dres.prep{background:#fce3a8}
 /* вход и кабинет клиента */
 body:not([data-role=operator]) :is(.nav,.try,#desk,#metrics),body:not([data-role=guest]) #login,body:not([data-role=client]) #client,body:is([data-role=guest],[data-role=loading]) .exit{display:none!important}
 .exit{gap:8px}.top .try+.exit{margin-left:-20px}body[data-role=client] .top .exit{margin-left:auto}

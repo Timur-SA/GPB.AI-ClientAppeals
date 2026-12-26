@@ -18,7 +18,7 @@ jobs:
       - name: Install API and test dependencies
         run: >-
           python -m pip install -r requirements-api.txt
-          "pandas>=2.2" "scikit-learn>=1.9.1" "pytest>=8.3" httpx2
+          "pandas>=2.2" "scikit-learn>=1.9.1" "pytest>=8.3" httpx2 "fakeredis>=2.42.0"
       - name: Run full test suite
         env:
           PYTHONPATH: .

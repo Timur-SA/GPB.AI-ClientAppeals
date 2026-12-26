@@ -186,9 +186,9 @@ class OpenRouterDraftGenerator:
         return self.generate(context)
 
     def generate(self, context: DraftContext) -> str:
-        return self._complete(SYSTEM_PROMPT, _prompt(context))
+        return self.complete(SYSTEM_PROMPT, _prompt(context), l2=True)
 
-    def _complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, *, l2: bool = False) -> str:
         payload: dict[str, object] = {
             "model": self.config.model,
             "messages": [
@@ -235,19 +235,22 @@ class OpenRouterDraftGenerator:
         except OSError, ValueError:
             raise RuntimeError("OpenRouter request failed") from None
         finally:
-            record_external_token_usage(
-                input_tokens=_tokens(usage, "prompt_tokens"),
-                output_tokens=_tokens(usage, "completion_tokens"),
-                input_rub_per_million=self.config.input_rub_per_million,
-                output_rub_per_million=self.config.output_rub_per_million,
-            )
+            if l2:
+                record_external_token_usage(
+                    input_tokens=_tokens(usage, "prompt_tokens"),
+                    output_tokens=_tokens(usage, "completion_tokens"),
+                    input_rub_per_million=self.config.input_rub_per_million,
+                    output_rub_per_million=self.config.output_rub_per_million,
+                )
         content = message.get("content")
         text = _extract_text(content)
         if not text:
             logger.warning("OpenRouter returned empty draft")
             raise RuntimeError("OpenRouter returned empty draft")
         if len(text) > MAX_DRAFT_CHARS:
-            raise RuntimeError("OpenRouter draft too large")
+            if l2:
+                raise RuntimeError("OpenRouter draft too large")
+            text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
         return text
 
 

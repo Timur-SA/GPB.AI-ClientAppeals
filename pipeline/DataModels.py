@@ -213,7 +213,7 @@ class AgentState(BaseModel):
     intake_degraded: bool = False
     crm_context: CRMClientContext | None = None
     batch_profile: CRMClientContext | None = Field(default=None, repr=False, exclude=True)
-    # Пакетный прогон не вызывает внешнего генератора черновика L2.
+    # Пакетный прогон обходится без очередей и внешней генерации черновика L2.
     inline: bool = Field(default=False, repr=False, exclude=True)
     crm_degraded: bool = False
     safety: SafetyVerdict | None = None

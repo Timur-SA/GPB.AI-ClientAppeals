@@ -1,0 +1,71 @@
+# Очереди к нейросети поверх профиля USER2. Всего пять контейнеров:
+# assistant-ui, assistant-api, redis, llm-generator, llm-verifier.
+# Запуск с L2_DRAFT_PROVIDER=openrouter и настроенными OPENROUTER_API_KEY и OPENROUTER_MODEL:
+# docker compose -f compose.user2.yml -f compose.queue.yml up --build --wait --wait-timeout 900
+# Возврат к работе без очередей:
+#   docker compose -f compose.user2.yml up --build --wait --wait-timeout 900 --remove-orphans
+
+x-worker: &worker
+  build:
+    context: .
+    dockerfile: Dockerfile.worker
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:?Set L2_DRAFT_PROVIDER=openrouter}"
+    LLM_WORKER_SLOTS: "${LLM_WORKER_SLOTS:-4}"
+    OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+    OPENROUTER_MODEL: "${OPENROUTER_MODEL:-}"
+    OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
+    OPENROUTER_TIMEOUT_SEC: "${OPENROUTER_TIMEOUT_SEC:-20}"
+    OPENROUTER_APP_TITLE: "${OPENROUTER_APP_TITLE:-}"
+    OPENROUTER_HTTP_REFERER: "${OPENROUTER_HTTP_REFERER:-}"
+    OPENROUTER_MAX_TOKENS: "${OPENROUTER_MAX_TOKENS:-1024}"
+    OPENROUTER_REASONING: "${OPENROUTER_REASONING:-off}"
+    OPENROUTER_INPUT_RUB_PER_MILLION: "${OPENROUTER_INPUT_RUB_PER_MILLION:-}"
+    OPENROUTER_OUTPUT_RUB_PER_MILLION: "${OPENROUTER_OUTPUT_RUB_PER_MILLION:-}"
+  depends_on:
+    redis:
+      condition: service_healthy
+  # Начатый запрос к нейросети успевает закончиться при остановке.
+  stop_grace_period: 30s
+  mem_limit: 160m
+  restart: unless-stopped
+
+services:
+  assistant-api:
+    environment:
+      L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:?Set L2_DRAFT_PROVIDER=openrouter}"
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10m
+
+  # Порт наружу не открыт. На диск ничего не пишет: журнал заданий хранится в базе API.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "32mb", "--maxmemory-policy", "noeviction"]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  llm-generator:
+    <<: *worker
+    command: ["generate"]
+
+  llm-verifier:
+    <<: *worker
+    command: ["verify"]

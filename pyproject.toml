@@ -10,6 +10,7 @@ dependencies = [
     "numpy>=2.0",
     "pandas>=2.2",
     "pydantic>=2.14.4",
+    "redis>=8.2.1,<9",
     "scikit-learn>=1.9.1",
     "seaborn>=0.13.2",
     "torch>=2.15.0,<2.16",
@@ -25,6 +26,7 @@ frontend = [
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.42.0",
     "httpx2>=2.18.2",
     "pytest>=8.3.0",
     "ruff>=0.8.0",
