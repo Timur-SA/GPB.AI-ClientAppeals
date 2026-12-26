@@ -59,7 +59,9 @@ def faq_chunk() -> Chunk:
     return next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "faq-v1.0-2-1")
 
 
-SUPPORTED_DRAFT = "Спасибо за обращение. " + " ".join(faq_chunk().text.split("\n\n", 2)[2].split())
+SUPPORTED_DRAFT = f"Спасибо за обращение. {faq_chunk().section} " + " ".join(
+    faq_chunk().text.split("\n\n", 2)[2].split()
+)
 
 
 class FakeLLM:

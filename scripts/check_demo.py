@@ -41,6 +41,22 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def check_operator_access(base):
+    headers = api_client._operator_headers()
+    require(headers, "задайте AGENT_OPERATOR_TOKEN для API и терминала проверки")
+    response = requests.get(
+        f"{base}/v1/operator/tickets",
+        params={"client_id": "demo-client", "limit": 1},
+        headers=headers,
+        timeout=5,
+    )
+    require(
+        response.status_code not in {401, 403},
+        "API отклонил AGENT_OPERATOR_TOKEN. Используйте тот же токен, с которым запущен API",
+    )
+    response.raise_for_status()
+
+
 def check_answer(endpoint, result, chunk: Chunk):
     require(len(result["sources"]) == 1, "ожидается один источник FAQ")
     source = result["sources"][0]
@@ -125,11 +141,14 @@ def check_case(endpoint, question, route, expected, chunks):
         )
     else:
         require("route_ticket" in names and ticket["queue"] == expected, "проверьте очередь L2")
-        url = f"{api_client.api_base(endpoint)}/v1/tickets/{payload['request_id']}"
+        base = api_client.api_base(endpoint)
+        url = f"{base}/v1/tickets/{payload['request_id']}"
         staff = requests.get(url, headers=api_client._operator_headers(), timeout=5)
         staff.raise_for_status()
         require(not ticket.get("draft"), "клиентский API показывает черновик L2")
-        require((staff.json().get("draft") or "").strip(), "пустой черновик L2")
+        if not (staff.json().get("draft") or "").strip():
+            check_operator_access(base)
+            raise ValueError("пустой черновик L2")
         require(
             result["reply"] == "Обращение принято и направлено в профильную команду.",
             "проверьте уведомление для клиента",
@@ -142,6 +161,12 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     base = f"http://127.0.0.1:{args.port}"
+    try:
+        check_operator_access(base)
+    except ValueError as error:
+        raise SystemExit(f"Проверка доступа к черновикам не прошла — {error}") from None
+    except requests.RequestException:
+        raise SystemExit("Проверка доступа к черновикам не прошла — API недоступен") from None
     try:
         ready = requests.get(f"{base}/readyz", timeout=5)
         ready.raise_for_status()

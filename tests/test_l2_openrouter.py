@@ -352,8 +352,9 @@ def test_regulation_scope_must_match_and_qualifications_stay_with_the_draft(
     assert bool(result.reference) is provider_allowed
     assert generator.called is provider_allowed
     if provider_allowed:
-        assert result.draft.startswith(regulation.text)
-        generator.return_value = f"Спасибо за обращение. {regulation.text}"
+        full_excerpt = f"{regulation.section}. {regulation.text}"
+        assert result.draft.startswith(full_excerpt)
+        generator.return_value = f"Спасибо за обращение. {full_excerpt}"
         verified = build_l2_briefing(
             question, {}, [regulation], product="payments_transfers", draft_generator=generator
         )
@@ -363,12 +364,20 @@ def test_regulation_scope_must_match_and_qualifications_stay_with_the_draft(
         assert partial not in result.draft
 
 
-def test_qualified_section_stays_in_the_insertable_draft_body() -> None:
+@pytest.mark.parametrize(
+    ("section", "question"),
+    [
+        ("Возврат комиссии только для внутренних переводов", "за внутренний перевод"),
+        ("Возврат комиссии при условии перевода с дебетовой карты", "за перевод с дебетовой карты"),
+        ("Возврат комиссии при переводе по СБП", "за перевод по СБП"),
+    ],
+)
+def test_qualified_section_stays_in_the_insertable_draft_body(section: str, question: str) -> None:
     regulation = Chunk(
-        section="Возврат комиссии только для внутренних переводов",
+        section=section,
         text="Возврат комиссии занимает три рабочих дня.",
     )
-    question = "Какой срок возврата комиссии за внутренний перевод?"
+    question = f"Какой срок возврата комиссии {question}?"
     expected = f"{regulation.section}. {regulation.text}"
     provider = Mock(return_value=regulation.text)
     result = build_l2_briefing(
