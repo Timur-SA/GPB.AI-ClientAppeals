@@ -27,12 +27,15 @@ from pipeline.agent_intake.tools import PREPARE_TEXT
 from pipeline.answers import build_faq_answer
 from pipeline.DataModels import AgentState, Channel, Classification, Complexity, Priority
 from pipeline.llm_queue.dispatcher import Dispatcher
+from pipeline.llm_queue.faq import check_answer_decisions, decision_questions, decision_state
 from pipeline.llm_queue.messages import (
     FAQ_GENERATE,
     FAQ_VERIFY,
     L2_DRAFT,
     RESULTS,
+    FaqJob,
     JobResult,
+    SourceChunk,
 )
 from pipeline.llm_queue.store import JobStore
 from pipeline.llm_queue.worker import Worker
@@ -124,9 +127,9 @@ class FakeLLM:
 class FakeModels:
     """Один FakeLLM на все роли для простых тестовых сценариев."""
 
-    def __init__(self, llm: FakeLLM) -> None:
+    def __init__(self, llm: FakeLLM, decision: Any | None = None) -> None:
         self.generation = (llm,)
-        self.decision = llm
+        self.decision = decision or llm
         self.summary = llm
 
     @property
@@ -201,12 +204,12 @@ class Bench:
             inline=inline,
         )
 
-    def work(self, role: str, llm: FakeLLM) -> None:
+    def work(self, role: str, llm: FakeLLM, *, decision: Any | None = None) -> None:
         """Разбирает всё, что сейчас лежит в очередях роли."""
 
         async def drain() -> None:
             redis = fakeredis.FakeAsyncRedis(server=self.server, decode_responses=True, protocol=2)
-            worker: Any = Worker(redis, role, FakeModels(llm), pause=0)  # ty: ignore[invalid-argument-type]
+            worker: Any = Worker(redis, role, FakeModels(llm, decision), pause=0)  # ty: ignore[invalid-argument-type]
             await worker._create_groups()
             while any([await redis.xlen(stream) for stream in worker.streams]):
                 for item in await worker._take("test"):
@@ -496,6 +499,61 @@ def test_job_of_crashed_worker_is_taken_by_another(
     monkeypatch.setattr("pipeline.llm_queue.worker.ABANDONED_MS", 0)
     bench.work("generate", FakeLLM("Ответ."))
     assert bench.redis.xlen(FAQ_VERIFY) == 1
+
+
+def test_verify_uses_decisions_api_answers(bench: Bench) -> None:
+    state = bench.send()
+    bench.dispatcher.step()
+    bench.work("generate", FakeLLM())
+
+    class DecisionClient:
+        uses_decisions_api = True
+
+        def __init__(self) -> None:
+            self.request: tuple[object, dict[str, object]] | None = None
+
+        def decide(self, state: object, questions: dict[str, object]) -> dict[str, object]:
+            self.request = (state, questions)
+            return {
+                "verdict": {"type": "choice", "choice": "valid", "confidence": 0.9},
+                "answers_question": {"type": "noul", "noul": 0.95},
+                "factually_supported": {"type": "noul", "noul": 0.9},
+                "entities_preserved": {"type": "noul", "noul": 0.8},
+            }
+
+    decision = DecisionClient()
+    bench.work("verify", FakeLLM(), decision=decision)
+    bench.dispatcher.step()
+
+    assert bench.ticket(state).status == "auto-resolved"
+    assert decision.request is not None
+    _, questions = decision.request
+    assert questions["verdict"]["type"] == "choice"
+    assert questions["answers_question"]["type"] == "noul"
+
+
+def test_answer_decision_parser_rejects_non_binary_noul(bench: Bench) -> None:
+    job = FaqJob(
+        request_id=uuid4(),
+        question="Какой лимит?",
+        sources=[SourceChunk(chunk_id="faq-1", section="Раздел", text="Лимит 1 млн.")],
+        faq_question="Какой лимит?",
+        faq_answer="Лимит 1 млн.",
+        draft="Лимит 1 млн.",
+    )
+    assert decision_state(job)["вопрос_клиента"] == "Какой лимит?"
+    assert decision_questions()["verdict"]["type"] == "choice"
+
+    def decide(_: object, __: dict[str, object]) -> dict[str, object]:
+        return {
+            "verdict": {"type": "choice", "choice": "valid"},
+            "answers_question": {"type": "noul", "noul": "yes"},
+            "factually_supported": {"type": "noul", "noul": 0.9},
+            "entities_preserved": {"type": "noul", "noul": 0.9},
+        }
+
+    with pytest.raises(ValueError, match="вероятностью"):
+        check_answer_decisions(job, decide)
 
 
 def test_queue_carries_no_unmasked_card(l2: Bench) -> None:

@@ -10,6 +10,7 @@ from urllib.request import Request, build_opener
 
 from pipeline.l2.openrouter import (
     OpenRouterConfig,
+    OpenRouterDecisionsGenerator,
     OpenRouterDraftGenerator,
     config_with_model,
 )
@@ -17,15 +18,29 @@ from pipeline.l2.openrouter import (
 logger = logging.getLogger(__name__)
 
 
+def decision_api_for_model(model: str) -> str:
+    """Выбирает протокол decision-модели: Decisions API или обычный chat completions."""
+    configured = os.environ.get("DECISION_MODEL_API", "").strip().casefold()
+    if configured in {"", "auto"}:
+        return "decisions" if model.casefold().endswith("-decisions") else "chat"
+    if configured not in {"chat", "decisions"}:
+        raise ValueError("DECISION_MODEL_API должен быть auto, chat или decisions")
+    return configured
+
+
 @dataclass(frozen=True)
 class ModelSettings:
     generation: tuple[OpenRouterDraftGenerator, ...]
-    decision: OpenRouterDraftGenerator
+    decision: OpenRouterDraftGenerator | OpenRouterDecisionsGenerator
     summary: OpenRouterDraftGenerator
 
     @property
     def primary_generation(self) -> OpenRouterDraftGenerator:
         return self.generation[0]
+
+    @property
+    def uses_decisions_api(self) -> bool:
+        return isinstance(self.decision, OpenRouterDecisionsGenerator)
 
     @classmethod
     def from_env(cls) -> ModelSettings:
@@ -40,20 +55,33 @@ class ModelSettings:
         if not decision_model:
             logger.warning("DECISION_MODEL не задана; используется SUMMARY_MODEL=%s", base.model)
             decision_model = base.model
+        decision_config = config_with_model(base, decision_model)
+        decision: OpenRouterDraftGenerator | OpenRouterDecisionsGenerator
+        if decision_api_for_model(decision_model) == "decisions":
+            decision = OpenRouterDecisionsGenerator(decision_config)
+        else:
+            decision = OpenRouterDraftGenerator(decision_config)
         return cls(
             generation=tuple(
                 OpenRouterDraftGenerator(config_with_model(base, model)) for model in models
             ),
-            decision=OpenRouterDraftGenerator(config_with_model(base, decision_model)),
+            decision=decision,
             summary=OpenRouterDraftGenerator(base),
         )
 
     def warn_if_decision_is_unusual(self) -> None:
-        """Пишет предупреждение, если модель не заявлена как JSON-capable, но не падает."""
+        """Проверяет модель в подходящем каталоге и предупреждает, но не блокирует запуск."""
         config = self.decision.config
+        decisions_api = self.uses_decisions_api
+        catalog_url = (
+            f"{config.base_url}/models?output_modalities=decisions"
+            if decisions_api
+            else f"{config.base_url}/models"
+        )
+        protocol = "Decisions API" if decisions_api else "chat completions"
         try:
             request = Request(
-                f"{config.base_url}/models",
+                catalog_url,
                 headers={
                     "Authorization": f"Bearer {config.api_key}",
                     "Accept": "application/json",
@@ -77,20 +105,27 @@ class ModelSettings:
             )
             if entry is None:
                 logger.warning(
-                    "DECISION_MODEL=%s не найден в каталоге; продолжаю со строгим JSON",
+                    "DECISION_MODEL=%s не найден в каталоге %s; продолжаю через %s",
                     config.model,
+                    protocol,
+                    protocol,
                 )
                 return
             supported = entry.get("supported_parameters")
-            if isinstance(supported, list) and "response_format" not in supported:
+            if (
+                not decisions_api
+                and isinstance(supported, list)
+                and "response_format" not in supported
+            ):
                 logger.warning(
-                    "DECISION_MODEL=%s не заявлена как JSON/decision-модель; "
-                    "продолжаю со строгим JSON",
+                    "DECISION_MODEL=%s не заявлена как JSON-capable; продолжаю со строгим JSON",
                     config.model,
                 )
         except Exception as error:
             logger.warning(
-                "Не удалось проверить DECISION_MODEL=%s в каталоге (%s); продолжаю со строгим JSON",
+                "Не удалось проверить DECISION_MODEL=%s в каталоге %s (%s); продолжаю через %s",
                 config.model,
+                protocol,
                 type(error).__name__,
+                protocol,
             )

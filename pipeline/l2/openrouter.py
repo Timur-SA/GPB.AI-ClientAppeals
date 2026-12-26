@@ -182,6 +182,8 @@ def _prompt(context: DraftContext) -> str:
 
 @dataclass(frozen=True)
 class OpenRouterDraftGenerator:
+    uses_decisions_api = False
+
     config: OpenRouterConfig
 
     def __call__(self, context: DraftContext) -> str:
@@ -269,6 +271,57 @@ class OpenRouterDraftGenerator:
         if not isinstance(value, dict):
             raise ValueError("OpenRouter returned JSON that is not an object")
         return value
+
+
+@dataclass(frozen=True)
+class OpenRouterDecisionsGenerator:
+    """Клиент OpenRouter Decisions API: типизированные вопросы вместо генерации текста."""
+
+    uses_decisions_api = True
+    config: OpenRouterConfig
+
+    def decide(
+        self,
+        state: object,
+        questions: dict[str, object],
+    ) -> dict[str, object]:
+        payload = {
+            "model": self.config.model,
+            "state": state,
+            "questions": questions,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.config.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self.config.http_referer:
+            headers["HTTP-Referer"] = self.config.http_referer
+        if self.config.app_title:
+            headers["X-Title"] = self.config.app_title
+        request = Request(
+            f"{self.config.base_url}/decisions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with build_opener(_NoRedirect()).open(
+                request, timeout=self.config.timeout_seconds
+            ) as response:
+                body = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise RuntimeError("OpenRouter Decisions response too large")
+        except OSError, ValueError:
+            raise RuntimeError("OpenRouter Decisions request failed") from None
+        try:
+            data = json.loads(body)
+            answers = data["answers"]
+        except KeyError, TypeError, ValueError:
+            raise RuntimeError("OpenRouter Decisions returned malformed response") from None
+        if not isinstance(answers, dict):
+            raise RuntimeError("OpenRouter Decisions returned malformed response")
+        return answers
 
 
 def config_with_model(config: OpenRouterConfig, model: str) -> OpenRouterConfig:

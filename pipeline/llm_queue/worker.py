@@ -19,7 +19,7 @@ from pipeline.orchestrator.costs import capture_external_costs
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
 
-from .faq import check_answer, generate_answer, summarize_answer
+from .faq import check_answer, check_answer_decisions, generate_answer, summarize_answer
 from .messages import FAQ_GENERATE, FAQ_VERIFY, L2_DRAFT, RESULTS, DraftJob, FaqJob, JobResult
 from .models import ModelSettings
 
@@ -113,7 +113,11 @@ class Worker:
         return FAQ_VERIFY, job.model_copy(update={"draft": answer})
 
     async def _verify(self, job: FaqJob) -> tuple[str, Any]:
-        verdict = await self._ask(check_answer, job, self.models.decision.complete)
+        decision = self.models.decision
+        if getattr(decision, "uses_decisions_api", False):
+            verdict = await self._ask(check_answer_decisions, job, decision.decide)
+        else:
+            verdict = await self._ask(check_answer, job, decision.complete)
         if verdict is None:
             return RESULTS, JobResult(request_id=job.request_id, outcome="failed")
         logger.info(
