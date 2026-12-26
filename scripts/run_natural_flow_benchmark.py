@@ -103,7 +103,7 @@ def call_candidate(
     """Submit one natural-flow row and collect its decision and trace timings."""
     if url.endswith("/v1/messages"):
         url = url[: -len("/v1/messages")]
-    payload = {
+    payload: dict[str, object] = {
         "text": str(row["text"]),
         "channel": str(row.get("channel") or "web_chat"),
         "client_id": _client_id(row),
@@ -142,12 +142,26 @@ def call_candidate(
         (event.get("details", {}) for event in events if event.get("node") == "retrieval"), {}
     )
 
+    initial_decision = decision
     outcome = {}
     if decision == "auto":
-        outcome = collect_final(url, accepted["request_id"], token, deadline=started + 45, get=get)
+        try:
+            outcome = collect_final(
+                url, accepted["request_id"], token, deadline=started + 45, get=get
+            )
+        except (HTTPError, URLError, TimeoutError, ValueError, KeyError) as error:
+            # A delivery observation can fail after a successful classification.
+            # Preserve the measured invocation and POST timing in the report.
+            print(
+                f"Delivery check failed on {row['request_id']}: {type(error).__name__}",
+                file=sys.stderr,
+            )
+            outcome = {"decision": "timeout" if isinstance(error, TimeoutError) else "error"}
         decision = outcome.get("decision", "pending")
         latency_ms = (perf_counter() - started) * 1000
     return {
+        "initial_decision": initial_decision,
+        "first_blocking_gate": outcome.get("first_blocking_gate"),
         "ticket_status": outcome.get("ticket_status"),
         "job_status": outcome.get("job_status"),
         "delivery_status": outcome.get("delivery_status"),
@@ -187,7 +201,7 @@ def load_natural_flow(data_dir: Path) -> pd.DataFrame:
     inconsistent: dict[str, int] = {}
     for column in (*TARGETS, "resolution_type"):
         conflicts = frame.groupby("norm_text", dropna=False)[column].nunique(dropna=False)
-        inconsistent[column] = int(conflicts.gt(1).sum())
+        inconsistent[column] = int(conflicts.gt(1).to_numpy().sum())
     bad = {column: count for column, count in inconsistent.items() if count}
     if bad:
         raise ValueError(f"Conflicting labels inside normalized text groups: {bad}")
@@ -211,13 +225,21 @@ def percentile(values: list[float], quantile: float) -> float | None:
 
 
 def latency_summary(values: list[float]) -> dict[str, float | int | None]:
+    p50 = percentile(values, 0.50)
+    p95 = percentile(values, 0.95)
     return {
         "n": len(values),
-        "p50_ms": round(percentile(values, 0.50), 3) if values else None,
-        "p95_ms": round(percentile(values, 0.95), 3) if values else None,
+        "p50_ms": round(p50, 3) if p50 is not None else None,
+        "p95_ms": round(p95, 3) if p95 is not None else None,
         "mean_ms": round(sum(values) / len(values), 3) if values else None,
         "total_ms": round(sum(values), 3),
     }
+
+
+def _milliseconds(value: object) -> float:
+    if not isinstance(value, (float, int, str)):
+        raise ValueError("Expected a duration in milliseconds")
+    return float(value)
 
 
 def classification_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> dict:
@@ -293,7 +315,11 @@ def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> di
         "population": "all human-labeled raw rows; repeats preserved",
         "unconfirmed_or_failed": sum(
             r.get("decision") in {"pending", "timeout", "error"}
-            or (r.get("decision") == "auto" and not _contained(r))
+            or (r.get("initial_decision", r.get("decision")) == "auto" and not _contained(r))
+            or (
+                r.get("job_status") in {"failed", "rejected"}
+                and r.get("first_blocking_gate") in {"verification_failed", "verification_rejected"}
+            )
             for r in results
         ),
         "containment": {
@@ -345,7 +371,7 @@ def cache_metrics(results: list[dict[str, object]], cost_per_call: float) -> dic
         repeated_calls = group_calls[first_success + 1 :]
         saved_calls += len(repeated_calls)
         saved_classifier_ms += sum(
-            float(result["classification_duration_ms"]) for result in repeated_calls
+            _milliseconds(result["classification_duration_ms"]) for result in repeated_calls
         )
 
     return {
@@ -375,12 +401,12 @@ def build_report(
         first_by_text.setdefault(str(result["norm_text"]), result)
     unique_results = list(first_by_text.values())
     all_classifier_ms = [
-        float(result["classification_duration_ms"])
+        _milliseconds(result["classification_duration_ms"])
         for result in results
         if result["classification_invoked"]
     ]
     unique_classifier_ms = [
-        float(result["classification_duration_ms"])
+        _milliseconds(result["classification_duration_ms"])
         for result in unique_results
         if result["classification_invoked"]
     ]
@@ -406,10 +432,10 @@ def build_report(
         "latency": {
             "measurement": "client wall time through trace and final auto delivery check",
             "unique_text_groups_first_request": latency_summary(
-                [float(result["latency_ms"]) for result in unique_results]
+                [_milliseconds(result["latency_ms"]) for result in unique_results]
             ),
             "natural_flow_with_repeats": latency_summary(
-                [float(result["latency_ms"]) for result in results]
+                [_milliseconds(result["latency_ms"]) for result in results]
             ),
             "classifier_trace_duration_unique_text_groups_ms": latency_summary(
                 unique_classifier_ms
