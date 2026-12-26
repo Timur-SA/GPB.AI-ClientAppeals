@@ -93,6 +93,11 @@ def _multi_intent_briefing(
         (hit.chunk for hit in state.retrieved_chunks),
         text_l2=state.text_l2,
         draft_generator=draft_generator,
+        previous_attempts=tuple(message.text_model for message in state.history),
+        questions=tuple(
+            (intent.text_l2, intent.classification.category if intent.classification else None)
+            for intent in state.intents
+        ),
     )
     lines = _intent_lines(state)
     if not lines:
@@ -341,8 +346,9 @@ class L2Node(_TicketNode):
         self.draft_generator = draft_generator
 
     def __call__(self, state: AgentState) -> AgentState:
+        generator = None if state.inline else self.draft_generator
         if state.intents:
-            briefing = _multi_intent_briefing(state, self.draft_generator)
+            briefing = _multi_intent_briefing(state, generator)
             product = _ticket_product(
                 state, briefing, decisions=frozenset({ResolutionType.L2.value})
             )
@@ -352,7 +358,9 @@ class L2Node(_TicketNode):
                 state.mask_map,
                 (hit.chunk for hit in state.retrieved_chunks),
                 text_l2=state.text_l2,
-                draft_generator=self.draft_generator,
+                draft_generator=generator,
+                previous_attempts=tuple(message.text_model for message in state.history),
+                product=state.classification.category if state.classification else None,
             )
             product = _ticket_product(state, briefing)
         ticket = self._create_ticket(state, briefing)

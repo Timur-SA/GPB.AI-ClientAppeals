@@ -183,6 +183,8 @@ def build(dataset: Path, output: Path, allow_incomplete: bool) -> None:
                 "AGENT_BATCH_PROFILE_CSV": str(profiles),
                 "CLASSIFIER_ARTIFACT": str(artifact),
                 "CLASSIFIER_CONFIDENCE_THRESHOLD": "0.5",
+                "L2_DRAFT_PROVIDER": "rules",
+                "REDIS_URL": "",
                 "PYTHONUTF8": "1",
             }
         )

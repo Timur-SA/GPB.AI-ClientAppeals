@@ -153,6 +153,8 @@ def main() -> None:
                 "AGENT_DB_PATH": f"{temp}/module.db",
                 "AGENT_RETRIEVAL_INDEX": "",
                 "AGENT_RETRIEVAL_MODEL": "",
+                "L2_DRAFT_PROVIDER": "rules",
+                "REDIS_URL": "",
             },
         ),
     ):

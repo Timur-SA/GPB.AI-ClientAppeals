@@ -35,12 +35,11 @@ def normalize_text(text: str) -> str:
 
     Результат устойчив к замене номера карты, суммы, даты и телефона: два
     обращения с одинаковой формулировкой и разными реквизитами дают одну
-    строку. Ё приводится к Е, а совместимые формы Unicode — к NFKC, чтобы
-    «счёт» и «счет» были одним шаблоном. Это позволяет группировать тексты
-    по шаблонам, не смешивая разные формулировки, и строить разбиение без
-    утечки.
+    строку. Это позволяет группировать тексты по шаблонам, не смешивая
+    разные формулировки, и строить разбиение без утечки.
     """
-    result = normalize("NFKC", str(text)).lower().replace("ё", "е")
+    # Preserve ё in the learned classifier vocabulary.
+    result = normalize("NFKC", str(text)).lower()
     for pattern, replacement in PII_PATTERNS:
         result = pattern.sub(replacement, result)
     return WHITESPACE.sub(" ", result).strip()

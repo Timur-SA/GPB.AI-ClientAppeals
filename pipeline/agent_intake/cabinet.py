@@ -7,14 +7,12 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from pipeline.l2.briefing import STAFF_NOTE
 from pipeline.l2.entities import restore_card_masks
 from pipeline.storage import connect_database
 from pydantic import BaseModel, ConfigDict
 
 from .tickets import NonBlankString, TicketNotFound
-
-# Всё после этой пометки в черновике предназначено сотруднику, а не клиенту.
-STAFF_NOTE = "\n\nСправка для сотрудника."
 
 type Route = Literal["auto", "l2", "hitl"]
 

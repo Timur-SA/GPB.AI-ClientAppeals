@@ -211,6 +211,7 @@ def test_l2_ticket_uses_search_results(
     tmp_path: Path, encoder: RecordingEncoder, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
     monkeypatch.setenv("AGENT_RETRIEVAL_VERSION", version)
+    monkeypatch.setenv("AGENT_OPERATOR_TOKEN", "operator-fixture")
     text = "У меня вклад. Хочу снять часть суммы досрочно. Потеряю ли проценты? Карта **** 4321. Телефон 89991234567."
     with TestClient(create_app(tmp_path / "api.db")) as client:
         response = client.post("/v1/messages", json=message(text))
@@ -218,7 +219,9 @@ def test_l2_ticket_uses_search_results(
         payload = response.json()
         assert payload["decision"] == "l2"
         request_id = payload["request_id"]
-        response = client.get(f"/v1/tickets/{request_id}")
+        response = client.get(
+            f"/v1/tickets/{request_id}", headers={"Authorization": "Bearer operator-fixture"}
+        )
         assert response.status_code == 200
         ticket = response.json()
         trace = client.get(f"/v1/requests/{request_id}/trace").json()["trace"]

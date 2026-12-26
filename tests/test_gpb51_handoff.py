@@ -5,9 +5,15 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from pipeline.agent_intake.main import create_app
+from pytest import MonkeyPatch
+
+OPERATOR = {"Authorization": "Bearer operator-fixture"}
 
 
-def test_chat_escalation_keeps_context_and_manual_queue(tmp_path: Path) -> None:
+def test_chat_escalation_keeps_context_and_manual_queue(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_OPERATOR_TOKEN", "operator-fixture")
     db = tmp_path / "agent.sqlite3"
     request_id = str(uuid4())
     with TestClient(create_app(db)) as client:
@@ -30,7 +36,7 @@ def test_chat_escalation_keeps_context_and_manual_queue(tmp_path: Path) -> None:
         assert message["ticket_queue"] == "human_review"
 
         url = f"/v1/tickets/{request_id}"
-        ticket = client.get(url).json()
+        ticket = client.get(url, headers=OPERATOR).json()
         assert ticket["entities"]["amounts"] == [{"amount": "4200", "currency": "RUB"}]
         assert ticket["entities"]["operation_ids"] == ["TX-19482"]
         for field in ("summary", "draft"):
@@ -39,7 +45,7 @@ def test_chat_escalation_keeps_context_and_manual_queue(tmp_path: Path) -> None:
             assert "test@example.test" not in ticket[field]
 
         for _ in range(2):
-            routed = client.post(f"{url}/route", json={"product": "payments"})
+            routed = client.post(f"{url}/route", json={"product": "payments"}, headers=OPERATOR)
             assert routed.status_code == 200
             assert routed.json() == {**ticket, "product": "payments"}
         assert client.get(url).json()["ticket_id"] == message["ticket_id"]
@@ -61,7 +67,8 @@ def test_unescalated_ticket_can_move_to_product_queue(tmp_path: Path) -> None:
         assert routed.json()["queue"] == "payments"
 
 
-def test_fraud_is_first_in_mixed_handoff_draft(tmp_path: Path) -> None:
+def test_fraud_is_first_in_mixed_handoff_draft(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_OPERATOR_TOKEN", "operator-fixture")
     with TestClient(create_app(tmp_path / "agent.sqlite3")) as client:
         response = client.post(
             "/v1/channels/web_chat/messages",
@@ -74,7 +81,7 @@ def test_fraud_is_first_in_mixed_handoff_draft(tmp_path: Path) -> None:
         )
         assert response.status_code == 201
         message = response.json()
-        ticket = client.get(f"/v1/tickets/{message['request_id']}").json()
+        ticket = client.get(f"/v1/tickets/{message['request_id']}", headers=OPERATOR).json()
         assert message["decision"] == "escalated"
         assert ticket["escalation_reason"] == "fraud_or_security"
         assert "мошенничество" in ticket["draft"].splitlines()[0]

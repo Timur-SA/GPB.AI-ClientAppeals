@@ -171,8 +171,14 @@ def _call(method, endpoint, path, **kwargs):
         raise ApiError("Нет связи с API. Повторите позже.") from error
 
 
-def operator_data(endpoint):
-    return {**_call("GET", endpoint, "/v1/operator/tickets"),
+def _operator_headers():
+    token = os.getenv("AGENT_OPERATOR_TOKEN", "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def operator_data(endpoint, *, include_draft=False):
+    headers = _operator_headers() if include_draft else {}
+    return {**_call("GET", endpoint, "/v1/operator/tickets", headers=headers),
             "stats": _call("GET", endpoint, "/v1/operator/stats")}
 
 
@@ -186,6 +192,6 @@ def reply(endpoint, request_id, text):
 
 def escalate(endpoint, request_id):
     path = f"/v1/tickets/{UUID(request_id)}"
-    ticket = _call("GET", endpoint, path)
+    ticket = _call("GET", endpoint, path, headers=_operator_headers())
     return _call("POST", endpoint, path + "/escalate", json={
         "reason": "operator_request", **{key: ticket[key] for key in ("priority", "entities", "summary", "draft")}})
