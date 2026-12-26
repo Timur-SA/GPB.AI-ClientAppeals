@@ -1,6 +1,6 @@
 import logging
 from sqlite3 import Error as SQLiteError
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 from pipeline.agent_intake.delivery import SendReplyResult
@@ -21,11 +21,13 @@ from pipeline.l2.briefing import (
     build_l2_briefing,
 )
 from pipeline.l2.entities import redact_residual_numbers
-from pipeline.llm_queue.store import JobStore
 from pipeline.orchestrator.finalize import finalize
 from pipeline.orchestrator.policy import auto_answer_ready, escalation_cause, escalation_rule
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
+
+if TYPE_CHECKING:
+    from pipeline.llm_queue.store import JobStore
 
 logger = logging.getLogger(__name__)
 

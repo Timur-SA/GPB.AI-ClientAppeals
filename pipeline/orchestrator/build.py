@@ -9,7 +9,6 @@ from pipeline.agent_intake.tools import PREPARE_TEXT, Tool
 from pipeline.classification.factory import default_classifier
 from pipeline.DataModels import Stage
 from pipeline.l2.briefing import DraftGenerator
-from pipeline.llm_queue.store import JobStore
 from pipeline.orchestrator.classification import Classifier
 from pipeline.orchestrator.engine import Graph
 from pipeline.orchestrator.nodes import (
@@ -37,6 +36,7 @@ from pipeline.retrieval.answerability import Answerability
 from pipeline.retrieval.reranker import Reranker
 
 if TYPE_CHECKING:
+    from pipeline.llm_queue.store import JobStore
     from pipeline.retrieval.index import HybridSearch
 
 EDGES = {
