@@ -5,15 +5,18 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from pipeline.agent_intake.cabinet import OperatorDesk
 from pipeline.agent_intake.crm import MockCRM
 from pipeline.agent_intake.history import SQLiteHistory
+from pipeline.agent_intake.main import create_app
 from pipeline.agent_intake.replies import client_reply
 from pipeline.agent_intake.schemas import IncomingMessage
 from pipeline.agent_intake.service import IntakeService
@@ -33,6 +36,7 @@ from pipeline.llm_queue.messages import (
 from pipeline.llm_queue.store import JobStore
 from pipeline.llm_queue.worker import Worker
 from pipeline.orchestrator.build import build_graph
+from pipeline.orchestrator.costs import record_external_token_usage
 from pipeline.orchestrator.traces import TraceRepository
 from pipeline.retrieval.chunks import DEFAULT_SOURCE, Chunk, SearchResult, load_chunks
 from redis.exceptions import ConnectionError as RedisDown
@@ -41,6 +45,8 @@ fakeredis: Any = pytest.importorskip("fakeredis")
 np: Any = pytest.importorskip("numpy")
 
 QUESTION = "Подскажите, сколько стоит перевод по СБП?"
+L2_QUESTION = "Какой лимит на переводы по СБП?"
+SUPPORTED_DRAFT = "Суточный лимит настраивается клиентом в разделе «Лимиты»."
 OK = json.dumps({"ok": True, "remark": ""})
 
 
@@ -67,7 +73,23 @@ class FakeLLM:
         return answer
 
     def generate(self, context: object) -> str:
-        return self.complete("", str(context))
+        try:
+            text = self.complete("", str(context))
+        except Exception:
+            record_external_token_usage(
+                input_tokens=None,
+                output_tokens=None,
+                input_rub_per_million=None,
+                output_rub_per_million=None,
+            )
+            raise
+        record_external_token_usage(
+            input_tokens=10,
+            output_tokens=4,
+            input_rub_per_million=Decimal(1000),
+            output_rub_per_million=Decimal(1000),
+        )
+        return text
 
 
 class Bench:
@@ -281,35 +303,126 @@ def test_operator_can_take_queued_answer_over(bench: Bench) -> None:
 
 
 def test_l2_draft_replaces_regulation_text(l2: Bench) -> None:
-    state = l2.send()
+    state = l2.send(L2_QUESTION)
     before = l2.ticket(state)
     assert (state.decision, before.llm_status) == ("l2", "queued")
     assert before.draft and not l2.inline_drafts
+    request_id = UUID(state.request_id)
+    pending = l2.jobs.draft_usage(request_id)
+    assert pending is not None and pending["external_call_count"] is None
     l2.dispatcher.step()
     assert l2.redis.xlen(L2_DRAFT) == 1
-    l2.work("generate", FakeLLM("Черновик от нейросети."))
+    l2.work("generate", FakeLLM(SUPPORTED_DRAFT))
+    [(_, fields)] = l2.redis.xrange(RESULTS)
+    result = JobResult.model_validate_json(fields["job"])
     l2.dispatcher.step()
     after = l2.ticket(state)
     note = "\n\nСправка для сотрудника."
-    assert after.draft == "Черновик от нейросети." + note + before.draft.split(note)[1]
+    assert after.draft == SUPPORTED_DRAFT + note + before.draft.split(note)[1]
     assert (after.status, after.llm_status) == ("open", "ready")
+    assert after.reply is None and after.answered_at is None
+    assert not l2.jobs.finish(result)
+    assert l2.jobs.draft_usage(request_id) == {
+        "cost_scope": "external_calls_only",
+        "cost_status": "calculated_from_usage",
+        "cost_rub": 0.014,
+        "external_call_count": 1,
+        "prompt_tokens": 10,
+        "completion_tokens": 4,
+    }
+    with TestClient(create_app(l2.path, profile="stub")) as client:
+        trace = client.get(f"/v1/requests/{request_id}/trace").json()["trace"]
+    assert trace[-1]["details"]["external_call_count"] == 1
+    assert trace[-1]["details"]["completion_tokens"] == 4
+    assert not trace[-1]["details"]["reply_sent"]
 
 
 def test_late_draft_does_not_touch_answered_ticket(l2: Bench) -> None:
-    state = l2.send()
+    state = l2.send(L2_QUESTION)
     key, draft = UUID(state.request_id), l2.ticket(state).draft
     l2.desk.reply(key, "Ответ оператора")
-    assert l2.jobs.finish(JobResult(request_id=key, outcome="ready", text="Поздно."))
-    assert not l2.jobs.finish(JobResult(request_id=key, outcome="ready", text="Повтор."))
+    assert l2.jobs.finish(JobResult(request_id=key, outcome="ready", text=SUPPORTED_DRAFT))
+    assert not l2.jobs.finish(JobResult(request_id=key, outcome="ready", text=SUPPORTED_DRAFT))
     assert l2.ticket(state).draft == draft
+
+
+def test_newer_draft_is_preserved(l2: Bench) -> None:
+    state = l2.send(L2_QUESTION)
+    edited = "Новый черновик специалиста."
+    with closing(sqlite3.connect(l2.path)) as connection, connection:
+        connection.execute(
+            "UPDATE tickets SET draft = ? WHERE request_id = ?", (edited, state.request_id)
+        )
+    l2.jobs.finish(
+        JobResult(request_id=UUID(state.request_id), outcome="ready", text=SUPPORTED_DRAFT)
+    )
+    assert l2.ticket(state).draft == edited
+
+
+def test_dispatcher_rejects_unchecked_l2_result(l2: Bench) -> None:
+    state = l2.send(L2_QUESTION)
+    initial = l2.ticket(state).draft
+    l2.jobs.finish(
+        JobResult(
+            request_id=UUID(state.request_id),
+            outcome="ready",
+            text="Комиссия составит 999 рублей. Перейдите по ссылке https://example.test.",
+        )
+    )
+    assert l2.ticket(state).draft == initial
+    assert l2.ticket(state).llm_status == "rejected"
+
+
+def test_queue_write_failure_keeps_l2_ticket(
+    l2: Bench, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        l2.jobs, "add_draft", Mock(side_effect=sqlite3.OperationalError("hidden database context"))
+    )
+    state = l2.send(L2_QUESTION)
+    assert state.decision == "l2"
+    assert l2.ticket(state).draft
+    assert not l2.jobs.unpublished()
+    assert "hidden database context" not in caplog.text
+
+
+@pytest.mark.parametrize("provider_fails", [True, False])
+def test_l2_preserves_local_draft_during_redis_outage_and_worker_failure(
+    l2: Bench, provider_fails: bool
+) -> None:
+    state = l2.send(L2_QUESTION)
+    initial = l2.ticket(state).draft
+    l2.server.connected = False
+    with pytest.raises(RedisDown):
+        l2.dispatcher.step()
+    assert l2.ticket(state).draft == initial
+    assert len(l2.jobs.unpublished()) == 1
+    l2.server.connected = True
+    l2.dispatcher.step()
+    if provider_fails:
+        l2.work("generate", FakeLLM(*[RuntimeError("sensitive provider error")] * 3))
+    else:
+        l2.age(901)
+    l2.dispatcher.step()
+    assert l2.ticket(state).draft == initial
+    request_id = UUID(state.request_id)
+    assert l2.jobs.status(request_id) == "failed"
+    usage = l2.jobs.draft_usage(request_id)
+    assert usage is not None
+    assert usage["external_call_count"] == (3 if provider_fails else None)
+    assert usage["prompt_tokens"] is None
+    assert not l2.jobs.finish(
+        JobResult(request_id=request_id, outcome="ready", text=SUPPORTED_DRAFT)
+    )
 
 
 def test_batch_mode_does_not_use_queues(bench: Bench, tmp_path: Path) -> None:
     state = bench.send(inline=True)
     assert (state.ticket_status, state.reply_sent) == ("auto-resolved", True)
     complex_bench = Bench(tmp_path / "complex.sqlite3", complexity=Complexity.COMPLEX)
-    ticket = complex_bench.ticket(complex_bench.send(inline=True))
-    assert ticket.draft.startswith("Черновик без очереди.")
+    ticket = complex_bench.ticket(complex_bench.send(L2_QUESTION, inline=True))
+    assert ticket.draft
+    assert not complex_bench.inline_drafts
     assert not bench.jobs.unpublished() and not complex_bench.jobs.unpublished()
 
 
@@ -340,6 +453,9 @@ def test_job_of_crashed_worker_is_taken_by_another(
 def test_queue_carries_no_unmasked_card(l2: Bench) -> None:
     number = "4111 1111 1111 1111"
     assert number not in PREPARE_TEXT.invoke({"text": number}).text_l2
-    l2.send(f"Перевод с карты {number} не приходит")
+    unmasked = l2.send(f"Какой лимит на переводы по СБП с карты {number}?")
+    assert unmasked.decision == "escalated"
+    l2.send("Какой лимит на переводы по СБП с карты **** 1234? Почта card@example.test.")
     l2.dispatcher.step()
-    assert "4111 1111" not in str(l2.redis.xrange(L2_DRAFT))
+    [(_, fields)] = l2.redis.xrange(L2_DRAFT)
+    assert all(secret not in str(fields) for secret in ("4111 1111", "1234", "card@example.test"))

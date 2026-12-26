@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from pipeline.l2.briefing import DraftContext
+from pipeline.orchestrator.costs import ExternalUsage
 from pydantic import BaseModel, Field
 
 FAQ_GENERATE = "q:faq_gen"
@@ -31,9 +32,12 @@ class FaqJob(BaseModel):
 class DraftJob(BaseModel):
     request_id: UUID
     context: DraftContext = Field(repr=False)
+    expires_at: float | None = None
 
 
 class JobResult(BaseModel):
     request_id: UUID
     outcome: Outcome
     text: str = Field(default="", repr=False)
+    execution_id: UUID | None = None
+    usage: tuple[ExternalUsage, ...] = Field(default=(), max_length=3)

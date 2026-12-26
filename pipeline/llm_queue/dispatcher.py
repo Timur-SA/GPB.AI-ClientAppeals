@@ -44,7 +44,7 @@ class Dispatcher:
                 logger.warning("Redis unavailable: %s", type(error).__name__)
                 self._stop.wait(1)
             except Exception:
-                logger.exception("LLM dispatcher step failed")
+                logger.warning("LLM dispatcher step failed")
                 self._stop.wait(1)
 
     def step(self) -> None:

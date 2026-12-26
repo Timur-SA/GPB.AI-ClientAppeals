@@ -1,3 +1,5 @@
+import logging
+from sqlite3 import Error as SQLiteError
 from typing import cast
 from uuid import UUID
 
@@ -24,6 +26,8 @@ from pipeline.orchestrator.finalize import finalize
 from pipeline.orchestrator.policy import auto_answer_ready, escalation_cause, escalation_rule
 from pipeline.orchestrator.tools import ToolBox
 from pydantic import JsonValue
+
+logger = logging.getLogger(__name__)
 
 CATEGORY_PRODUCTS = {
     "credits": "loans",
@@ -425,7 +429,10 @@ class L2Node(_TicketNode):
             ),
         )
         if self.jobs is not None and postponed is not None and postponed.context is not None:
-            self.jobs.add_draft(UUID(state.request_id), postponed.context)
+            try:
+                self.jobs.add_draft(UUID(state.request_id), postponed.context)
+            except SQLiteError:
+                logger.warning("L2 draft could not be queued")
         return finalize(
             state.model_copy(
                 update={

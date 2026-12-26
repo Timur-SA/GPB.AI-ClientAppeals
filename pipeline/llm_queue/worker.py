@@ -10,9 +10,13 @@ import os
 import signal
 import socket
 import sys
+import time
 from typing import Any
+from uuid import uuid4
 
+from pipeline.l2.briefing import check_generated_draft
 from pipeline.l2.openrouter import OpenRouterConfig, OpenRouterDraftGenerator
+from pipeline.orchestrator.costs import capture_external_costs
 from pydantic import BaseModel, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
@@ -121,9 +125,30 @@ class Worker:
         return FAQ_GENERATE, job.model_copy(update={"attempt": job.attempt + 1, "remark": remark})
 
     async def _draft(self, job: DraftJob) -> tuple[str, BaseModel]:
-        text = await self._ask(self.llm.generate, job.context)
+        def generate() -> str | None:
+            if (
+                job.expires_at is None
+                or time.time() >= job.expires_at
+                or job.context.reference is None
+                or not job.context.regulation_excerpt
+            ):
+                return None
+            return self.llm.generate(job.context)
+
+        with capture_external_costs() as costs:
+            text = await self._ask(generate)
+        if not text:
+            outcome = "failed"
+        elif check_generated_draft(text, job.context):
+            outcome = "ready"
+        else:
+            outcome = "rejected"
         return RESULTS, JobResult(
-            request_id=job.request_id, outcome="ready" if text else "failed", text=text or ""
+            request_id=job.request_id,
+            outcome=outcome,
+            text=text if outcome == "ready" else "",
+            execution_id=uuid4(),
+            usage=tuple(costs),
         )
 
     async def _ask(self, call: Any, *arguments: Any) -> Any:

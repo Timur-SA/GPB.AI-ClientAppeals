@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request, Response, stat
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
-from pipeline.DataModels import Channel
+from pipeline.DataModels import Channel, Stage
 from pipeline.knowledge_documents import DOCUMENT_TITLES
 from pipeline.l2.openrouter import draft_generator_from_env
 from pipeline.llm_queue.store import JobStore
@@ -139,7 +139,7 @@ def create_app(
         answerability = create_answerability(retrieval.encoder)
     retrieval_version = os.environ.get("AGENT_RETRIEVAL_VERSION", "1.0")
     l2_draft_generator = draft_generator_from_env()
-    # Без REDIS_URL всё работает как раньше: запрос ждёт нейросеть.
+    # REDIS_URL включает очередь только вместе с явно выбранным OpenRouter.
     redis_url = os.environ.get("REDIS_URL", "").strip()
     if redis_url and l2_draft_generator is None:
         raise ValueError("Очередям REDIS_URL нужна нейросеть: задайте L2_DRAFT_PROVIDER=openrouter")
@@ -148,7 +148,10 @@ def create_app(
     if redis_url:
         from pipeline.llm_queue.dispatcher import Dispatcher
 
-        dispatcher = Dispatcher.from_url(redis_url, jobs)
+        try:
+            dispatcher = Dispatcher.from_url(redis_url, jobs)
+        except ValueError:
+            raise ValueError("Некорректный REDIS_URL для очереди L2") from None
     graph = build_graph(
         history=history,
         crm=crm,
@@ -474,6 +477,11 @@ def create_app(
         record = traces.get(request_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Trace not found")
+        l2_event = next((event for event in record.trace if event.node is Stage.L2), None)
+        if l2_event is not None:
+            usage = jobs.draft_usage(request_id)
+            if usage is not None:
+                l2_event.details.update(usage)
         return TraceResponse.model_validate(record.model_dump(mode="python"))
 
     return app
