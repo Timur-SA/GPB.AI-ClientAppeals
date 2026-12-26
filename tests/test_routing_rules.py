@@ -137,8 +137,8 @@ def make_state(
             "Где взять выписку?",
             classification("account_info", "balance_statement", confidence=0.1),
             ClientSegment.MASS,
-            "low_confidence",
-            EscalationReason.LOW_CONFIDENCE,
+            None,
+            None,
         ),
         (
             "Расскажи анекдот",

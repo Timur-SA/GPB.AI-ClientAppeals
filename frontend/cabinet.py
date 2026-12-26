@@ -178,6 +178,7 @@ def workspace():
             snapshots[key] = state.get(key)
     view(role=role, **snapshots, stats_error=stats_error,
          clients=state['clients'], results=state['results'], error=error,
+         operator_token_configured=bool(os.getenv('AGENT_OPERATOR_TOKEN', '').strip()),
          evaluation=evaluation() if role == 'operator' else None, key='cabinet', default=None)
 
 

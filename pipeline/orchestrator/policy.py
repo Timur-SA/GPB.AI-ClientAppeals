@@ -3,7 +3,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from pipeline.agent_intake.safety import attachment_texts_for
-from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.taxonomy import CATEGORIES
 from pipeline.DataModels import (
     AgentState,
@@ -252,15 +251,6 @@ def _large_amount(state: AgentState) -> EscalationReason | None:
     return None
 
 
-def _low_confidence(state: AgentState) -> EscalationReason | None:
-    classification = state.classification
-    if classification is None or classification.confidence >= CONFIDENCE_THRESHOLD:
-        return None
-    if classification.taxonomy_valid and classification.subcategory == "multi_intent":
-        return None
-    return EscalationReason.LOW_CONFIDENCE
-
-
 def _out_of_domain(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and (
@@ -296,7 +286,6 @@ RULES: tuple[RoutingRule, ...] = (
     RoutingRule("complexity_escalation", _complexity_escalation),
     RoutingRule("vip_segment", _vip_segment),
     RoutingRule("large_amount", _large_amount),
-    RoutingRule("low_confidence", _low_confidence),
     RoutingRule("out_of_domain", _out_of_domain),
     RoutingRule("critical_priority", _critical_priority),
     RoutingRule("insufficient_evidence", _insufficient_evidence),

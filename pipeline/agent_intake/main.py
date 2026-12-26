@@ -143,6 +143,10 @@ def create_app(
     # REDIS_URL включает очередь только вместе с явно выбранным OpenRouter.
     redis_url = os.environ.get("REDIS_URL", "").strip()
     if redis_url:
+        if l2_draft_generator is None:
+            raise ValueError(
+                "Очередям REDIS_URL нужна нейросеть: задайте L2_DRAFT_PROVIDER=openrouter"
+            )
         from pipeline.llm_queue.models import ModelSettings
 
         try:

@@ -22,7 +22,7 @@ const mini = r => { const Y = { auto: 9, l2: 28, hitl: 47 };
 
 /* ---------- очередь ---------- */
 const S = { view: 'tickets', tab: 'all', q: '', id: null, period: 'week' };
-let TICKETS = [], STATS = [], EVAL = null, CLIENTS = {}, TOTAL = { tickets: 0, archive: 0 }, OFFLINE = null, READY = false;
+let TICKETS = [], STATS = [], EVAL = null, CLIENTS = {}, TOTAL = { tickets: 0, archive: 0 }, OFFLINE = null, READY = false, HAS_OPERATOR_TOKEN = true;
 let listKey, listDay, tabsKey, searchTimer, ticketVersion = null, clientTickets = [];
 const ANS = {}, SENT = new Map(); // тексты ответов и действия, которые ждут подтверждения API
 // Решённые обращения остаются в списке 5 секунд, затем уходят в архив
@@ -209,20 +209,21 @@ const EXAMPLES = [['Автоответ', 'Где взять выписку по 
 const DCL = { 'demo-standard': 'Обычный клиент', 'demo-premium': 'Премиальный клиент (VIP)', 'demo-private': 'Private-клиент (VIP)', 'demo-sme': 'Бизнес-клиент', own: 'Другой, указать ID' };
 const DEMO = { text: '', client: 'demo-standard', own: '', channel: 'app_chat', files: [], thread: '', busy: false, result: null, error: '' };
 const opts = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${n}</option>`).join('');
-// Автоответ приходит из очереди позже решения, поэтому окно берёт его из обновлённого обращения
+// Решение демо-обращения приходит раньше обновления очереди, поэтому берём его из тикета, когда он появился
 function demoNow(r) {
-  const t = r.decision === 'auto' && TICKETS.find(x => x.id === r.request_id); if (!t) return r;
-  return { ...r, decision: t.status === 'prep' ? 'prep' : t.route === 'auto' ? 'auto' : t.route === 'l2' ? 'l2' : 'escalated', reply: t.reply || r.reply };
+  const t = TICKETS.find(x => x.id === r.request_id); if (!t) return r;
+  return { ...r, decision: t.status === 'prep' ? 'prep' : t.route === 'auto' ? 'auto' : t.route === 'l2' ? 'l2' : 'escalated', reply: t.reply || r.reply, ticketFound: true };
 }
-let demoSeen = '';
+const demoKey = r => r ? [r.decision, r.reply, TICKETS.some(t => t.id === r.request_id), HAS_OPERATOR_TOKEN].join('\u0000') : '';
 function drawDemo() {
   const D = DEMO, r = D.result && demoNow(D.result), lock = D.thread ? 'disabled' : '', head = `<div class="pvh"><h2>${r ? 'Решение агента' : 'Демо-обращение'}</h2><button type="button" class="x" data-act="dmclose" aria-label="Закрыть"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><path d="m3 3 12 12M15 3 3 15"/></svg></button></div>`;
-  demoSeen = r ? r.decision + r.reply : '';
+  demoSeen = demoKey(r);
   if (r) {
-    const clarify = r.decision === 'clarify', why = r.decision === 'escalated' && WHY[r.reasons[0]];
+    const clarify = r.decision === 'clarify', why = r.decision === 'escalated' && WHY[r.reasons[0]], found = TICKETS.some(t => t.id === r.request_id);
+    const hidden = r.decision === 'l2' && !found && !HAS_OPERATOR_TOKEN ? '<p class="srcdoc">Обращение создано, но скрыто в кабинете: для API и кабинета не задан одинаковый AGENT_OPERATOR_TOKEN.</p>' : '';
     $('#demo').innerHTML = `${head}<p class="dres ${r.decision}"><b>${{ prep: 'Агент готовит ответ', auto: 'Агент ответил сам', l2: 'Передал специалисту L2', escalated: 'Передал оператору (HITL)', clarify: 'Попросил уточнить' }[r.decision] || esc(r.decision)}</b>${why ? `<span>Причина: ${why.startsWith('VIP') ? why : why.toLowerCase()}</span>` : ''}<span>Решение принято за ${r.seconds.toFixed(1).replace('.', ',')} с</span></p>
-    <h3>Что получил клиент</h3><div class="pvchat"><p>${esc(r.reply || 'Текст ответа не передан')}</p></div>${r.documents.length && !/Источник/.test(r.reply) ? `<p class="srcdoc">Источник: ${esc([...new Set(r.documents)].join(', '))}</p>` : ''}
-    <div class="pva"><button class="btn" data-act="dmagain">Новое обращение</button>${clarify ? '<button class="btn go" data-act="dmreply">Ответить агенту</button>' : TICKETS.some(t => t.id === r.request_id) ? '<button class="btn go" data-act="dmopen">Открыть обращение</button>' : ''}</div>`;
+    <h3>Что получил клиент</h3><div class="pvchat"><p>${esc(r.reply || 'Текст ответа не передан')}</p></div>${r.documents.length && !/Источник/.test(r.reply) ? `<p class="srcdoc">Источник: ${esc([...new Set(r.documents)].join(', '))}</p>` : ''}${hidden}
+    <div class="pva"><button class="btn" data-act="dmagain">Новое обращение</button>${clarify ? '<button class="btn go" data-act="dmreply">Ответить агенту</button>' : found ? '<button class="btn go" data-act="dmopen">Открыть обращение</button>' : ''}</div>`;
     return;
   }
   $('#demo').innerHTML = `${head}<p class="pvm">${D.thread ? 'Продолжение диалога: ответьте на вопрос агента от имени клиента' : 'Напишите от имени клиента или возьмите готовый пример'}</p><form id="dform"><fieldset ${D.busy ? 'disabled' : ''}>
@@ -418,7 +419,8 @@ const face = () => { const t = cur(); return JSON.stringify([t, t && CLIENTS[t.n
 addEventListener('message', e => {
   if (e.source !== parent || e.data?.type !== 'streamlit:render') return;
   const args = e.data.args;
-  const { data, data_version, stats, stats_version, stats_error, clients, results, error, evaluation, role } = args; let secret = false;
+  const { data, data_version, stats, stats_version, stats_error, clients, results, error, evaluation, role, operator_token_configured } = args; let secret = false;
+  if (operator_token_configured !== undefined) HAS_OPERATOR_TOKEN = operator_token_configured !== false;
   for (const r of results) {
     const a = SENT.get(r.id); if (!['login', 'session', 'logout'].includes(a?.type)) continue; SENT.delete(r.id); secret = true;
     if (a.login === 'qr') { QR = null; parent.history.replaceState(null, '', parent.location.pathname + parent.location.search); }
@@ -482,7 +484,7 @@ addEventListener('message', e => {
   }
   if (sync) flush();
   if (S.id && !cur()) { S.id = null; history.replaceState(null, '', '#' + S.view); }
-  if ($('#demo').open && DEMO.result) { const r = demoNow(DEMO.result); if (r.decision + r.reply !== demoSeen) drawDemo(); }
+  if ($('#demo').open && DEMO.result) { const r = demoNow(DEMO.result); if (demoKey(r) !== demoSeen) drawDemo(); }
   if (fresh) fromUrl(); else { if (listChanged) updateList(); drawMetrics(); }
   if (!fresh && face() !== shown) { const a = document.activeElement, at = a?.id === 'answer' && [a.selectionStart, a.selectionEnd]; drawCard(); if (at && $('#answer')) { $('#answer').focus({ preventScroll: true }); $('#answer').setSelectionRange(...at); } }
 });

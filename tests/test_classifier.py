@@ -259,11 +259,11 @@ class InvalidTaxonomyClassifier:
         )
 
 
-def test_low_confidence_goes_to_human(tmp_path: Path) -> None:
+def test_valid_low_confidence_question_is_not_escalated(tmp_path: Path) -> None:
     final = run_with_classifier(tmp_path, LowConfidenceClassifier(), "Где взять выписку?")
 
-    assert final.decision == "escalated"
-    assert final.reasons == ["low_confidence"]
+    assert final.decision == "l2"
+    assert "low_confidence" not in final.reasons
 
 
 def test_out_of_taxonomy_goes_to_human(tmp_path: Path) -> None:
