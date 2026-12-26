@@ -55,7 +55,8 @@ def document_url(endpoint, document):
     key, separator, _ = chunk_id.partition("-v1.0-")
     if separator and key in {"cards", "deposits", "credits", "transfers", "dbo", "claims", "faq"} and document.get("version") == "1.0":
         public_base = os.getenv("AGENT_PUBLIC_API_URL", api_base(endpoint)).rstrip("/")
-        return public_base + f"/v1/documents/{key}?version=1.0#" + quote(chunk_id, safe="-")
+        anchor = quote(chunk_id.partition("~")[0], safe="-")
+        return public_base + f"/v1/documents/{key}?version=1.0#{anchor}"
     return next((document[key] for key in ("url", "uri", "link", "source_url") if document.get(key)), "")
 
 
