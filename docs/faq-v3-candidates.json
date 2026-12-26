@@ -1,0 +1,73 @@
+{
+  "scope": "research_only",
+  "snapshot": "web-2026-12-26.2",
+  "checked": "2026-12-26",
+  "claims": [
+    {
+      "id": "card_pdf", "product": "retail_web_card",
+      "url": "https://www.gazprombank.ru/upload/files/iblock/300/z1hzcgvhhr834tt5lae33sgkuna0wc9v/Rukovodstvo-polzovatelya-Internet_Banka.pdf",
+      "source_version": "2024-07-05",
+      "locator": "Руководство пользователя интернет-банка, §16.2, стр. 203–210, п. 2.1–2.5, 3, 4",
+      "text": "В розничном интернет-банке откройте «Ещё», затем «Справки и выписки» и «Выписка по карте». Выберите доступную карту, произвольный период и даты начала и конца. Проверьте адрес электронной почты и нажмите «Заказать выписку». При успешном формировании PDF придёт вложением в письме.",
+      "supports": ["web_card", "available_dates", "email_pdf"],
+      "excludes": ["full_history", "calendar_year_retention", "app_export", "stamp", "account", "corporate"]
+    },
+    {
+      "id": "card_details", "product": "mobile_card",
+      "url": "https://www.gazprombank.ru/personal/page/useful/",
+      "locator": "Справки и выписки, описание выписки по карте и преимуществ",
+      "text": "Выписка по карте показывает движение средств и остатки на границах периода. В приложении можно выбрать любой период.",
+      "supports": ["mobile_period", "cash_flow"],
+      "excludes": ["full_history", "calendar_year_retention", "web_card", "email_pdf"]
+    },
+    {
+      "id": "receipt", "product": "retail_mobile",
+      "url": "https://www.gazprombank.ru/personal/page/dbo/",
+      "locator": "Дебетовые карты, Получить документ по операции",
+      "text": "Справка по отдельной операции может содержать подпись и печать. В истории карты выберите операцию, получение документов и справку по операции.",
+      "supports": ["transaction_certificate_stamp"],
+      "excludes": ["statement_stamp", "visa", "consular_acceptance", "account_statement"]
+    },
+    {
+      "id": "account", "product": "retail_mobile",
+      "url": "https://www.gazprombank.ru/personal/page/dbo/",
+      "locator": "Справки и выписки, Самые популярные документы",
+      "text": "Выписка по счёту доступна через сервис справок и выписок. Электронный документ банк приравнивает к бумажному.",
+      "supports": ["account_statement", "electronic_document"],
+      "excludes": ["statement_stamp", "consular_acceptance", "visa", "paper_order"]
+    },
+    {
+      "id": "sbp", "product": "retail_personal_transfers",
+      "url": "https://www.gazprombank.ru/pro-finance/perevody/chto-takoe-sistema-bystryh-platezhei/",
+      "source_version": "2026-10-08",
+      "locator": "Пределы СБП, отправка другому человеку и перевод себе",
+      "text": "Статья банка о СБП указывает для переводов другим людям до 300 тысяч рублей за сутки и до 5 миллионов в месяц, а себе — до 30 миллионов в месяц.",
+      "supports": ["public_sbp_by_recipient"],
+      "excludes": ["case_limits", "personal_limit", "corporate_limits", "tariff_contract", "self_daily"]
+    },
+    {
+      "id": "products", "product": "retail_deposits",
+      "url": "https://www.gazprombank.ru/personal/page/all-accounts-deposits/",
+      "locator": "Все вклады и счета, каталог",
+      "text": "Накопительный ГПБ-счёт представлен отдельно от срочных вкладов, среди которых «Новые деньги» и «Ключевой момент».",
+      "supports": ["product_names"],
+      "excludes": ["case_deposit", "exact_rates", "refill_terms"]
+    },
+    {
+      "id": "business_app", "product": "business_mobile",
+      "url": "https://www.gazprombank.ru/business/mobile-apps/",
+      "locator": "Газпромбанк Бизнес, раздел помощи и версия для планшетов",
+      "text": "В инструкции для мобильного приложения «Газпромбанк Бизнес» выделена круглосуточная телефонная поддержка. Для планшета предлагается онлайн-банк.",
+      "supports": ["business_phone", "business_tablet"],
+      "excludes": ["retail_path", "authentication", "chat_without_login", "failure_cause"]
+    },
+    {
+      "id": "business_orders", "product": "business_online",
+      "url": "https://www.gazprombank.ru/corporate/page/gpb-bol/",
+      "locator": "Возможности и многоуровневая подпись документов",
+      "text": "«ГПБ Бизнес-Онлайн» поддерживает платёжные поручения и многоуровневое подписание документов.",
+      "supports": ["business_signing"],
+      "excludes": ["retail_path", "change_limits", "personal_status"]
+    }
+  ]
+}
