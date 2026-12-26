@@ -152,17 +152,28 @@ class BatchProcessor:
                     data["request_id"] = uuid5(
                         NAMESPACE_URL, f"gpb-ai-clientappeals:dataset:{identity}"
                     )
+        oversized_replay = False
         try:
             message = IncomingMessage.model_validate(data)
         except ValidationError as error:
-            fields = sorted(
-                {".".join(str(part) for part in item["loc"]) for item in error.errors()}
+            issues = error.errors(include_input=False)
+            oversized_replay = (
+                len(issues) == 1
+                and issues[0]["loc"] == ("text",)
+                and issues[0]["type"] == "string_too_long"
+                and data.get("request_id") is not None
             )
-            return BatchItemResult(
-                line=line,
-                status="rejected",
-                request_id=source_id if isinstance(source_id, str) else None,
-                error=f"Invalid fields: {', '.join(fields)}" if fields else "Invalid record",
+            if not oversized_replay:
+                fields = sorted({".".join(str(part) for part in item["loc"]) for item in issues})
+                return BatchItemResult(
+                    line=line,
+                    status="rejected",
+                    request_id=source_id if isinstance(source_id, str) else None,
+                    error=f"Invalid fields: {', '.join(fields)}" if fields else "Invalid record",
+                )
+            # IntakeService will accept this text only for an existing matching session.
+            message = IncomingMessage.model_validate({**data, "text": ""}).model_copy(
+                update={"text": data["text"]}
             )
         try:
             profile = (
@@ -175,13 +186,18 @@ class BatchProcessor:
                     line=line,
                     status="rejected",
                     request_id=source_id if isinstance(source_id, str) else None,
-                    error="Trusted profile not found for request and client",
+                    error=(
+                        "Invalid fields: text"
+                        if oversized_replay
+                        else "Trusted profile not found for request and client"
+                    ),
                 )
             state = self.intake.accept(message, batch_profile=profile)
         except (ThreadNotFound, RequestConflict) as error:
-            detail = (
-                "Thread not found" if isinstance(error, ThreadNotFound) else "Request ID conflict"
-            )
+            if isinstance(error, ThreadNotFound):
+                detail = "Thread not found"
+            else:
+                detail = "Invalid fields: text" if oversized_replay else "Request ID conflict"
             return BatchItemResult(
                 line=line,
                 status="rejected",

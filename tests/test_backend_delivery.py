@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import sqlite3
 import subprocess
@@ -9,12 +11,15 @@ from pathlib import Path
 from statistics import median
 from textwrap import dedent
 from time import perf_counter
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pipeline.agent_intake import batch, service
 from pipeline.agent_intake.history import L2Message, SQLiteHistory
 from pipeline.agent_intake.main import create_app
+from pipeline.agent_intake.schemas import IncomingMessage
 from pipeline.agent_intake.sessions import Checkpoint
 from pipeline.agent_intake.tickets import TicketCreate, TicketRepository
 from pipeline.DataModels import (
@@ -27,6 +32,7 @@ from pipeline.DataModels import (
     Stage,
 )
 from pipeline.retrieval.chunks import Chunk, SearchResult
+from pydantic import Field
 
 
 def message(**fields):
@@ -117,6 +123,70 @@ def test_dataset_batch_and_trace(tmp_path: Path) -> None:
             assert trace["trace"][-1]["details"]["tool_calls"]
             assert all(event["details"]["cost_rub"] == 0 for event in trace["trace"])
             assert "demo@example.test" not in json.dumps(trace)
+
+
+@pytest.mark.parametrize("file_format", ["csv", "jsonl"])
+def test_batch_replays_only_matching_historical_long_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_format: str
+) -> None:
+    class LegacyMessage(IncomingMessage):
+        text: str = Field(repr=False)
+
+    def batch_payload(row: dict) -> dict[str, str]:
+        if file_format == "jsonl":
+            return {"format": "jsonl", "content": json.dumps(row)}
+        data = {**row, "attachments_meta": json.dumps(row["attachments_meta"])}
+        data["created_at"] = data.pop("timestamp")
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=list(data))
+        writer.writeheader()
+        writer.writerow(data)
+        return {"format": "csv", "content": stream.getvalue()}
+
+    database = tmp_path / "intake.sqlite3"
+    original_id = "REQ-LEGACY" if file_format == "csv" else str(uuid4())
+    new_id = "REQ-NEW" if file_format == "csv" else str(uuid4())
+    original = message(request_id=original_id, text="а" * 10_001)
+    profiles = tmp_path / "profiles.csv"
+    profiles.write_text(
+        "request_id,client_id,client_segment,active_products,tenure_months\n"
+        f"{original_id},test-client,premium,cards,12\n"
+        f"{original_id},another-client,premium,cards,12\n"
+        f"{new_id},test-client,premium,cards,12\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENT_BATCH_PROFILE_CSV", str(profiles))
+    with (
+        patch.object(batch, "IncomingMessage", LegacyMessage),
+        patch.object(service, "MAX_MESSAGE_LENGTH", 10_001),
+        TestClient(create_app(database)) as old_client,
+    ):
+        accepted = old_client.post("/v1/batch", json=batch_payload(original))
+        assert accepted.status_code == 200 and accepted.json()["accepted"] == 1
+
+    app = create_app(database)
+    with (
+        TestClient(app) as client,
+        patch.object(type(app.state.intake_service.graph), "run", side_effect=AssertionError),
+    ):
+        repeated = client.post("/v1/batch", json=batch_payload(original))
+        assert repeated.status_code == 200 and repeated.json() == accepted.json()
+
+        for change in (
+            {"request_id": new_id},
+            {"request_id": None},
+            {"client_id": "another-client"},
+            {"text": "б" + original["text"][1:]},
+        ):
+            rejected = client.post("/v1/batch", json=batch_payload({**original, **change}))
+            assert rejected.status_code == 200 and rejected.json()["rejected"] == 1
+            item = rejected.json()["items"][0]
+            assert item["error"] == "Invalid fields: text"
+            assert item["internal_request_id"] is None
+
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM intake_sessions").fetchone() == (1,)
+        assert connection.execute("SELECT COUNT(*) FROM messages").fetchone() == (1,)
 
 
 def test_existing_message_without_session_is_preserved(tmp_path: Path) -> None:
