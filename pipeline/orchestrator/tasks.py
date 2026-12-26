@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from pipeline.DataModels import AgentState, ClientSegment, Complexity
+from pipeline.DataModels import AgentState, ClientSegment, Complexity, CRMClientContext
 from pipeline.orchestrator.entities import extract_amounts, has_large_amount
 from pipeline.retrieval.handbook import Need
 from pipeline.retrieval.verified_faq import normalize_question
@@ -20,6 +20,7 @@ ASPECT = {
     Need.TRANSFER: "Что проверить, если не проходит перевод?",
     Need.DEVICE: "Какие технические требования к приложению проверить при ошибке входа?",
     Need.SUPPORT: "Что сообщить поддержке при ошибке входа в приложение?",
+    Need.REPORT: "Какие данные подготовить для технической поддержки при неполадках приложения?",
     Need.CHAT: "Где доступен чат поддержки?",
 }
 
@@ -37,6 +38,7 @@ class Part(StrEnum):
     RESTARTED = "restarted"
     CODE = "code"
     CONSEQUENCE = "consequence"
+    ACCESS_HELP = "access_help"
     HELP = "help"
     CHAT = "chat"
     ALERTS = "alerts"
@@ -86,7 +88,8 @@ _RULES = {
         r"(?:, (?:пробовал[аи]?|запрашивал[аи]?) несколько раз)?"
     ),
     Part.CONSEQUENCE: r"из-за этого не (?:могу|получается) оплатить (?:счета|услуги)",
-    Part.HELP: r"(?:что (?:мне )?(?:делать|проверить|предпринять|можно сделать)|как (?:мне )?поступить|как (?:войти|восстановить доступ(?: к (?:своим )?счетам)?)|помогите(?:, пожалуйста,)? разобраться)",
+    Part.ACCESS_HELP: r"как (?:войти|восстановить доступ(?: к (?:своим )?счетам)?)",
+    Part.HELP: r"(?:что (?:мне )?(?:делать|проверить|предпринять|можно сделать)|как (?:мне )?поступить|помогите(?:, пожалуйста,)? разобраться)",
     Part.CHAT: r"(?:где (?:доступен|есть)|когда (?:доступен|работает)|в какое время работает|в каких каналах доступен) чат (?:с банком|поддержки|с поддержкой)",
     Part.ALERTS: r"какие (?:есть|бывают|доступны) уведомления (?:в приложении|об операциях)",
 }
@@ -96,7 +99,7 @@ _INTRO = re.compile(
 )
 
 
-def decompose(text: str) -> Task | None:
+def decompose(text: str, *, neutral: bool = False) -> Task | None:
     if len(text) > 600 or "\n" in text or "\r" in text:
         return None
     normalized = _GREETING.sub("", normalize_question(text))
@@ -142,6 +145,12 @@ def decompose(text: str) -> Task | None:
         Part.PERSISTENT,
         Part.HELP,
     }:
+        if neutral:
+            # With no explicit product, only device checks and the incident
+            # description are shared. Never offer a retail authentication path.
+            return Task(
+                "app_diagnostics", "dbo_tech", common, (Need.DEVICE, Need.REPORT), retail=False
+            )
         # Provide an alternative support channel if the mobile app is unavailable.
         return Task(
             "login_troubleshooting", "dbo_tech", common, (Need.DEVICE, Need.SUPPORT, Need.CHAT)
@@ -153,13 +162,23 @@ def decompose(text: str) -> Task | None:
         Part.HELP,
     }:
         return Task("launch_recovery", "dbo_tech", common, (Need.LAUNCH,), retail=False)
-    if Part.CODE in parts and parts <= {Part.CODE, Part.CONSEQUENCE, Part.HELP}:
+    if Part.ACCESS_HELP in parts and Part.HELP in parts:
+        return None
+    if Part.CODE in parts and parts <= {Part.CODE, Part.CONSEQUENCE, Part.HELP, Part.ACCESS_HELP}:
         return Task("login_code", "dbo_tech", common, (Need.SMS,), retail=False)
     return None
 
 
+def ambiguous_product(crm: CRMClientContext) -> bool:
+    return crm.client_segment is ClientSegment.SME or any(
+        p.strip().casefold().startswith(("business_", "sme_")) for p in crm.active_products
+    )
+
+
 def applicable_task(state: AgentState) -> Task | None:
-    task = decompose(state.text_raw)
+    task = decompose(
+        state.text_raw, neutral=bool(state.crm_context and ambiguous_product(state.crm_context))
+    )
     label = state.classification
     crm = state.crm_context
     if (
@@ -186,9 +205,6 @@ def applicable_task(state: AgentState) -> Task | None:
         or label.complexity is not Complexity.SIMPLE
     ):
         return None
-    if task.retail and (
-        crm.client_segment is ClientSegment.SME
-        or any(p.strip().casefold().startswith(("business_", "sme_")) for p in crm.active_products)
-    ):
+    if task.retail and ambiguous_product(crm):
         return None
     return task

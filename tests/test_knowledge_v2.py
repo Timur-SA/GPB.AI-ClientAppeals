@@ -118,8 +118,8 @@ def fresh(text=LOGIN):
     )
 
 
-def run_plan(*, miss=None, weak=None, conflict=False, timeout=False):
-    state = fresh()
+def run_plan(*, miss=None, weak=None, conflict=False, timeout=False, state=None):
+    state = state or fresh()
     task = applicable_task(state)
     assert task
     sources = units()
@@ -236,3 +236,61 @@ def test_restored_export_includes_last_record(tmp_path: Path):
     assert records(path, "", [r["request_id"] for r in data]) == data
     with pytest.raises(ValueError):
         records(path, "", [r["request_id"] for r in data[:-1]])
+
+
+@pytest.mark.parametrize(
+    ("segment", "products"),
+    [
+        (ClientSegment.SME, []),
+        (ClientSegment.MASS, ["SMe_account", "debit_card"]),
+        (ClientSegment.MASS_AFFLUENT, [" business_card "]),
+    ],
+)
+def test_diagnostics_never_assume_a_retail_channel(segment, products):
+    state = fresh().model_copy(
+        update={
+            "crm_context": CRMClientContext(
+                client_id="test", client_segment=segment, active_products=products
+            )
+        }
+    )
+    task = applicable_task(state)
+    assert task and task.needs == (Need.DEVICE, Need.REPORT)
+    ready, tools, head = run_plan(state=state)
+    assert auto_answer_ready(ready)
+    assert tools.invoke.call_count == 3 and head.score.call_count == 2
+    assert [x.chunk.chunk_id for x in ready.retrieved_chunks] == [
+        units()[n].chunk_id for n in task.needs
+    ]
+    reply = " ".join(i.answer.text for i in ready.intents if i.answer).casefold()
+    assert "поддержк" in reply and "версию приложения" in reply
+    assert all(
+        t not in reply for t in ("чат", "парол", "интернет-банк", "круглосуточно", "лимит", "sms")
+    )
+    assert not auto_answer_ready(ready.model_copy(update={"crm_context": fresh().crm_context}))
+    for need in task.needs:
+        assert not run_plan(state=state, weak=need)[0].answer
+        assert not run_plan(state=state, miss=need)[0].answer
+    assert not run_plan(state=state, conflict=True)[0].answer
+    assert not applicable_task(state.model_copy(update={"is_followup": True}))
+    assert not applicable_task(state.model_copy(update={"crm_context": None}))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "Нужна разблокировка учетной записи",
+        "И сколько ждать восстановления?",
+        "Мне нужен именно ГПБ Бизнес",
+        "Код прислали на другой номер",
+        "Обновление не делайте",
+        "Это не ошибка",
+        "Перевод списан",
+        "Как войти?",
+        "Как восстановить доступ к своим счетам?",
+        "Где доступен чат поддержки?",
+    ],
+)
+def test_technical_checks_do_not_complete_a_different_request(extra):
+    assert not decompose(LOGIN + " " + extra, neutral=True)
+    assert not decompose(extra + " " + LOGIN, neutral=True)
