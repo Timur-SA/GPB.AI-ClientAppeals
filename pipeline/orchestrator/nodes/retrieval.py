@@ -14,7 +14,7 @@ from pipeline.retrieval.chunks import Chunk, SearchResult
 from pipeline.retrieval.constraints import covers_quantitative_constraints
 from pipeline.retrieval.faq_cache import FAQCache
 from pipeline.retrieval.reranker import Reranker
-from pipeline.retrieval.verified_faq import match_card, normalize_question
+from pipeline.retrieval.verified_faq import exact_question, match_card, normalize_question
 from pydantic import JsonValue
 
 # В GPB-45 отдельные документы уточняют продукт внутри категории классификатора.
@@ -140,6 +140,7 @@ class RetrievalNode:
             )
             else None
         )
+        # Equivalent wording must pass fresh ranking and the head, even on a warm cache.
         if check_grounding and classifier_allows_auto(state):
             assert products is not None
             cached = self.faq_cache.lookup_exact(
@@ -151,6 +152,7 @@ class RetrievalNode:
             )
             if (
                 card
+                and exact_question(query)
                 and card.product in products
                 and card.version == self.version
                 and (chunks is None or card.source_chunk_id in chunks)

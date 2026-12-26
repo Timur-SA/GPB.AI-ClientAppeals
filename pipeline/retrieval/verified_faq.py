@@ -1,4 +1,4 @@
-"""Reviewed exact questions. Neither similarity nor a high logit establishes coverage."""
+"""Reviewed questions and full-utterance grammars for search candidates."""
 
 import hashlib
 import re
@@ -17,12 +17,22 @@ def normalize_question(text: str) -> str:
     return " ".join(folded.split()).strip(" ?!.")
 
 
+# Strip only a closed set of greetings and requests for information.
+# Negation, qualifiers, numbers, punctuation inside the query and every
+# remaining word must be consumed by the card's own grammar.
+_COURTESY = re.compile(
+    r"^(?:(?:здравствуйте|добрый день|добрый вечер)[!.,]? )?"
+    r"(?:(?:подскажите|скажите|уточните)(?:,? пожалуйста)?,? )?"
+)
+
+
 class FAQCard(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     faq_id: str
     intent: str
     category: str
     approved_questions: tuple[str, ...]
+    equivalent_pattern: str | None = None
     product: str
     required_slots: tuple[str, ...]
     forbidden_contexts: tuple[str, ...]
@@ -34,6 +44,12 @@ class FAQCard(BaseModel):
     evidence: str
     source_sha256: str
 
+    def equivalent(self, text: str) -> bool:
+        return (
+            self.equivalent_pattern is not None
+            and re.fullmatch(self.equivalent_pattern, _COURTESY.sub("", text, count=1)) is not None
+        )
+
     def applicable(self, query: str, classification: Classification, today: date) -> bool:
         text = normalize_question(query)
         return (
@@ -42,7 +58,10 @@ class FAQCard(BaseModel):
             and (classification.category, classification.subcategory)
             == (self.category, self.intent)
             and classification.taxonomy_valid
-            and any(text == normalize_question(q) for q in self.approved_questions)
+            and (
+                any(text == normalize_question(q) for q in self.approved_questions)
+                or self.equivalent(text)
+            )
             and all(re.search(pattern, text) for pattern in self.required_slots)
             and not any(re.search(pattern, text) for pattern in self.forbidden_contexts)
         )
@@ -60,7 +79,7 @@ class FAQCard(BaseModel):
 
 
 _RULES = Path(__file__).with_name("approved_faq.json").read_bytes()
-RULE_REVISION = "exact-v1:" + hashlib.sha256(_RULES).hexdigest()
+RULE_REVISION = "reviewed-v2:" + hashlib.sha256(_RULES).hexdigest()
 CARDS = TypeAdapter(tuple[FAQCard, ...]).validate_json(_RULES)
 _INDEX: dict[str, FAQCard] = {}
 for card in CARDS:
@@ -71,9 +90,22 @@ for card in CARDS:
         _INDEX[key] = card
 
 
+def exact_question(query: str) -> bool:
+    return normalize_question(query) in _INDEX
+
+
 def match_card(query: str, classification: Classification | None) -> FAQCard | None:
-    card = _INDEX.get(normalize_question(query))
-    if card and classification and card.applicable(query, classification, datetime.now(UTC).date()):
+    if classification is None:
+        return None
+    text = normalize_question(query)
+    card = _INDEX.get(text)
+    if not card:
+        # Reject ambiguous mappings before applying the predicted category.
+        candidates = [entry for entry in CARDS if entry.equivalent(text)]
+        if len(candidates) != 1:
+            return None
+        card = candidates[0]
+    if card.applicable(query, classification, datetime.now(UTC).date()):
         return card
     return None
 
@@ -103,5 +135,8 @@ def live_candidate(
     """Only a constrained paraphrase may proceed to independent live verification."""
     question = normalize_question(query)
     core = question_core(query)
+    # Do not extend the separate live generation contract to new grammars.
+    if not exact_question(core):
+        return None
     card = match_card(core, classification)
     return card if core != question and card and card.supports(question, source) else None

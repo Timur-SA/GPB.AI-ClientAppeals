@@ -11,7 +11,12 @@ from pipeline.answers import VerifiedAnswer, check_verified_answer
 from pipeline.DataModels import Classification
 from pipeline.retrieval.chunks import Chunk
 from pipeline.retrieval.constraints import covers_quantitative_constraints
-from pipeline.retrieval.verified_faq import RULE_REVISION, match_card, normalize_question
+from pipeline.retrieval.verified_faq import (
+    RULE_REVISION,
+    exact_question,
+    match_card,
+    normalize_question,
+)
 
 DEFAULT_SIMILARITY_THRESHOLD = float(os.environ.get("AGENT_FAQ_CACHE_THRESHOLD", "0.95"))
 DEFAULT_MAX_ENTRIES = 1024
@@ -105,6 +110,8 @@ class FAQCache:
         normalized = normalize_question(query)
         with self._lock:
             self.exact_lookups += 1
+            if not exact_question(query):
+                return None
             entry = next(
                 (
                     self._exact[k]

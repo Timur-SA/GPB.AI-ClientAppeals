@@ -1,9 +1,27 @@
+import re
 from typing import cast
 
 from pipeline.DataModels import AgentState
 from pipeline.orchestrator.clarification import resolved_card_limit_question
 from pipeline.orchestrator.tools import ClassifyResult, ToolBox
 from pydantic import JsonValue
+
+
+def faq_scenario(text: str) -> str | None:
+    """Track knowledge gaps independently of the trained label and confidence."""
+    folded = text.casefold().replace("ё", "е")
+    if re.search(r"\b(?:вход\w*|войти|авторизац\w*)\b", folded) and re.search(
+        r"\b(?:ошибк\w*|сбо[йяи]|техническ\w*)\b", folded
+    ):
+        return "login_incident"
+    if re.search(r"\bперевыпуск\w*\b", folded):
+        if re.search(
+            r"\b(?:мо[ияюей]|заявк\w*|статус\w*|готов\w*|забрать|достав\w*|когда)\b", folded
+        ):
+            return "reissue_status"
+        if re.search(r"\b(?:сколько|долго|срок\w*)\b", folded):
+            return "reissue_term"
+    return None
 
 
 class ClassificationNode:
@@ -45,4 +63,5 @@ class ClassificationNode:
             "sentiment": classification.sentiment.value,
             "confidence": classification.confidence,
             "taxonomy_valid": classification.taxonomy_valid,
+            "faq_scenario": faq_scenario(state.text_raw),
         }

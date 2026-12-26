@@ -133,6 +133,14 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
         JsonValue,
         {
             "request_id": state.request_id,
+            "faq_scenario": next(
+                (
+                    e.details.get("faq_scenario")
+                    for e in state.trace
+                    if e.node is Stage.CLASSIFICATION
+                ),
+                None,
+            ),
             "classification": label.model_dump(
                 mode="json", include={"category", "subcategory", "complexity", "priority", "source"}
             )

@@ -65,3 +65,49 @@ def test_user2_head_cannot_be_overridden(monkeypatch):
     monkeypatch.setenv("AGENT_ANSWERABILITY_THRESHOLD", "0.01")
     encoder = Mock(identity=User2Encoder.identity, dimension=User2Encoder.dimension)
     assert create_answerability(encoder).threshold == pytest.approx(0.8314122425)
+
+
+@pytest.mark.parametrize(
+    ("faq", "query"),
+    [
+        ("transfer_limit_settings", "Как самостоятельно поднять лимит на переводы?"),
+        ("statement", "Подскажите, где получить выписку по счёту?"),
+        ("repayment_schedule", "Как найти график платежей по кредиту в приложении?"),
+        ("app_start", "Мобильное приложение не запускается, что делать?"),
+        ("login_sms", "Не приходит код по СМС для входа в приложение"),
+        ("deposit_publication", "Где увидеть ставки по вкладам?"),
+        ("reissue_term", "Сколько времени обычно занимает перевыпуск карты?"),
+    ],
+)
+def test_full_equivalence_consumes_every_condition(faq, query):
+    from pipeline.retrieval.verified_faq import exact_question
+
+    card = next(c for c in CARDS if c.faq_id == faq)
+    label = classification(card)
+    assert not exact_question(query)
+    assert match_card(query, label) == card
+    assert card.supports(query, CHUNKS[card.source_chunk_id])
+    for other in (
+        "Не " + query,
+        query + " И какую сумму спишут?",
+        query + " Без комиссии",
+        query + " Для организации",
+        query + " За 10 дней",
+        query + " Статус моей заявки?",
+        query + " С печатью",
+    ):
+        assert match_card(other, label) is None
+
+
+@pytest.mark.parametrize(
+    ("query", "scenario"),
+    [
+        ("При авторизации появляется ошибка", "login_incident"),
+        ("Каков срок перевыпуска карты?", "reissue_term"),
+        ("Какой статус заявки на перевыпуск карты?", "reissue_status"),
+    ],
+)
+def test_knowledge_gap_scenario(query, scenario):
+    from pipeline.orchestrator.nodes.classification import faq_scenario
+
+    assert faq_scenario(query) == scenario

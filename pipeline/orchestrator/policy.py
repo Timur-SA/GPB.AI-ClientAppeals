@@ -18,7 +18,12 @@ from pipeline.DataModels import (
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 from pipeline.orchestrator.splitting import RuleSplitter, Splitter
-from pipeline.retrieval.verified_faq import live_candidate, match_card, question_core
+from pipeline.retrieval.verified_faq import (
+    exact_question,
+    live_candidate,
+    match_card,
+    question_core,
+)
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -347,9 +352,17 @@ def faq_context_block(state: AgentState) -> str | None:
     if label is None:
         return None
     crm = state.crm_context
+    equivalent = (
+        not exact_question(state.text_raw) and match_card(state.text_raw, label) is not None
+    )
+    if equivalent:
+        if state.is_followup or state.history:
+            return "ambiguous_followup"
+        if state.mask_map or state.resolved_question:
+            return "modified_question"
     if (
         crm
-        and label.category in {"cards", "payments_transfers"}
+        and (equivalent or label.category in {"cards", "payments_transfers"})
         and (
             crm.client_segment is ClientSegment.SME
             or any(
@@ -396,6 +409,10 @@ def auto_answer_ready(state: AgentState) -> bool:
     chunk = state.retrieved_chunks[0].chunk
     return (
         (card := match_card(state.text_raw, state.classification)) is not None
+        and (
+            exact_question(state.text_raw)
+            or state.retrieved_chunks[0].answerability_score is not None
+        )
         and card.supports(state.text_raw, chunk)
         and state.answer.chunk_id == chunk.chunk_id
         and state.evidence_excerpt == chunk.text

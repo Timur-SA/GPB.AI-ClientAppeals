@@ -316,3 +316,23 @@ def test_limit_card_is_not_a_personal_incident_response(tmp_path, classifier):
     ):
         assert not ask(service, q).reply_sent
     assert not ask(service, question, thread_id=sent.thread_id).reply_sent
+
+
+def test_equivalent_question_rechecks_search_head_history_and_cache(
+    tmp_path, classifier, monkeypatch
+):
+    question = "Где получить выписку по счёту?"
+    service = service_for(tmp_path / "equivalent.db", classifier)
+    for _ in range(2):
+        sent = ask(service, question)
+        detail = sent.trace[-1].details["faq_diagnostic"]
+        assert sent.reply_sent and sent.answer.chunk_id == "faq-v1.0-5-3"
+        assert (
+            detail["search_count"] == 1 and detail["search_admitted"] and not detail["direct_card"]
+        )
+    assert not ask(service, question, thread_id=sent.thread_id).reply_sent
+    assert not ask(service, question, segment="demo-sme").reply_sent
+    assert not ask(service, question + " С печатью для визы.").reply_sent
+    monkeypatch.setattr(StressHead, "score", lambda *args: 0.01)
+    failed = ask(service, question)
+    assert not failed.reply_sent and failed.grounding == "unsupported"
