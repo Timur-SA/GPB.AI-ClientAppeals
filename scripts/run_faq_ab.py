@@ -14,6 +14,18 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from unittest.mock import patch
 
+RESTORED_SHA256 = "4da8d746e211d42c54e7a313d185104f0204a4c024076f4b294c89f61e0af4c3"
+
+
+def restored_dataset(path):
+    from scripts.run_final_batch import read_dataset_with_coverage
+
+    rows, coverage = read_dataset_with_coverage(path)
+    # PR 61 (4fbff71730e620f256ded20b043fe7c2e8005d70). Keep the CSV outside Git.
+    if coverage["sha256"] != RESTORED_SHA256:
+        raise ValueError("Expected the restored 2000-row export from 4fbff71")
+    return rows, coverage
+
 
 class LexicalProbe:
     """Stress the policy with a deterministic, deliberately permissive head."""
@@ -179,6 +191,16 @@ def run(client, db, rows, output, process):
                     (item["internal_request_id"],),
                 ).fetchone()
                 events = json.loads(events)
+                crm = next(e["details"] for e in events if e["node"] == "crm")
+                if (
+                    crm["source"] != "batch_profile"
+                    or crm["segment"] != source["client_segment"]
+                    or crm["degraded"]
+                    or not crm["enriched"]
+                    or crm["products"]
+                    != len([p for p in source["active_products"].split(";") if p.strip()])
+                ):
+                    raise RuntimeError("Trusted CRM mismatch")
                 if any(
                     e["node"] == "classification" and e["details"].get("source") != "sklearn"
                     for e in events
@@ -204,7 +226,7 @@ def run(client, db, rows, output, process):
             print(output.stem, len(observations), latencies[-1], flush=True)
     memory = process.memory_info()
     return dict(
-        measure(observations[:-1]),
+        measure(observations),
         load_rows=len(observations),
         external_calls=0,
         batch_seconds=latencies,
@@ -217,6 +239,7 @@ def run(client, db, rows, output, process):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--classifier", type=Path, required=True)
     parser.add_argument("--simulate", action="store_true", help="BM25 + always-admit stress head")
     parser.add_argument("--warm", action="store_true")
@@ -252,23 +275,9 @@ def main():
         CLASSIFIER_ARTIFACT=str(args.classifier.resolve()),
     )
     from fastapi.testclient import TestClient
-    from scripts.run_final_batch import DEFAULT_DATASET, _write_profiles, read_dataset_with_coverage
+    from scripts.run_final_batch import _write_profiles
 
-    rows, coverage = read_dataset_with_coverage(DEFAULT_DATASET, allow_incomplete=True)
-    if len(rows) != 1999:
-        raise ValueError("Expected the 1999-row release dataset")
-    rows.append(
-        dict(
-            request_id="LOAD-SYNTHETIC",
-            client_id="load",
-            channel="web_chat",
-            created_at="2026-12-21T12:00:00+03:00",
-            text="Как заказать выписку по счёту?",
-            client_segment="mass",
-            active_products="",
-            tenure_months="1",
-        )
-    )
+    rows, coverage = restored_dataset(args.dataset)
     warm = [dict(r, request_id="warm-" + r["request_id"]) for r in rows] if args.warm else []
     summary = {
         "mode": "simulated-bm25-always-admit" if args.simulate else "user2-minilm",

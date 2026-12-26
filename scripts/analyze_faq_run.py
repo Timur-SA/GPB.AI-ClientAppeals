@@ -11,6 +11,7 @@ from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.model import SklearnClassifier
 from pipeline.evaluation.text import normalize_text
 from pipeline.retrieval.verified_faq import CARDS, normalize_question
+from scripts.run_faq_ab import RESTORED_SHA256, restored_dataset
 from sklearn.metrics import f1_score
 
 DATA = Path("data/Bank_support_dataset.csv")
@@ -55,24 +56,30 @@ def validation(classifier):
 
 def records(path, prefix, source):
     rows = list(map(json.loads, path.read_text(encoding="utf-8").splitlines()))
-    if [r["request_id"] for r in rows] != [prefix + i for i in [*source, "LOAD-SYNTHETIC"]]:
+    if [r["request_id"] for r in rows] != [prefix + i for i in source]:
         raise ValueError(f"Unexpected IDs or order in {path}")
-    return rows[:-1]
+    return rows
 
 
 def audit(root, source, seen, checksum):
     report = json.loads((root / "summary.json").read_text())
-    if (
-        report["dataset_sha256"] != hashlib.sha256(DATA.read_bytes()).hexdigest()
-        or report["classifier_sha256"] != checksum
-    ):
-        raise ValueError("Use the same dataset and classifier for both runs")
+    if report["dataset_sha256"] != RESTORED_SHA256 or report["classifier_sha256"] != checksum:
+        raise ValueError("Use the pinned dataset and matching classifier for each run")
     cold = records(root / "cold.jsonl", "", source)
-    warm = records(root / "warm.jsonl", "warm-", source)
-    report["route_changes_on_warm"] = sum(
-        (a["resolution_type"], a["contained"]) != (b["resolution_type"], b["contained"])
-        for a, b in zip(cold, warm, strict=True)
-    )
+    if (root / "warm.jsonl").exists():
+        warm = records(root / "warm.jsonl", "warm-", source)
+        report["route_changes_on_warm"] = sum(
+            (a["resolution_type"], a["contained"]) != (b["resolution_type"], b["contained"])
+            for a, b in zip(cold, warm, strict=True)
+        )
+    if any(
+        r["resolution_type"] != "escalated"
+        for r in cold
+        if source[r["request_id"]]["client_segment"] in {"private", "premium"}
+    ):
+        raise ValueError("Missed mandatory segment escalation")
+    if report["cold"]["rows"] != len(source) or report["cold"]["labeled"] != 1806:
+        raise ValueError("Summary denominator mismatch")
     report["auto_source_ids"] = dict(
         Counter(r["retrieval_source_id"] for r in cold if r["contained"])
     )
@@ -105,7 +112,8 @@ def audit(root, source, seen, checksum):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("before", "after", "classifier", "output"):
+    parser.add_argument("--before-classifier", type=Path)
+    for name in ("before", "after", "classifier", "output", "dataset"):
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
     training = dataset(DATA.with_name("template_train_unique.csv")) + dataset(
@@ -113,9 +121,14 @@ def main():
     )
     seen = {normalize_text(row["text"]) for row in training}
     questions = {normalize_question(row["text"]) for row in training}
-    source = {r["request_id"]: r for r in dataset(DATA)}
+    source = {r["request_id"]: r for r in restored_dataset(args.dataset)[0]}
     checksum = hashlib.sha256(args.classifier.read_bytes()).hexdigest()
-    before, old = audit(args.before, source, seen, checksum)
+    before, old = audit(
+        args.before,
+        source,
+        seen,
+        hashlib.sha256((args.before_classifier or args.classifier).read_bytes()).hexdigest(),
+    )
     after, new = audit(args.after, source, seen, checksum)
     if before["mode"] != after["mode"]:
         raise ValueError("Cannot compare different retrieval profiles")
