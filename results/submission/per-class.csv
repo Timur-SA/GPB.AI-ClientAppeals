@@ -4,7 +4,7 @@ human_rows,category,cards,1.0,1.0,1.0,326
 human_rows,category,complaint,1.0,1.0,1.0,112
 human_rows,category,credits,1.0,1.0,1.0,227
 human_rows,category,dbo_tech,0.9196428571428571,1.0,0.958139534883721,206
-human_rows,category,deposits,1.0,1.0,1.0,210
+human_rows,category,deposits,1.0,1.0,1.0,211
 human_rows,category,fraud_security,1.0,1.0,1.0,101
 human_rows,category,other,1.0,0.6,0.75,45
 human_rows,category,payments_transfers,1.0,1.0,1.0,322
@@ -16,7 +16,7 @@ human_rows,subcategory,balance_statement,1.0,1.0,1.0,158
 human_rows,subcategory,card_blocked,1.0,1.0,1.0,173
 human_rows,subcategory,card_delivery,1.0,1.0,1.0,153
 human_rows,subcategory,deposit_early,1.0,1.0,1.0,80
-human_rows,subcategory,deposit_rate,1.0,1.0,1.0,130
+human_rows,subcategory,deposit_rate,1.0,1.0,1.0,131
 human_rows,subcategory,fee_dispute,1.0,1.0,1.0,98
 human_rows,subcategory,fraud_report,1.0,1.0,1.0,81
 human_rows,subcategory,loan_payment,1.0,1.0,1.0,185
@@ -31,10 +31,10 @@ human_rows,subcategory,toxic,1.0,1.0,1.0,19
 human_rows,subcategory,transfer_failed,1.0,1.0,1.0,115
 human_rows,complexity,complex,0.884393063583815,0.9683544303797469,0.9244712990936556,474
 human_rows,complexity,escalation,0.9117647058823529,1.0,0.9538461538461539,155
-human_rows,complexity,simple,1.0,0.9489795918367347,0.9738219895287958,1176
+human_rows,complexity,simple,1.0,0.9490229396771452,0.97384481255449,1177
 human_rows,priority,critical,1.0,1.0,1.0,101
 human_rows,priority,high,0.9525316455696202,1.0,0.9756888168557536,301
-human_rows,priority,low,1.0,1.0,1.0,441
+human_rows,priority,low,1.0,1.0,1.0,442
 human_rows,priority,normal,1.0,0.9844074844074844,0.9921424829753798,962
 unique_text_groups,category,account_info,1.0,1.0,1.0,2
 unique_text_groups,category,cards,1.0,1.0,1.0,6

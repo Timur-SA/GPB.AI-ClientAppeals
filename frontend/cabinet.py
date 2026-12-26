@@ -2,8 +2,10 @@
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -20,7 +22,16 @@ FULLSCREEN = ('<style>header[data-testid="stHeader"]{display:none}.stApp{backgro
               'iframe{position:fixed;inset:0;width:100vw!important;height:100vh!important;border:0;z-index:10}</style>')
 CLIENT_ID = 'demo-standard'  # от чьего имени пишет аккаунт клиента
 ALLOWED = {'operator': {'demo', 'client', 'reply', 'escalate'}, 'client': {'demo'}}
+TICKETS_TTL = 15
+STATS_TTL = 60
+# Проверяем срок кэша чаще, чем обновляем очередь, в том числе после мутаций.
+REFRESH_CHECK_INTERVAL = 3
 view = components.declare_component('operator_cabinet', path=str(HERE / 'assets'))
+
+
+@st.cache_resource
+def stats_executor():
+    return ThreadPoolExecutor(max_workers=8)
 
 
 @st.cache_data
@@ -47,7 +58,7 @@ def submit_demo(action):
                                           action['attachments'], action.get('thread_id') or '')
     except ValueError as error:
         raise api_client.ApiError(str(error)) from error
-    result = api_client.submit(API_URL, payload)
+    result = api_client.submit_accepted(API_URL, payload)
     return {**{key: result.get(key) for key in ('request_id', 'thread_id', 'decision', 'reasons', 'reply')},
             'documents': [source['document_name'] for source in result.get('sources') or []],
             'seconds': time.monotonic() - started}
@@ -65,8 +76,12 @@ def enter(action, state):
     else:
         role = auth.logout(action['token'])
     # Данные прежнего аккаунта не должны попасть к следующему.
-    state.update(role=role, data=None, clients={}, results=[{'id': item['id'], 'error': None}
-                                                            for item in state.get('results', [])])
+    pending = state.get('stats_future')
+    if pending is not None:
+        pending.cancel()
+    results = [{'id': item['id'], 'error': None} for item in state.get('results', [])]
+    state.clear()
+    state.update(role=role, data=None, clients={}, results=results)
     return result
 
 
@@ -86,6 +101,9 @@ def perform(action, state):
         return {'id': action['id'], 'error': 'Войдите ещё раз'}
     if role == 'client':
         action = {**action, 'client_id': CLIENT_ID}
+    if kind in ('demo', 'reply', 'escalate'):
+        # A failed response can still mean the API applied the change.
+        state.pop('data_refresh', None)
     try:
         if kind == 'demo':
             return {'id': action['id'], 'error': None, 'demo': submit_demo(action)}
@@ -100,23 +118,66 @@ def perform(action, state):
     return {'id': action['id'], 'error': None}
 
 
-@st.fragment(run_every=15)
+def refresh(state, key, ttl, load):
+    """Обновляет часть данных сеанса и сохраняет последний ответ при сбое API."""
+    refresh_key = f'{key}_refresh'
+    expires, error = state.get(refresh_key, (0, None))
+    if time.monotonic() >= expires:
+        try:
+            data = load()
+            if not state.get(f'{key}_version') or data != state.get(key):
+                state[key] = data
+                state[f'{key}_version'] = uuid4().hex
+            error = None
+        except api_client.ApiError as failure:
+            error = str(failure)
+        state[refresh_key] = time.monotonic() + ttl, error
+    return error
+
+
+def refresh_stats(state):
+    expires, error = state.get('stats_refresh', (0, None))
+    pending = state.get('stats_future')
+    if pending is None and time.monotonic() >= expires:
+        pending = state['stats_future'] = stats_executor().submit(api_client.operator_stats, API_URL)
+    if pending is not None and pending.done():
+        state.pop('stats_future')
+        return refresh(state, 'stats', STATS_TTL, pending.result)
+    return error
+
+
+@st.fragment(run_every=REFRESH_CHECK_INTERVAL)
 def workspace():
     state = st.session_state.setdefault('cabinet_state', {'role': None, 'results': [], 'clients': {}, 'data': None})
+    incoming = st.session_state.get('cabinet')
+    if isinstance(incoming, dict):
+        actions, versions = incoming.get('actions', []), incoming.get('versions', {})
+    else:
+        actions, versions = incoming or [], {}
     # Значение компонента сохраняется между запусками, поэтому выполненные действия пропускаем.
     done = {item['id'] for item in state['results']}
-    for action in st.session_state.get('cabinet') or []:
+    for action in actions:
         if action['id'] not in done:
             result = perform(action, state)
             state['results'] = (state['results'] + [result])[-50:]
-    error, role = None, state['role']
+    error, stats_error, role = None, None, state['role']
     if role:
-        try:
-            state['data'] = (client_data(api_client.client_tickets(API_URL, CLIENT_ID))
-                             if role == 'client' else api_client.operator_data(API_URL))
-        except api_client.ApiError as failure:
-            error = str(failure)
-    view(role=role, data=state['data'], clients=state['clients'], results=state['results'], error=error,
+        def load_tickets():
+            if role == 'client':
+                return client_data(api_client.client_tickets(API_URL, CLIENT_ID))
+            return api_client.operator_tickets(API_URL)
+
+        error = refresh(state, 'data', TICKETS_TTL, load_tickets)
+        if role == 'operator':
+            stats_error = refresh_stats(state)
+    # Без подтверждения браузера отправляем полную версию, в том числе после перезагрузки iframe.
+    snapshots = {}
+    for key in ('data', 'stats'):
+        version = snapshots[f'{key}_version'] = state.get(f'{key}_version')
+        if version is None or versions.get(key) != version:
+            snapshots[key] = state.get(key)
+    view(role=role, **snapshots, stats_error=stats_error,
+         clients=state['clients'], results=state['results'], error=error,
          evaluation=evaluation() if role == 'operator' else None, key='cabinet', default=None)
 
 

@@ -3,8 +3,8 @@ from uuid import uuid4
 
 from pipeline.agent_intake.crm import MockCRM
 from pipeline.agent_intake.history import L2Message, SQLiteHistory
-from pipeline.agent_intake.schemas import IncomingMessage
-from pipeline.agent_intake.sessions import Checkpoint, Sessions
+from pipeline.agent_intake.schemas import MAX_MESSAGE_LENGTH, IncomingMessage
+from pipeline.agent_intake.sessions import Checkpoint, RequestConflict, Sessions
 from pipeline.agent_intake.tickets import TicketRepository
 from pipeline.DataModels import PENDING_DECISION, AgentState, CRMClientContext, Stage
 from pipeline.orchestrator.build import build_graph
@@ -42,6 +42,13 @@ class IntakeService:
     ) -> AgentState:
         if batch_profile is not None and batch_profile.client_id != message.client_id:
             raise ValueError("Batch profile belongs to a different client")
+        existing_only = len(message.text) > MAX_MESSAGE_LENGTH
+        if existing_only and (
+            message.request_id is None
+            or self.sessions is None
+            or not self.sessions.exists(message.request_id)
+        ):
+            raise RequestConflict
         request_id = message.request_id or uuid4()
         state = AgentState(
             request_id=str(request_id),
@@ -68,7 +75,9 @@ class IntakeService:
             fingerprint_data += "\n" + batch_profile.model_dump_json()
         fingerprint = sha256(fingerprint_data.encode("utf-8")).hexdigest()
         with self.sessions.lock(request_id):
-            checkpoint, finished = self.sessions.open(request_id, message.client_id, fingerprint)
+            checkpoint, finished = self.sessions.open(
+                request_id, message.client_id, fingerprint, existing_only=existing_only
+            )
             if checkpoint is not None:
                 state = self._restore(state, checkpoint)
             if finished:

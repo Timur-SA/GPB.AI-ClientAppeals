@@ -6,12 +6,15 @@ from pipeline.DataModels import AttachmentMeta, Channel, CRMClientContext, Trace
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
 NonBlankString = Annotated[str, StringConstraints(strict=True, pattern=r"\S")]
+MAX_MESSAGE_LENGTH = 10_000
 
 
 class IncomingMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    text: str = Field(repr=False, description="Original message text")
+    text: str = Field(
+        repr=False, max_length=MAX_MESSAGE_LENGTH, description="Original message text"
+    )
     channel: Channel
     client_id: NonBlankString
     attachments_meta: list[AttachmentMeta]
@@ -27,7 +30,9 @@ class ChannelMessagePayload(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    text: str = Field(repr=False, description="Original message text")
+    text: str = Field(
+        repr=False, max_length=MAX_MESSAGE_LENGTH, description="Original message text"
+    )
     client_id: NonBlankString
     attachments_meta: list[AttachmentMeta]
     timestamp: AwareDatetime
