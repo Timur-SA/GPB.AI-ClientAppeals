@@ -1,6 +1,6 @@
 # Демо GPB-76
 
-После [запуска](#запуск-и-проверка) откройте [интерфейс](http://127.0.0.1:8501). Вставьте вопрос в форму, нажмите Tab, затем **«Отправить обращение»**. Перед каждым следующим вопросом нажимайте **«Новое обращение»**. Встроенные примеры показывают сохранённые результаты.
+После [запуска](#запуск-и-проверка) откройте [кабинет](http://127.0.0.1:8501) и войдите как оператор. Отправьте примеры через форму демонстрации. Черновик L2 откройте из очереди обращений оператора.
 
 ## Три сценария
 
@@ -35,12 +35,16 @@
 
 ## Запуск и проверка
 
-Из корня проекта подготовьте [артефакты и доступ к модели](gpb95-ml-profile.md#запуск), локальный кеш BGE-M3 и MiniLM и [окружение с frontend](../README.md#окружение-для-разработки). Для проверки каталога моделей при старте API экспортируйте в первом терминале `LLM_BASE_URL`, `LLM_API_KEY` и `LLM_MODEL`. При локальном запуске переменные из `.env` автоматически не загружаются.
+Из корня проекта подготовьте [артефакты и доступ к модели](gpb95-ml-profile.md#запуск), локальный кеш BGE-M3 и MiniLM и [окружение с frontend](../README.md#полный-профиль-и-разработка). Для проверки каталога моделей при старте API экспортируйте в первом терминале `LLM_BASE_URL`, `LLM_API_KEY` и `LLM_MODEL`. При локальном запуске переменные из `.env` автоматически не загружаются.
 
 **Терминал 1 — API с отдельной базой**
 
 ```sh
 DEMO_DIR="$(mktemp -d)" || exit 1
+(umask 077; .venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(32))' \
+  > "$DEMO_DIR/operator-token") || exit 1
+export AGENT_OPERATOR_TOKEN="$(cat "$DEMO_DIR/operator-token")"
+printf 'Каталог демо для второго терминала: %s\n' "$DEMO_DIR"
 export AGENT_DB_PATH="$DEMO_DIR/demo.sqlite3"
 export CLASSIFIER_ARTIFACT=artifacts/classifier.pkl
 export AGENT_RETRIEVAL_INDEX=artifacts/retrieval/bge-m3.npz
@@ -48,15 +52,48 @@ export AGENT_SAFETY_WEIGHTS=artifacts/safety
 export AGENT_PROFILE=production AGENT_SAFETY_MODE=required
 export CLASSIFIER_CONFIDENCE_THRESHOLD=0.5
 export AGENT_RETRIEVAL_MODEL=bge AGENT_GROUNDING=1 HF_HUB_OFFLINE=1
+export L2_DRAFT_PROVIDER=rules
+unset REDIS_URL
 .venv/bin/python -m uvicorn pipeline.agent_intake.main:app --host 127.0.0.1 --port 8000
 ```
 
 **Терминал 2 — проверка и интерфейс**
 
 ```sh
+printf 'Каталог демо из первого терминала: '
+read -r DEMO_DIR
+test -r "$DEMO_DIR/operator-token" || exit 1
+export AGENT_OPERATOR_TOKEN="$(cat "$DEMO_DIR/operator-token")"
 export AGENT_API_URL=http://127.0.0.1:8000/v1/messages
 .venv/bin/python -m scripts.check_demo
-.venv/bin/python -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501 --global.developmentMode false
+.venv/bin/python -m streamlit run frontend/cabinet.py --server.address 127.0.0.1 --server.port 8501 --global.developmentMode false
 ```
 
-Каждый запуск проверки создаёт девять тестовых обращений. Дождитесь сообщения «Готовы все 9 сценариев». Для проверки кеша повторите команду `.venv/bin/python -m scripts.check_demo` перед запуском интерфейса.
+Скрипт проверяет операторский доступ до создания обращений. Если API отклонил
+токен, загрузите файл из того же каталога, с которым запущен API. Если API готов
+и доступ подтверждён, запуск создаёт девять тестовых обращений. Дождитесь сообщения
+«Готовы все 9 сценариев». Для проверки кеша повторите команду
+`.venv/bin/python -m scripts.check_demo` перед запуском интерфейса.
+
+После демо остановите API и кабинет, удалите `"$DEMO_DIR/operator-token"`
+и выполните `unset AGENT_OPERATOR_TOKEN` в обоих терминалах.
+
+## Проверка L2 в USER2
+
+Для отдельной проверки L2 воспользуйтесь [облегчённым профилем USER2](../README.md#черновик-второй-линии)
+с готовым индексом USER2 и локальными весами. Загрузите операторский токен из
+закрытого файла, как описано выше, и передайте его обоим сервисам через окружение
+Compose. Запустите `docker compose -f compose.user2.yml up --build --wait --wait-timeout 900`
+с `L2_DRAFT_PROVIDER=rules`. Ключ OpenRouter не нужен.
+
+1. Отправьте из чата приложения: «В приложении интернет-банка второй день
+   техническая ошибка при входе в личный кабинет, потом белый экран и приложение
+   закрывается. Я уже переустановил приложение и перезагрузил телефон».
+2. В том же диалоге отправьте: «При входе в мобильный банк приложение
+   закрывается. После переустановки не открывается экран входа; нужна помощь
+   с ошибкой приложения».
+3. В очереди `dbo_tech` проверьте обезличенную историю и черновик с просьбой
+   уточнить модель устройства, версии и шаг с ошибкой. В клиентском ответе
+   должна быть квитанция о передаче.
+
+Девять сценариев `scripts.check_demo` проверяются в полном BGE-профиле.

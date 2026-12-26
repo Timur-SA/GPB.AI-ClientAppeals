@@ -199,7 +199,6 @@ _GEOGRAPHY = (
         r"пределы (?:страны|россии|рф))|из-за (?:рубежа|границы))\b"
     ),
 )
-_QUALIFIED_SECTION = re.compile(r"\b(?:только|исключительно|кроме)\b", re.IGNORECASE)
 
 
 def _terms(text: str) -> set[str]:
@@ -270,16 +269,13 @@ def _source_draft(chunk_id: str, text: str, section: str, limit: int = 1200) -> 
         if len(parts) == 3 and parts[2].strip():
             text = parts[2].strip()
     compact = " ".join(text.split())
-    heading = " ".join(section.split()).rstrip(".!?")
-    if (
-        heading
-        and heading not in compact
-        and (
-            _QUALIFIED_SECTION.search(heading)
-            or any(pattern.search(heading.casefold()) for pattern in _GEOGRAPHY)
-        )
-    ):
-        compact = f"{heading}. {compact}"
+    heading = " ".join(section.split())
+    if compact.rstrip(".!?") == heading.rstrip(".!?"):
+        return None
+    first_paragraph = " ".join(text.partition("\n\n")[0].split())
+    if heading and first_paragraph.rstrip(".!?") != heading.rstrip(".!?"):
+        separator = " " if heading.endswith((".", "!", "?")) else ". "
+        compact = f"{heading}{separator}{compact}"
     return compact if len(compact) <= limit else None
 
 
