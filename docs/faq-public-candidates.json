@@ -1,0 +1,58 @@
+{
+  "status": "candidate_only",
+  "snapshot": "web-2026-12-26.1",
+  "checked": "2026-12-26",
+  "sources": {
+    "access": "https://www.gazprombank.ru/personal/page/infopage/",
+    "statements": "https://www.gazprombank.ru/personal/page/useful/",
+    "mobile": "https://www.gazprombank.ru/personal/page/dbo/",
+    "help": "https://www.gazprombank.ru/personal/page/obsluzhivaniye-bez-ofisa/"
+  },
+  "claims": [
+    {
+      "key": "mobile_network", "source": "access", "section": "Рекомендации для приложения на базе Android и iOS",
+      "product": "mobile_retail", "fact": "При проблеме входа проверьте доступ к сайту в браузере и попробуйте другой тип соединения, мобильную сеть или Wi-Fi.",
+      "excludes": ["browser_login", "access_block", "failure_reason", "recovery_time"]
+    },
+    {
+      "key": "android_cache", "source": "access", "section": "Рекомендации для приложения на базе Android",
+      "product": "mobile_android", "fact": "При сбое входа на Android в число рекомендуемых шагов входит очистка кэша устройства.",
+      "excludes": ["ios", "failure_reason", "recovery_time"]
+    },
+    {
+      "key": "ios_restart", "source": "access", "section": "Рекомендации для приложения на базе iOS",
+      "product": "mobile_ios", "fact": "Если приложение на iOS не пускает в банк, одна из рекомендаций банка — перезапуск устройства.",
+      "excludes": ["android", "failure_reason", "recovery_time"]
+    },
+    {
+      "key": "browser_login", "source": "access", "section": "Рекомендации для интернет-банка",
+      "product": "web_retail", "fact": "При проблемах со входом через браузер можно проверить интернет, попробовать другой браузер и очистить его кэш.",
+      "excludes": ["mobile_app", "access_block", "recovery_time"]
+    },
+    {
+      "key": "card_statement", "source": "statements", "section": "Выписка по карте и преимущества оформления",
+      "product": "retail_card", "fact": "В выписке можно увидеть движение денег и баланс на обе границы периода. Для оформления в приложении банк указывает возможность выбрать любой период.",
+      "excludes": ["pdf", "visa", "seal", "full_history_retention", "account_statement"]
+    },
+    {
+      "key": "card_activity", "source": "mobile", "section": "Где найти информацию по карте и операциям",
+      "product": "retail_debit_card", "fact": "История операций находится ниже на экране выбранной карты. В конкретной операции через получение документов можно выбрать чек или справку.",
+      "excludes": ["pdf", "visa", "seal_on_statement", "full_history_retention", "personal_transaction"]
+    },
+    {
+      "key": "credit_schedule", "source": "mobile", "section": "Кредитные продукты и эскроу",
+      "product": "retail_credit", "fact": "Для просмотра платежей откройте нужный кредит или ипотеку и выберите «График».",
+      "excludes": ["personal_date", "paid_to_date", "personal_debt"]
+    },
+    {
+      "key": "deposit_terms", "source": "mobile", "section": "Вклады и накопительные счета",
+      "product": "retail_deposit", "fact": "Сведения о ставке доступны через детали вклада. Для полных условий банк направляет к документам по вкладу.",
+      "excludes": ["exact_rate", "case_product", "personal_advice"]
+    },
+    {
+      "key": "statement_order", "source": "help", "section": "Как заказать справку или выписку?",
+      "product": "retail_online", "fact": "В одном из описанных интерфейсов заказ доступен в разделе помощи через сервис справок и выписок. Для доставки документа указывается электронная почта.",
+      "excludes": ["pdf", "visa", "seal", "guaranteed_time", "case_interface", "all_versions"]
+    }
+  ]
+}
