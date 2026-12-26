@@ -105,6 +105,12 @@ def test_full_equivalence_consumes_every_condition(faq, query):
         ("При авторизации появляется ошибка", "login_incident"),
         ("Каков срок перевыпуска карты?", "reissue_term"),
         ("Какой статус заявки на перевыпуск карты?", "reissue_status"),
+        ("Заказали перевыпуск, сколько ещё ждать?", "reissue_status"),
+        ("Сколько ждать после подачи заявления на замену карты?", "reissue_status"),
+        ("Когда перевыпустят мою карту?", "reissue_status"),
+        ("Как долго обычно перевыпускают карты?", "reissue_term"),
+        ("Какой срок замены пластиковой карты?", "reissue_term"),
+        ("Сколько ждать замены номера телефона?", None),
     ],
 )
 def test_knowledge_gap_scenario(query, scenario):

@@ -14,9 +14,18 @@ def faq_scenario(text: str) -> str | None:
         r"\b(?:ошибк\w*|сбо[йяи]|техническ\w*)\b", folded
     ):
         return "login_incident"
-    if re.search(r"\bперевыпуск\w*\b", folded):
+    reissue = re.search(r"\bперевыпу(?:ск|ст|щ)\w*\b", folded)
+    replacement = re.search(r"\b(?:замен\w*|меняю|поменял[аи]?)\b", folded) and re.search(
+        r"\b(?:карт\w*|кредитк\w*)\b", folded
+    )
+    if reissue or replacement:
+        # A submitted order or personal delivery question takes precedence
+        # over a generic request for a published duration.
         if re.search(
-            r"\b(?:мо[ияюей]|заявк\w*|статус\w*|готов\w*|забрать|достав\w*|когда)\b", folded
+            r"\b(?:мо(?:й|я|е|и|ю|его|ему|ей|им|их)|мне|у меня|нам|жду|ждем|"
+            r"заказ(?:ал[аи]?|ан\w*|а|у)?|подал[аи]?|оформил[аи]?|отправил[аи]?|"
+            r"заяв(?:к\w*|лени\w*)|статус\w*|готов\w*|забрать|достав\w*|когда)\b",
+            folded,
         ):
             return "reissue_status"
         if re.search(r"\b(?:сколько|долго|срок\w*)\b", folded):
