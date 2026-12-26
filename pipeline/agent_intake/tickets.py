@@ -10,7 +10,7 @@ from sqlite3 import Connection
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from pipeline.DataModels import Priority
+from pipeline.DataModels import EscalationReason, Priority
 from pipeline.storage import connect_database
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
@@ -162,6 +162,13 @@ class TicketRepository:
                 )
             if "handoff_source" not in columns:
                 connection.execute("ALTER TABLE tickets ADD COLUMN handoff_source TEXT")
+            # operator_request was the dedicated desk action before ownership
+            # was persisted. Free-form and shared policy codes stay unknown.
+            connection.execute(
+                "UPDATE tickets SET handoff_source = 'manual_escalation' "
+                "WHERE handoff_source IS NULL AND queue = 'human_review' "
+                "AND escalation_reason = 'operator_request'"
+            )
 
     def create(self, arguments: TicketCreate) -> tuple[TicketRecord, bool]:
         with closing(connect_database(self.path)) as connection, connection:
@@ -271,13 +278,13 @@ class TicketRepository:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             if automatic:
-                # A failed automatic delivery can race with a takeover. Check
-                # ownership under the write lock, not on the create() snapshot.
+                # A manual queue change supersedes technical rollback only.
+                # Mandatory safety escalations still take precedence over it.
                 row = connection.execute(
                     "SELECT * FROM tickets WHERE request_id = ? AND "
                     "(status NOT IN ('open', 'queued') OR escalation_reason IS NOT NULL "
-                    "OR handoff_source = 'manual_route')",
-                    (str(request_id),),
+                    "OR (handoff_source = 'manual_route' AND ?))",
+                    (str(request_id), request.reason == EscalationReason.SYSTEM_FALLBACK),
                 ).fetchone()
                 if row is not None:
                     return self._to_record(row)
