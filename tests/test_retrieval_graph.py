@@ -45,7 +45,7 @@ class RecordingEncoder:
 def encoder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RecordingEncoder:
     recorder = RecordingEncoder()
     path = tmp_path / "test.npz"
-    assert build_index(DEFAULT_SOURCE, path, recorder) == 96
+    assert build_index(DEFAULT_SOURCE, path, recorder) == 97
     monkeypatch.setattr(config, "E5Encoder", lambda: recorder)
     monkeypatch.setenv("AGENT_RETRIEVAL_MODEL", "small")
     monkeypatch.setenv("AGENT_RETRIEVAL_INDEX", str(path))

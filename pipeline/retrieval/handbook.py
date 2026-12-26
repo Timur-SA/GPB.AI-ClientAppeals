@@ -21,6 +21,7 @@ class Need(StrEnum):
     CHAT = "chat"
     SMS = "sms"
     LAUNCH = "launch"
+    REPORT = "report"
     ALERTS = "alerts"
 
 
@@ -56,7 +57,7 @@ class Catalog(BaseModel):
 def compile_units(catalog: Catalog, originals: list[Chunk]) -> dict[Need, Chunk]:
     docs = {c.chunk_id: c for c in originals}
     if (
-        catalog.revision != "2.0"
+        catalog.revision != "3.0"
         or len(catalog.units) != len(Need)
         or {u.key for u in catalog.units} != set(Need)
         or any("~" in k for k in docs)
@@ -92,6 +93,11 @@ def excerpt(chunk: Chunk) -> str | None:
                 return "Проверьте условия работы приложения. " + quote
             if key is Need.SUPPORT:
                 return "Если ошибка сохраняется, обратитесь за помощью. " + quote
+            if key is Need.REPORT:
+                return (
+                    "Если проблема не исчезнет, обратитесь в официальную поддержку "
+                    "вашего приложения. Для диагностики " + quote
+                )
             if key is Need.LIMIT:
                 return (
                     "Это общий порядок настройки. Он не устанавливает причину отказа и не гарантирует проведение перевода. "

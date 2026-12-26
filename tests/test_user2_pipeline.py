@@ -115,7 +115,7 @@ def test_app_uses_user2_index_from_configuration(
 ) -> None:
     encoder = RecordingEncoder()
     index_path = tmp_path / "user2.npz"
-    assert build_index(DEFAULT_SOURCE, index_path, encoder) == 96
+    assert build_index(DEFAULT_SOURCE, index_path, encoder) == 97
     monkeypatch.setattr(config, "User2Encoder", lambda: encoder)
     monkeypatch.setenv("AGENT_RETRIEVAL_MODEL", "user2")
     monkeypatch.delenv("AGENT_RETRIEVAL_INDEX", raising=False)

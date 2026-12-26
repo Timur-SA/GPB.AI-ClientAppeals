@@ -33,7 +33,7 @@ def test_release_manifest_matches_code_data_and_config() -> None:
     assert manifest["models"]["classifier"]["model_version"] == (
         "sklearn-v2-rows408-category:nb,subcategory:svc,complexity:nb,priority:svc"
     )
-    assert manifest["models"]["retrieval"]["corpus"]["chunks"] == 96
+    assert manifest["models"]["retrieval"]["corpus"]["chunks"] == 97
     assert manifest["models"]["retrieval"]["corpus"]["document_versions"] == ["1.0"]
     assert set(manifest["models"]["retrieval"]["indexes"]) == {"bge", "user2", "small"}
     assert manifest["thresholds"]["classifier_confidence"] == 0.5
