@@ -347,7 +347,7 @@ function renderMetrics(now) {
   $('#metrics').innerHTML = `<div class="mhead"><h1>Метрики</h1>${period}</div>
   <p id="metrics-status" class="panel legend" role="status" hidden></p>
   ${rawStats === null ? '' : liveMetrics(now)}
-  ${E ? `<div class="sec"><h2>Проверка агента ${MSK({ day: 'numeric', month: 'long' }).format(new Date(EVAL.date + 'T12:00:00Z'))}</h2></div>
+  ${E ? `<div class="sec"><h2>Результаты теста агента</h2><p>Отдельный замер от ${MSK({ day: 'numeric', month: 'long' }).format(new Date(EVAL.date + 'T12:00:00Z'))} на тестовых обращениях, с цифрами выше не связан</p></div>
   <div class="grid">
   ${chart('w5', 'Кто отвечал клиентам', `Агент сам ответил на ${E.auto} из ${fmt(tot)} обращений`, `<div class="split">${RC.map(([k, t]) => `<i style="flex:${E[k]} 0 0;background:var(--${k});${k === 'auto' ? 'padding:0' : ''}" data-tip="${t}\n${fmt(E[k])} (${pct(E[k])}%)">${k === 'auto' ? '' : pct(E[k]) + '%'}</i>`).join('')}</div><dl class="nums">${RC.map(([k, t]) => `<div><dt><i style="background:var(--${k})"></i>${t}</dt><dd>${fmt(E[k])}</dd></div>`).join('')}</dl>`, tbl(['Кто', 'Обращений', 'Доля'], RC.map(([k, t]) => [t, fmt(E[k]), pct(E[k]) + '%'])))}
   ${chart('w7', 'Насколько верно агент разбирает обращения', 'Оценка от 0 до 1, чем больше, тем лучше', `<div class="key"><span><i style="background:var(--base)"></i>Прежняя версия</span><span><i style="background:var(--blue)"></i>Новая версия</span></div><div class="hb two">${EVAL.f1.map(([t, b, c]) => `<span>${t}</span><div data-tip="${t}\nПрежняя ${dec(b)}\nНовая ${dec(c)}">${[[b, 'base'], [c, 'blue']].map(([v, k]) => `<span><i style="width:${v * 86}%;background:var(--${k})"></i><b>${dec(v)}</b></span>`).join('')}</div>`).join('')}</div>`, tbl(['Что определяет', 'Прежняя', 'Новая'], EVAL.f1.map(x => [x[0], dec(x[1]), dec(x[2])])))}
@@ -383,7 +383,7 @@ function route(h) {
   document.body.classList.toggle('tickets', !m); $('#desk').hidden = m; $('#metrics').hidden = !m;
   document.querySelectorAll('.nav a[href^="#"]').forEach(a => a.getAttribute('href') === (m ? '#metrics' : '#' + S.view) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   $('#tip').hidden = true; if ($('#preview').open) $('#preview').close();
-  if (m) { drawMetrics(); scrollTo(0, 0); } else { updateList(); drawCard(); if (S.id && S.id !== was) { const n = cur().name; if (!CLIENTS[n]) ask({ type: 'client', client_id: n }); $('#card h1').focus({ preventScroll: true }); scrollTo(0, 0); } }
+  if (m) { drawMetrics(); document.body.scrollTop = 0; } else { updateList(); drawCard(); if (S.id && S.id !== was) { const n = cur().name; if (!CLIENTS[n]) ask({ type: 'client', client_id: n }); $('#card h1').focus({ preventScroll: true }); document.body.scrollTop = 0; } }
 }
 const fromUrl = () => { if (ROLE === 'operator') route(location.hash.slice(1) || 'tickets'); }; addEventListener('popstate', fromUrl);
 document.querySelector('.nav').addEventListener('click', e => { const h = e.target.closest('a')?.getAttribute('href'); if (h?.startsWith('#')) { e.preventDefault(); open(h.slice(1)); } });

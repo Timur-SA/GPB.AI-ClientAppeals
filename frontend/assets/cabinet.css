@@ -4,7 +4,9 @@
 --auto:#0e8fae;--l2:#2355d7;--hitl:#c75a0a;--base:#5b7a96;font-family:GPBText,-apple-system,"Segoe UI",Arial,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;color:var(--ink);font-size:16px;line-height:1.45;background:#0745aa url(aurora-blue.svg) center/cover fixed;overflow-x:clip;display:flex;flex-direction:column}
+/* Streamlit встраивает страницу с scrolling="no": окно не прокручивается, поэтому прокручиваем body */
+html{overflow:hidden}
+body{margin:0;color:var(--ink);font-size:16px;line-height:1.45;background:#0745aa url(aurora-blue.svg) center/cover fixed;overflow:hidden auto;scrollbar-width:thin;scrollbar-color:#6fb4d8 transparent;display:flex;flex-direction:column}
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
 h1,h2,h3{color:var(--blue);font-weight:600;line-height:1.15;text-wrap:balance}
 button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0;text-align:start}
@@ -151,7 +153,7 @@ dialog{border:1px solid var(--edge);border-radius:20px;padding:22px 24px;width:m
 .split{display:flex;gap:2px;height:28px;margin:6px 0 18px}.split i{border-radius:4px;display:flex;align-items:center;padding-left:10px;color:#fff;font-style:normal;font-weight:600;font-size:14px;overflow:hidden}
 .nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.nums dt{font-size:15px;color:var(--mut)}.nums dd{font-size:30px;font-weight:600;line-height:1.2}
 .nums dt i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:-1px}
-.sec{color:#fff;margin:34px 0 14px}.sec h2{font-size:26px}
+.sec{color:#fff;margin:34px 0 14px}.sec h2{font-size:26px}.sec p{font-size:15px;margin-top:2px}
 .note{margin-top:auto;padding-top:16px;font-size:15px;color:var(--mut)}
 table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}th,td{text-align:end;padding:6px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:start}th{color:var(--mut);font-weight:400}
 .tw{max-height:300px;overflow:auto}
