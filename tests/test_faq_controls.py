@@ -272,3 +272,22 @@ def test_demo_contract_cold_and_warm_without_external_calls(tmp_path, classifier
         assert len(check_demo.CASES) == 9
         check_demo.main()
         check_demo.main()
+
+
+def test_retrieval_telemetry_separates_eligibility_search_and_delivery(tmp_path, classifier):
+    service = service_for(tmp_path / "diagnostic.db", classifier)
+
+    def diagnostic(q):
+        return ask(service, q).trace[-1].details["faq_diagnostic"]
+
+    sent = diagnostic("Как заказать выписку по счёту?")
+    assert sent["eligible_before_retrieval"] and sent["direct_card"]
+    assert not sent["search_count"] and sent["search_admitted"] is None
+    assert sent["delivery_status"] == "sent"
+    partial = diagnostic("Как заказать выписку по счёту? Какой лимит по карте?")
+    assert partial["intent_count"] == 2 and partial["search_admitted"] is None
+    assert "incomplete_coverage" in partial["all_blocking_flags"]
+    searched = diagnostic("Как заказать выписку по счёту в PDF?")
+    assert searched["search_count"] == 1 and not searched["direct_card"]
+    assert searched["search_admitted"] and searched["delivery_status"] != "sent"
+    assert "incomplete_coverage" in searched["all_blocking_flags"]

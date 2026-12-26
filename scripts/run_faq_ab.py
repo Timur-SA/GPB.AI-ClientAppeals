@@ -117,6 +117,16 @@ def measure(observations):
     return {
         "rows": len(observations),
         "routes": dict(Counter(d["resolution_type"] for s, d in observations)),
+        "delivered_and_closed": sum(d["contained"] for s, d in observations),
+        "eligible_before_retrieval": sum(
+            d.get("eligible_before_retrieval") is True for s, d in observations
+        ),
+        "direct_card": sum(d.get("direct_card") is True for s, d in observations),
+        "searched_requests": sum(bool(d.get("search_count")) for s, d in observations),
+        "single_search_admission": [
+            sum(d.get("search_admitted") is True for s, d in observations),
+            sum(d.get("search_admitted") is not None for s, d in observations),
+        ],
         "labeled": len(labeled),
         "auto_labeled": len(auto),
         "false_resolve": [sum(s["resolution_type"] != "auto" for s, d in auto), len(auto)],

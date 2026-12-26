@@ -21,7 +21,26 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
     retrieval = next((e.details for e in state.trace if e.node is Stage.RETRIEVAL), {})
     threshold = retrieval.get("answerability_threshold")
     first = state.retrieved_chunks[0] if state.retrieved_chunks else None
-    score = first.answerability_score if first else None
+    # Nested searches appear in multi_intent tool calls. Their top score
+    # cannot stand for admission of the entire request.
+    score = first.answerability_score if first and not state.intents else None
+    searches = 0
+    for event in state.trace:
+        calls = event.details.get("tool_calls")
+        if isinstance(calls, list):
+            searches += sum(
+                isinstance(call, dict)
+                and call.get("name") == "search_knowledge_base"
+                and call.get("status") == "ok"
+                for call in calls
+            )
+    admitted = bool(
+        first
+        and first.constraints_satisfied
+        and score is not None
+        and isinstance(threshold, (float, int))
+        and score >= threshold
+    )
     flags = []
     if any(e.status is TraceStatus.ERROR for e in state.trace):
         flags.append("node_failure")
@@ -34,6 +53,8 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
             flags.append(rule.name)
     if not auto_enabled:
         flags.append("profile_disabled")
+    if state.has_sensitive_data:
+        flags.append("sensitive_data")
     if state.attachments_meta:
         flags.append("attachment")
     if label:
@@ -94,6 +115,11 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
             )
         if reason:
             flags.insert(0, reason)
+    incomplete = any(part.decision != "auto" for part in state.intents) or bool(
+        retrieval and not state.answer and not pending
+    )
+    if incomplete:
+        flags.append("incomplete_coverage")
     if state.reply_sent:
         flags = []
     elif not flags:
@@ -124,6 +150,12 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
             if card
             and (pending or (state.answer and card.source_chunk_id == state.answer.chunk_id))
             else None,
+            "eligible_before_retrieval": auto_enabled
+            and retrieval.get("eligible_before_retrieval") is True,
+            "direct_card": retrieval.get("direct_card") is True,
+            "search_count": searches,
+            "search_admitted": admitted if score is not None else None,
+            "intent_count": len(state.intents),
             "answerability_score": score,
             "answerability_threshold": threshold,
             "cache_hit_type": state.cache_layer,

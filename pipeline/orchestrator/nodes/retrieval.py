@@ -358,6 +358,14 @@ class RetrievalNode:
             ),
             "chunk_ids": [*sorted(chunks)] if chunks is not None else None,
             "version": self.version,
+            # Reaching this node already implies no early routing veto.
+            "eligible_before_retrieval": self._check_grounding(state)
+            and classifier_allows_auto(state),
+            "direct_card": bool(
+                state.answer
+                and state.retrieved_chunks
+                and state.retrieved_chunks[0].answerability_score is None
+            ),
             "grounding": state.grounding,
             "answer_generated": state.answer is not None,
             "reply_verified": state.reply_verified,
