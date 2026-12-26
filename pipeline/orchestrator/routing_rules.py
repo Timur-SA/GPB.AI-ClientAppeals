@@ -57,11 +57,15 @@ _DENIED_PURCHASE = re.compile(
     r"(?:покупк\w*|платеж\w*|операци\w*|перевод\w*))\b"
 )
 # Requests to move disputed funds are actions even when conditional.
+_REFUND_OBJECT = r"(?:списан\w*|ден(?:ьги|ег)|средств\w*|сумм\w*|комисси\w*|платеж\w*|перевод\w*|оплату|стоимость)"
+_REFUND_PROCEDURE = re.compile(
+    r"\b(?:как|где|можно ли)\s+(?:(?:можно|самостоятельно|мне)\s+){0,2}(?:вернуть|возместить)\b"
+)
 _REFUND_REQUEST = re.compile(
-    rf"\b(?:прошу|просим|можете|можешь|требую|пожалуйста|помогите){_GAP}"
-    rf"(?:вернуть|возместить){_GAP}(?:списан\w*|ден\w*|средств\w*|сумм\w*|"
-    r"комисси\w*|платеж\w*|перевод\w*|оплату|стоимость)\b"
-    r"|\b(?:верни|возмести(?:те)?)\s+(?:деньги|средства|сумму|комиссию|списанное)\b"
+    r"\b(?:прошу|просим|можете|можешь|требую|пожалуйста|помогите)"
+    r"(?:,\s*если\b[^,;.!?\n]{1,80},)?"
+    rf"{_GAP}(?:вернуть|возместить){_GAP}(?:{_REFUND_OBJECT}|ее|его|их)\b"
+    rf"|\b(?:верни|возмести(?:те)?)\s+{_REFUND_OBJECT}\b"
 )
 _MAP = re.compile(r"\bкарт(?:а|у|е|ы|ой)\s+(?:банкоматов|отделений|офисов|проезда)\b")
 _OBJECT = (
@@ -161,7 +165,7 @@ def requires_financial_review(text: str) -> bool:
             return True
         if request:
             limit_context = _LIMIT.search(request) is not None
-        if _ACTION.search(request) or _REFUND_REQUEST.search(request):
+        if _ACTION.search(request) or _REFUND_REQUEST.search(_REFUND_PROCEDURE.sub(" ", request)):
             return True
         if (
             _CALCULATION.search(request)

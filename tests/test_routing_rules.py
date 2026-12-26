@@ -638,6 +638,9 @@ def test_limit_reference_does_not_treat_unrelated_installation_as_financial_acti
         ("Прошу проверить и возместить мне комиссию", "financial_action"),
         ("Можете вернуть списанные деньги, если произошла ошибка?", "financial_action"),
         ("Какой депозит для меня будет выгоднее?", "personal_advice"),
+        ("Прошу, если банк ошибся, вернуть списанные средства.", "financial_action"),
+        ("Проверьте списание комиссии, прошу вернуть её.", "financial_action"),
+        ("Как вернуть деньги за покупку? Прошу вернуть комиссию.", "financial_action"),
         ("Подберите мне вклад", "personal_advice"),
     ],
 )
@@ -651,6 +654,7 @@ def test_incident_precedes_faq_search(text, rule):
 @pytest.mark.parametrize(
     "text",
     [
+        "Можете подсказать как вернуть деньги за покупку?",
         "Какие сроки возврата средств?",
         "Как вернуть деньги за покупку?",
         "Можно ли вернуть перевод по ошибочным реквизитам?",
