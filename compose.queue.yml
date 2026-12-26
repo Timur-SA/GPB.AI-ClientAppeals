@@ -36,6 +36,19 @@ services:
     environment:
       L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:?Set L2_DRAFT_PROVIDER=openrouter}"
       REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10m
 
   # Порт наружу не открыт. На диск ничего не пишет: журнал заданий хранится в базе API.
   redis:
