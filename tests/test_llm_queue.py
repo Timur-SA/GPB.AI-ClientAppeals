@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from traceback import format_exception
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -490,3 +491,27 @@ def test_worker_requires_explicit_openrouter(
             asyncio.run(worker_main(role))
         redis.assert_not_called()
         run.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("REDIS_URL", ""),
+        ("REDIS_URL", "redis://localhost:hidden-redis-port"),
+        ("LLM_WORKER_SLOTS", "hidden-slots-value"),
+        ("LLM_WORKER_SLOTS", "0"),
+    ],
+)
+def test_invalid_worker_config_errors_hide_config_values(
+    setting: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("L2_DRAFT_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "local-test-key")
+    monkeypatch.setenv("OPENROUTER_MODEL", "local-test-model")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv(setting, value)
+    with pytest.raises(ValueError, match=setting) as error:
+        asyncio.run(worker_main("generate"))
+    output = "".join(format_exception(error.value))
+    assert "hidden-redis-port" not in output
+    assert "hidden-slots-value" not in output

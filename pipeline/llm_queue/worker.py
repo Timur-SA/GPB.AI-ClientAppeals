@@ -167,9 +167,20 @@ async def main(role: str) -> None:
     provider = os.environ.get("L2_DRAFT_PROVIDER", "").strip().casefold()
     if provider != "openrouter":
         raise ValueError("Воркерам очереди нужен L2_DRAFT_PROVIDER=openrouter")
+    try:
+        slots = int(os.environ.get("LLM_WORKER_SLOTS", "4"))
+    except ValueError:
+        raise ValueError("Некорректный LLM_WORKER_SLOTS") from None
+    if slots < 1:
+        raise ValueError("Некорректный LLM_WORKER_SLOTS")
+    redis_url = os.environ.get("REDIS_URL", "").strip()
+    if not redis_url:
+        raise ValueError("Воркерам очереди нужен REDIS_URL")
     llm = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
-    slots = int(os.environ.get("LLM_WORKER_SLOTS", "4"))
-    redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True, protocol=2)
+    try:
+        redis = Redis.from_url(redis_url, decode_responses=True, protocol=2)
+    except ValueError:
+        raise ValueError("Некорректный REDIS_URL") from None
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for name in (signal.SIGINT, signal.SIGTERM):
