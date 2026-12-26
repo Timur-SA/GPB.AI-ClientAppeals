@@ -1,20 +1,18 @@
 {
   "dataset": {
-    "rows": 1999,
+    "rows": 2000,
     "expected_rows": 2000,
-    "complete": false,
-    "missing_ids": [
-      "REQ-100885"
-    ],
+    "complete": true,
+    "missing_ids": [],
     "unexpected_ids": [],
-    "sha256": "03e5cb74ea99cd1188333f9a474c749ded518be4219020259777533854b3eeed"
+    "sha256": "4da8d746e211d42c54e7a313d185104f0204a4c024076f4b294c89f61e0af4c3"
   },
   "predictions": {
-    "rows": 1999,
-    "sha256": "813b6fdbd1446bafe7a0e313e0f1b84f678835bd579396ac6d177c6dc79562e4",
+    "rows": 2000,
+    "sha256": "29605909b2ec3d82887343dbaee3189467a798e0e4254d497b9412f9e37ca753",
     "decisions": {
-      "l2": 685,
-      "escalated": 1314
+      "escalated": 1315,
+      "l2": 685
     }
   },
   "method": {
@@ -26,7 +24,7 @@
   },
   "slices": {
     "human_rows": {
-      "rows": 1805,
+      "rows": 1806,
       "classification": {
         "category": {
           "macro_f1": 0.9708139534883721,
@@ -71,7 +69,7 @@
           ]
         },
         "complexity": {
-          "macro_f1": 0.9507131474895351,
+          "macro_f1": 0.9507207551647664,
           "missing_predictions": 0,
           "labels": [
             "complex",
@@ -94,7 +92,7 @@
         "population": "human_rows",
         "containment": {
           "numerator_auto_decisions": 0,
-          "denominator_labeled_flow_requests": 1805,
+          "denominator_labeled_flow_requests": 1806,
           "rate": 0.0
         },
         "false_resolve": {
@@ -275,12 +273,12 @@
     }
   },
   "schema": "gpb-s4-07-submission-v1",
-  "generated_at": "2026-12-25T00:36:49.830524+00:00",
-  "source_commit": "e85b837fff32646d96127be804048eb2e74a1318",
-  "generator_sha256": "a433e16c279be507517624cf1b930b1c4a7925310289e0d4cc0bbfd6f6c106df",
+  "generated_at": "2026-12-26T00:15:46.256832+00:00",
+  "source_commit": "bab99b48d6bfe5cbf171a3dbdc7ac3007f8e5080",
+  "generator_sha256": "75d90c95fc8fd447a5e334a03c4d978179f13249d96ea1f0b58b804ec0fb579b",
   "training_files_sha256": {
-    "template_train_unique.csv": "68ab587de22b352352c6d8256fb4114e1113089747062831d8fa15faaeb844b8",
-    "synthetic_train.csv": "aaca41483972b47fa793cdd550e82f8e6c19722a4e2a1865e598a8e392609970"
+    "template_train_unique.csv": "e31891ae0dec736f8c6a2d2f20b322215383f7faf907428baeb91353d6c06de0",
+    "synthetic_train.csv": "0fcd8de5ce9284e31bdb85e2803c0133730e94d8dca251e7880c9f84008f9c39"
   },
   "profile": {
     "name": "development",
@@ -290,7 +288,7 @@
     "grounding": false,
     "llm": false,
     "trusted_batch_profiles": true,
-    "classifier_sha256": "223e4b6826ee1fc3a13c9727d359147458753ba7c2d2e8f22d35eeb44ca348b0"
+    "classifier_sha256": "bc63b8c604f484f8816642c054a41cdc95ae2af03a29774a0c91955d81b44b4f"
   },
   "environment": {
     "python": "3.14.10",
@@ -307,6 +305,6 @@
   "files": {
     "per_class": "per-class.csv",
     "predictions": "predictions.csv",
-    "per_class_sha256": "849f0c963648868b8b631af9ff205bd70847c906151ae8e256581eb55afc8968"
+    "per_class_sha256": "e7738eee0ebeaf6d1017fa0c5e467b99b426fbfbfb7bf8a7bc2f3bb07c0bc7b6"
   }
 }

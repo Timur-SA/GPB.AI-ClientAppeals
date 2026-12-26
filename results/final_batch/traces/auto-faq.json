@@ -1,6 +1,6 @@
 {
   "request_id": "7cae70a6-875a-5243-b31a-851e07525066",
-  "thread_id": "fecd12a1-14ff-41a1-9b93-ff88fd6f6f73",
+  "thread_id": "47381b7a-5f1d-44df-8f6f-5c566714369f",
   "decision": "auto",
   "reasons": [
     "request_validated"
@@ -10,8 +10,8 @@
       "node": "intake",
       "status": "ok",
       "edge": "crm",
-      "started_at": "2026-12-25T07:28:13.119483Z",
-      "duration_ms": 2.628,
+      "started_at": "2026-12-26T00:19:06.575978Z",
+      "duration_ms": 15.903,
       "is_stub": false,
       "details": {
         "changed": [
@@ -29,7 +29,7 @@
           {
             "name": "prepare_text",
             "status": "ok",
-            "duration_ms": 0.048
+            "duration_ms": 0.064
           }
         ],
         "channel": "web_chat",
@@ -55,8 +55,8 @@
       "node": "crm",
       "status": "ok",
       "edge": "safety",
-      "started_at": "2026-12-25T07:28:13.124678Z",
-      "duration_ms": 1.022,
+      "started_at": "2026-12-26T00:19:06.604355Z",
+      "duration_ms": 5.409,
       "is_stub": false,
       "details": {
         "changed": [
@@ -70,7 +70,7 @@
           {
             "name": "enrich_client_context",
             "status": "ok",
-            "duration_ms": 0.967
+            "duration_ms": 5.319
           }
         ],
         "source": "mock_crm",
@@ -90,8 +90,8 @@
       "node": "safety",
       "status": "ok",
       "edge": "classification",
-      "started_at": "2026-12-25T07:28:13.127848Z",
-      "duration_ms": 0.125,
+      "started_at": "2026-12-26T00:19:06.624321Z",
+      "duration_ms": 0.249,
       "is_stub": false,
       "details": {
         "changed": [
@@ -105,7 +105,7 @@
           {
             "name": "detect_safety_issues",
             "status": "ok",
-            "duration_ms": 0.097
+            "duration_ms": 0.179
           }
         ],
         "detector_reasons": [],
@@ -122,8 +122,8 @@
       "node": "classification",
       "status": "ok",
       "edge": "retrieval",
-      "started_at": "2026-12-25T07:28:13.130639Z",
-      "duration_ms": 8.388,
+      "started_at": "2026-12-26T00:19:06.637065Z",
+      "duration_ms": 13.294,
       "is_stub": false,
       "details": {
         "changed": [
@@ -137,7 +137,7 @@
           {
             "name": "classify_request",
             "status": "ok",
-            "duration_ms": 8.351
+            "duration_ms": 13.22
           }
         ],
         "source": "sklearn",
@@ -160,8 +160,8 @@
       "node": "retrieval",
       "status": "ok",
       "edge": "auto",
-      "started_at": "2026-12-25T07:28:13.142730Z",
-      "duration_ms": 37.461,
+      "started_at": "2026-12-26T00:19:06.667048Z",
+      "duration_ms": 92.402,
       "is_stub": false,
       "details": {
         "changed": [
@@ -179,7 +179,7 @@
           {
             "name": "search_knowledge_base",
             "status": "ok",
-            "duration_ms": 13.13
+            "duration_ms": 30.654
           }
         ],
         "products": [
@@ -216,9 +216,9 @@
             "date": "2026-06-01",
             "score": 0.0,
             "bm25_score": 13.86711832181632,
-            "dense_score": 0.9109966158866882,
-            "reranker_score": 6.014780521392822,
-            "answerability_score": 0.965541476859691,
+            "dense_score": 0.910996675491333,
+            "reranker_score": 6.014782428741455,
+            "answerability_score": 0.9655414723301868,
             "constraints_satisfied": true
           }
         ],
@@ -234,8 +234,8 @@
       "node": "auto",
       "status": "ok",
       "edge": null,
-      "started_at": "2026-12-25T07:28:13.184234Z",
-      "duration_ms": 8.135,
+      "started_at": "2026-12-26T00:19:06.772951Z",
+      "duration_ms": 37.159,
       "is_stub": false,
       "details": {
         "changed": [
@@ -253,20 +253,20 @@
           {
             "name": "create_ticket",
             "status": "ok",
-            "duration_ms": 2.64
+            "duration_ms": 13.225
           },
           {
             "name": "send_reply",
             "status": "ok",
-            "duration_ms": 2.44
+            "duration_ms": 11.798
           },
           {
             "name": "resolve_ticket",
             "status": "ok",
-            "duration_ms": 2.19
+            "duration_ms": 10.794
           }
         ],
-        "ticket_id": "45185201-a6d5-428d-aa12-2e167fb0fd36",
+        "ticket_id": "9651221b-f7fa-4262-808f-ad4ab556dce1",
         "queue": "accounts",
         "ticket_status": "auto-resolved",
         "reply_generated": true,

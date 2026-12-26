@@ -72,7 +72,7 @@ Production-запуск, BGE/MiniLM, веса ML-safety и внешний кат
 Состав, повторяемые команды batch и оставшиеся условия окончательной сдачи:
 [submission.md](submission.md).
 
-## Проверочный batch
+## Проверочный batch из чистого клона 25.12.2026
 
 `python -m scripts.build_submission --allow-incomplete` выполнен в том же чистом клоне.
 Код сборщика и приложения — `e85b837`; 1999 уникальных ID обработаны через HTTP batch.
@@ -81,4 +81,6 @@ SHA-256 predictions, поклассового CSV, исходного CSV, train
 В чистом Windows-клоне train-файлы и сборщик имели CRLF; summary сохраняет их фактические хеши.
 Содержимое после преобразования CRLF → LF совпало с Git и итоговой рабочей копией.
 Оба набора хешей сохранены в `results/submission/source-checksums.json`; `.gitattributes` фиксирует окончания строк.
-`complete=false`, отсутствует `REQ-100885`. Подробности и метрики — в [отчёте](submission-report.md).
+В этом историческом запуске `complete=false`: в CSV отсутствовал `REQ-100885`.
+После восстановления строки выполнен отдельный прогон на всех 2 000 ID.
+[Отчёт повторного прогона](submission-report.md).

@@ -103,16 +103,32 @@ def test_runtime_artifacts_match_manifest() -> None:
     assert report["classifier_model_version"] == manifest["models"]["classifier"]["model_version"]
 
 
-def test_dataset_coverage_reports_missing_official_id() -> None:
-    rows, coverage = read_dataset_with_coverage(DEFAULT_DATASET, 2000, allow_incomplete=True)
+def test_dataset_covers_all_official_ids() -> None:
+    rows, coverage = read_dataset_with_coverage(DEFAULT_DATASET, 2000)
 
-    assert len(rows) == 1999
+    assert len(rows) == 2000
+    assert coverage["file_rows"] == 2000
+    assert coverage["complete"] is True
+    assert coverage["missing_expected_ids"] == []
+    assert coverage["unexpected_request_ids"] == []
+
+
+def test_dataset_coverage_reports_missing_official_id(tmp_path: Path) -> None:
+    rows, _ = read_dataset_with_coverage(DEFAULT_DATASET, 2000)
+    incomplete = tmp_path / "incomplete.csv"
+    with incomplete.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(row for row in rows if row["request_id"] != "REQ-100885")
+
+    _, coverage = read_dataset_with_coverage(incomplete, 2000, allow_incomplete=True)
+
     assert coverage["file_rows"] == 1999
     assert coverage["complete"] is False
     assert coverage["missing_expected_ids"] == ["REQ-100885"]
     assert coverage["unexpected_request_ids"] == []
     with pytest.raises(ValueError, match="REQ-100885"):
-        read_dataset_with_coverage(DEFAULT_DATASET, 2000)
+        read_dataset_with_coverage(incomplete, 2000)
 
 
 def test_final_batch_deliverables_are_self_consistent() -> None:
@@ -128,7 +144,9 @@ def test_final_batch_deliverables_are_self_consistent() -> None:
     assert predictions_path.is_file()
     assert _sha256(predictions_path) == summary["predictions"]["sha256"]
     assert len(predictions) == summary["predictions"]["rows"] == summary["batch"]["records"]
-    assert len({row["request_id"] for row in predictions}) == len(predictions)
+    source, coverage = read_dataset_with_coverage(DEFAULT_DATASET, 2000)
+    assert [row["request_id"] for row in predictions] == [row["request_id"] for row in source]
+    assert summary["dataset"] == coverage
     assert sum(summary["batch"]["route_counts"].values()) == len(predictions)
     assert summary["batch"]["accepted"] == len(predictions)
     assert summary["batch"]["rejected"] == 0

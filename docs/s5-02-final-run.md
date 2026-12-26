@@ -54,41 +54,40 @@ Fingerprint индекса — SHA-256 от закреплённой идент�
 
 ## 2. Финальный batch-прогон
 
-Локальный прогон выполнен на доступном срезе организаторского CSV:
+Локальный прогон выполнен 26.12.2026 на полном организаторском CSV из рабочей
+копии на базе `bab99b4`.
 
-- `data/Bank_support_dataset.csv`: **1999** строк, ожидалось 2000 официальных
-  ID; отсутствует `REQ-100885`, поэтому в summary явно указано
-  `"complete": false`. При наличии полного CSV запуск выполняется без
-  `--allow-incomplete`.
+- `data/Bank_support_dataset.csv` содержит все **2 000** официальных ID.
+  Строка `REQ-100885` восстановлена из коммита `d4405d8`.
+  Проверка покрытия прошла без `--allow-incomplete`, `complete=true`.
 - Профиль запуска: `AGENT_PROFILE=development`, `AGENT_SAFETY_MODE=rules_only`,
   `AGENT_RETRIEVAL_MODEL=user2`, `AGENT_GROUNDING=1`, документы версии `1.0`,
-  обученный sklearn-классификатор, без LLM. Причина — в локальной копии нет
-  индекса BGE, весов GPB-79 и внешнего LLM; production-профиль с BGE и
-  `required` зафиксирован в манифесте и воспроизводится при наличии этих
-  артефактов.
-- Прогон шёл через `POST /v1/batch` пакетами по 500 строк (4 пакета);
-  принято 1999, отклонено 0.
+  обученный sklearn-классификатор, без LLM. Повторный запуск использует
+  тот же профиль, что и предыдущий локальный batch. Production-профиль с
+  BGE и `required` зафиксирован в манифесте.
+- Через `POST /v1/batch` отправлены четыре пакета по 500 строк.
+  Принято 2 000 обращений, отклонений 0.
 
 | Маршрут | Количество |
 |---|---:|
 | `auto` | 42 |
 | `l2` | 483 |
-| `escalated` | 1474 |
+| `escalated` | 1475 |
 | `clarify` | 0 |
 
-Время прогона — около 151 с на Windows AMD64, Python 3.14.6.
+Прогон с подготовкой локального API и сбором трёх трасс занял 644,304 с
+на Windows AMD64, Python 3.14.10. Для OMP и MKL использовано по два потока.
 
-Для справки: эталонные `resolution_type` датасета — auto 1176, l2 455,
-escalated 174; совпадение `resolution_type` с эталоном — 326 из 1999. Это не
-является quality gate: локальный профиль был выбран для воспроизводимого
-финального прогона и отличается от эталонной production-конференции.
+В CSV заполнены 1 806 эталонных `resolution_type`: `auto` — 1 177,
+`l2` — 455, `escalated` — 174. В полном пакете зафиксировано 326 совпадений
+с эталоном. Этот показатель описывает маршруты локального профиля.
 
 Артефакты:
 
-- `results/final_batch/predictions.csv` — 1999 строк, колонки
+- `results/final_batch/predictions.csv` — 2 000 строк, колонки
   `request_id, category, subcategory, complexity, priority, resolution_type,
   decision, escalation_reason, operator_reply`; SHA-256
-  `bb68fd6b4f9b69fc66c2c0dcbb8235b03af00b54040def18e4a3b37227f4b3be`.
+  `70e65d49394d87dc9ffee4d3d4e5f06500dc87095e360004455c0838851a1852`.
 - `results/final_batch/summary.json` — версия манифеста, SHA-256 артефактов,
   покрытие датасета, маршруты и ссылки на трассы.
 - В `predictions.csv` нет исходных текстов обращений.
@@ -97,11 +96,10 @@ escalated 174; совпадение `resolution_type` с эталоном — 32
 
 ```sh
 PYTHONPATH=. python -m scripts.run_final_batch data/Bank_support_dataset.csv \
-  --output-dir results/final_batch --expected-count 2000 --allow-incomplete \
-  --retrieval-model user2
+  --output-dir results/final_batch --retrieval-model user2
 ```
 
-Для полного CSV уберите `--allow-incomplete`. Для production-профиля нужны
+Для production-профиля нужны
 `--profile production --safety-mode required --retrieval-model bge` и
 настроенные `LLM_*`/веса безопасности.
 
@@ -147,7 +145,5 @@ PYTHONPATH=. python -m ruff format --check pipeline tests
 PYTHONPATH=. python -m ty check
 ```
 
-Ограничения: локальный прогон не заменяет production-замер на BGE и
-GPB-79; отсутствует строка `REQ-100885`; ML-детекторы безопасности в
-локальном профиле не запускались (`rules_only`); обученный артефакт
-сплиттера не использовался (работает `RuleSplitter`).
+В локальном профиле используется USER2, безопасность работает в режиме
+`rules_only`, разделение обращений выполняет `RuleSplitter`.
