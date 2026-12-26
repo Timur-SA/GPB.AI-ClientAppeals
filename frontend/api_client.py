@@ -1,10 +1,21 @@
 """HTTP adapter for the intake, trace and ticket APIs. No routing decisions here."""
 import os
 from datetime import datetime, timezone
+from http.cookiejar import DefaultCookiePolicy
 from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
-import requests
+from requests import HTTPError, RequestException, Session, Timeout
+
+
+class _NoSessionCookies(DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False
+
+
+# The API uses no cookies. Reuse connections without carrying state between users.
+requests = Session()
+requests.cookies.set_policy(_NoSessionCookies())
 
 
 class ApiError(Exception):
@@ -46,7 +57,7 @@ def health(endpoint):
     try:
         response = requests.get(api_base(endpoint) + "/healthz", timeout=(1, 2))
         return response.ok and response.json().get("status") == "ok"
-    except (requests.RequestException, ValueError, AttributeError):
+    except (RequestException, ValueError, AttributeError):
         return False
 
 
@@ -83,7 +94,7 @@ def enrich(endpoint, accepted):
             else:
                 UUID(str(data["ticket_id"]))
                 result["ticket"] = data
-        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        except (RequestException, ValueError, KeyError, TypeError) as error:
             # Never repeat a POST because an optional read failed.
             notes.append(f"Не удалось получить {'трассу' if field == 'trace' else 'тикет'}: {type(error).__name__}")
     events = result.get("trace", [])
@@ -106,26 +117,29 @@ def enrich(endpoint, accepted):
     return result
 
 
-def submit(endpoint, payload):
+def submit_accepted(endpoint, payload):
     try:
         response = requests.post(endpoint, json=payload, timeout=(3, 45))
         response.raise_for_status()
-    except requests.Timeout as error:
+    except Timeout as error:
         raise ApiError("Время ожидания истекло. Сервер мог принять обращение. Безопасный повтор использует тот же ID запроса.", uncertain=True) from error
-    except requests.HTTPError as error:
+    except HTTPError as error:
         code = error.response.status_code
         messages = {404: "Диалог не найден. Проверьте ID диалога и адрес API.",
                     422: "API отклонил данные. Проверьте поля обращения.",
                     401: "Для API требуется авторизация.", 403: "Нет доступа к API.",
                     429: "Слишком много запросов. Повторите позже."}
         raise ApiError(messages.get(code, f"Ошибка API ({code}). Повторите позже."), uncertain=code >= 500) from error
-    except requests.RequestException as error:
+    except RequestException as error:
         raise ApiError("Нет связи с агентом. Проверьте подключение к API.", uncertain=True) from error
     try:
-        accepted = validate_accepted(response.json())
+        return validate_accepted(response.json())
     except (ValueError, KeyError, TypeError) as error:
         raise ApiError("Получен некорректный ответ API. Сервер мог принять обращение; результат не подтверждён.", uncertain=True) from error
-    return enrich(endpoint, accepted)
+
+
+def submit(endpoint, payload):
+    return enrich(endpoint, submit_accepted(endpoint, payload))
 
 
 def make_payload(text, client_id, channel, attachments, thread_id=""):
@@ -153,7 +167,7 @@ def save_feedback(endpoint, request_id, client_id, rating):
         if str(data.get("request_id")) != str(request_id) or data.get("rating") != rating:
             raise ValueError("Оценка относится к другому обращению")
         return data
-    except (requests.RequestException, ValueError, AttributeError) as error:
+    except (RequestException, ValueError, AttributeError) as error:
         raise ApiError("Не удалось сохранить оценку. Повторите позже.") from error
 
 
@@ -162,12 +176,12 @@ def _call(method, endpoint, path, **kwargs):
         response = requests.request(method, api_base(endpoint) + path, timeout=(2, 10), **kwargs)
         response.raise_for_status()
         return response.json()
-    except requests.HTTPError as error:
+    except HTTPError as error:
         code = error.response.status_code
         messages = {404: "Обращение не найдено в API.", 409: "На это обращение уже ответили.",
                     422: "API отклонил данные."}
         raise ApiError(messages.get(code, f"Ошибка API ({code}). Повторите позже.")) from error
-    except (requests.RequestException, ValueError) as error:
+    except (RequestException, ValueError) as error:
         raise ApiError("Нет связи с API. Повторите позже.") from error
 
 
@@ -177,8 +191,15 @@ def _operator_headers():
 
 
 def operator_data(endpoint):
-    return {**_call("GET", endpoint, "/v1/operator/tickets", headers=_operator_headers()),
-            "stats": _call("GET", endpoint, "/v1/operator/stats")}
+    return {**operator_tickets(endpoint), "stats": operator_stats(endpoint)}
+
+
+def operator_tickets(endpoint):
+    return _call("GET", endpoint, "/v1/operator/tickets", headers=_operator_headers())
+
+
+def operator_stats(endpoint):
+    return _call("GET", endpoint, "/v1/operator/stats")
 
 
 def client_tickets(endpoint, client_id):

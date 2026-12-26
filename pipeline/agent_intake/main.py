@@ -3,10 +3,11 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from hmac import compare_digest
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
@@ -245,11 +246,35 @@ def create_app(
         )
 
     @app.exception_handler(RequestValidationError)
-    async def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
+    async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        issues = error.errors()
+        if (
+            len(issues) == 1
+            and issues[0]["loc"] == ("body", "text")
+            and issues[0]["type"] == "string_too_long"
+            and isinstance(error.body, dict)
+            and error.body.get("request_id") is not None
+        ):
+            try:
+                replay = await run_in_threadpool(replay_long_message, request, error.body)
+            except RequestConflict:
+                pass  # Unknown IDs and mismatched replays get the same length error.
+            except HTTPException as failure:
+                return JSONResponse(
+                    status_code=failure.status_code,
+                    content={"detail": failure.detail},
+                    headers=failure.headers,
+                )
+            else:
+                if replay is not None:
+                    return JSONResponse(
+                        status_code=status.HTTP_201_CREATED,
+                        content=replay.model_dump(mode="json", exclude_none=True),
+                    )
         response = InvalidRequestResponse(
             detail=[
                 FieldValidationError(loc=issue["loc"], msg=issue["msg"], type=issue["type"])
-                for issue in error.errors()
+                for issue in issues
             ]
         )
         return JSONResponse(status_code=422, content=response.model_dump(mode="json"))
@@ -302,11 +327,18 @@ def create_app(
     def accept_channel_message(
         channel: Channel, payload: ChannelMessagePayload
     ) -> ChannelAcceptedMessage:
+        return accept_from_channel(normalize_channel_message(channel, payload))
+
+    def normalize_channel_message(
+        channel: Channel, payload: ChannelMessagePayload
+    ) -> IncomingMessage:
         if payload.channel is not None and payload.channel != channel:
             raise HTTPException(status_code=422, detail="Channel does not match the endpoint")
-        message = CHANNEL_GATEWAYS[channel].normalize(
+        return CHANNEL_GATEWAYS[channel].normalize(
             payload.model_dump(mode="json", exclude_none=True)
         )
+
+    def accept_from_channel(message: IncomingMessage) -> ChannelAcceptedMessage:
         try:
             state = service.accept(message)
         except ThreadNotFound as error:
@@ -324,6 +356,21 @@ def create_app(
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
         )
+
+    def replay_long_message(request: Request, body: dict[str, Any]) -> AcceptedMessage | None:
+        # Validate and normalize the other fields as usual, then restore the exact text
+        # for the existing-session fingerprint check in IntakeService.
+        endpoint = request.scope.get("endpoint")
+        fields = {**body, "text": ""}
+        update = {"text": body["text"]}
+        if endpoint is accept_message:
+            message = IncomingMessage.model_validate(fields)
+            return accept_message(message.model_copy(update=update))
+        if endpoint is accept_channel_message:
+            payload = ChannelMessagePayload.model_validate(fields)
+            message = normalize_channel_message(Channel(request.path_params["channel"]), payload)
+            return accept_from_channel(message.model_copy(update=update))
+        return None
 
     @app.put("/v1/requests/{request_id}/feedback", response_model=FeedbackResponse)
     def save_feedback(request_id: UUID, payload: FeedbackPayload) -> FeedbackResponse:

@@ -1,4 +1,5 @@
 request_id,category,subcategory,complexity,priority,resolution_type,decision,escalation_reason,operator_reply
+REQ-100885,deposits,deposit_rate,simple,low,escalated,escalated,vip_or_large_amount,Обращение принято и передано специалисту для проверки.
 REQ-101987,account_info,balance_statement,simple,low,l2,l2,,Обращение принято и направлено в профильную команду.
 REQ-100488,complaint,toxic,complex,high,escalated,escalated,complaint_or_legal,Обращение принято и передано специалисту для проверки.
 REQ-100355,payments_transfers,transfer_failed,complex,high,escalated,escalated,fraud_or_security,Обращение принято и передано специалисту для проверки.
