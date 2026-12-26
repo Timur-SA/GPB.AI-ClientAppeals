@@ -294,3 +294,17 @@ def test_diagnostics_never_assume_a_retail_channel(segment, products):
 def test_technical_checks_do_not_complete_a_different_request(extra):
     assert not decompose(LOGIN + " " + extra, neutral=True)
     assert not decompose(extra + " " + LOGIN, neutral=True)
+
+
+def test_startup_recovery_is_distinct_from_resetting_access():
+    crash = "Приложение не открывается. Вижу белый экран. "
+    assert (task := decompose(crash + "Как войти?"))
+    assert task.needs == (Need.LAUNCH,)
+    assert decompose(crash + "Как восстановить доступ к счетам?") == task
+    for other in (
+        "Восстановите пароль",
+        "Как снять блокировку?",
+        "Не вижу счет",
+        "Как войти? Что проверить?",
+    ):
+        assert decompose(crash + other) is None

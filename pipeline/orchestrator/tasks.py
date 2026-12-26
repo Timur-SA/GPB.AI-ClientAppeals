@@ -155,6 +155,17 @@ def decompose(text: str, *, neutral: bool = False) -> Task | None:
         return Task(
             "login_troubleshooting", "dbo_tech", common, (Need.DEVICE, Need.SUPPORT, Need.CHAT)
         )
+    if Part.ACCESS_HELP in parts and Part.HELP in parts:
+        return None
+    # A request to get back into the app after a launch crash concerns
+    # startup recovery. Do not extend that reading to authentication errors.
+    if {Part.START_FAILURE, Part.WHITE_SCREEN, Part.ACCESS_HELP} <= parts and parts <= {
+        Part.START_FAILURE,
+        Part.WHITE_SCREEN,
+        Part.RESTARTED,
+        Part.ACCESS_HELP,
+    }:
+        parts.remove(Part.ACCESS_HELP)
     if Part.START_FAILURE in parts and parts <= {
         Part.START_FAILURE,
         Part.WHITE_SCREEN,
@@ -162,8 +173,6 @@ def decompose(text: str, *, neutral: bool = False) -> Task | None:
         Part.HELP,
     }:
         return Task("launch_recovery", "dbo_tech", common, (Need.LAUNCH,), retail=False)
-    if Part.ACCESS_HELP in parts and Part.HELP in parts:
-        return None
     if Part.CODE in parts and parts <= {Part.CODE, Part.CONSEQUENCE, Part.HELP, Part.ACCESS_HELP}:
         return Task("login_code", "dbo_tech", common, (Need.SMS,), retail=False)
     return None
