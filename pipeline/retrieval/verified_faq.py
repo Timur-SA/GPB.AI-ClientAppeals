@@ -92,11 +92,16 @@ def reviewed_excerpt(source: Chunk) -> str | None:
     return None
 
 
+def question_core(query: str) -> str:
+    question = normalize_question(query)
+    return re.sub(r"^(?:подскажите|скажите|уточните)(?:,? пожалуйста)?,? +", "", question)
+
+
 def live_candidate(
     query: str, classification: Classification | None, source: Chunk
 ) -> FAQCard | None:
     """Only a constrained paraphrase may proceed to independent live verification."""
     question = normalize_question(query)
-    core = re.sub(r"^(?:подскажите|скажите|уточните)(?:,? пожалуйста)?,? +", "", question)
+    core = question_core(query)
     card = match_card(core, classification)
     return card if core != question and card and card.supports(question, source) else None

@@ -114,6 +114,12 @@ def _primary_intent(state: AgentState, decisions: frozenset[str]) -> IntentResul
     for intent in state.intents:
         if intent.decision in decisions:
             return intent
+    # A compound FAQ with a clarification goes to the specialist who can
+    # resolve the outstanding question, independent of the customer's order.
+    if ResolutionType.L2.value in decisions:
+        for intent in state.intents:
+            if intent.decision == ResolutionType.CLARIFY.value:
+                return intent
     return state.intents[0] if state.intents else None
 
 

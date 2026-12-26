@@ -126,10 +126,12 @@ class IntakeService:
             context = original.batch_profile or CRMClientContext(
                 client_id=original.client_id,
                 client_segment=checkpoint.client_segment,
+                active_products=checkpoint.active_products,
                 is_enriched=not checkpoint.crm_degraded,
             )
         updates = dict(checkpoint)
         updates.pop("client_segment")
+        updates.pop("active_products")
         next_stage = updates.pop("next_stage")
         return original.model_copy(
             update={

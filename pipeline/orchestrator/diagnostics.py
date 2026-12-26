@@ -7,6 +7,7 @@ from pipeline.orchestrator.policy import (
     PERSONAL_REVIEW_PATTERN,
     RULES,
     escalation_rule,
+    faq_context_block,
     global_decision,
     is_individual_calculation,
     requires_l2,
@@ -38,6 +39,8 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
     if label:
         if label.source != "sklearn":
             flags.append("classifier_unavailable")
+        if scope := faq_context_block(state):
+            flags.append(scope)
         if not state.intents and label.complexity is Complexity.COMPLEX:
             flags.append("complex")
         if is_individual_calculation(state.text_model) or PERSONAL_REVIEW_PATTERN.search(

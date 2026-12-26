@@ -31,6 +31,7 @@ class Checkpoint(BaseModel):
     trace: list[TraceEvent]
     classification: Classification | None
     client_segment: ClientSegment | None
+    active_products: list[str] = Field(default_factory=list)
     crm_degraded: bool
     safety: SafetyVerdict | None
     has_sensitive_data: bool
@@ -61,6 +62,7 @@ class Checkpoint(BaseModel):
             trace=state.trace,
             classification=state.classification,
             client_segment=state.crm_context.client_segment if state.crm_context else None,
+            active_products=state.crm_context.active_products if state.crm_context else [],
             crm_degraded=state.crm_degraded,
             safety=state.safety,
             has_sensitive_data=state.has_sensitive_data,

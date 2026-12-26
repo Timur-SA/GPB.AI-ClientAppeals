@@ -147,6 +147,49 @@ def test_unlock_requires_unambiguous_scope_even_with_cache_and_workers(
         assert state.ticket_status != "queued"
 
 
+@pytest.mark.parametrize(
+    ("prior", "question"),
+    [
+        ("У меня украли телефон, он у мошенников вместе с сим-картой", "Не приходит SMS для входа"),
+        ("Это перевод в валюте для юрлица по СБП", "Какова комиссия за переводы через СБП?"),
+        (None, "Как разблокировать карту после временной блокировки?"),
+    ],
+)
+@pytest.mark.parametrize("prefix", ["", "Подскажите, "])
+def test_context_veto_precedes_exact_cache_and_live_job(
+    tmp_path, classifier, prior, question, prefix
+):
+    path = tmp_path / "live.db"
+    jobs = JobStore(path)
+    jobs.initialize()
+    service = service_for(path, classifier, jobs=jobs)
+    assert ask(service, question, inline=False).reply_sent
+    assert ask(service, question, inline=False).cache_hit
+    thread = ask(service, prior, inline=False).thread_id if prior else None
+    state = ask(
+        service,
+        prefix + question,
+        thread_id=thread,
+        segment="demo-standard" if prior else "demo-sme",
+        inline=False,
+    )
+    assert not state.reply_sent and not state.cache_hit
+    assert state.decision in {"l2", "escalated"} and state.ticket_status != "queued"
+
+
+def test_business_product_prevents_retail_auto_even_on_mass_profile(tmp_path, classifier):
+    def business(client_id):
+        return CRMClientContext(client_id=client_id, active_products=["business_card"])
+
+    state = evaluate(
+        tmp_path / "biz.db",
+        classifier,
+        "Как разблокировать карту после временной блокировки?",
+        crm=MockCRM(fetcher=business),
+    )
+    assert state.decision == "l2" and not state.reply_sent and not state.cache_hit
+
+
 def test_live_unknown_enriched_segment_stops_before_retrieval(tmp_path, classifier):
     def unknown(client_id):
         return CRMClientContext(
@@ -163,11 +206,28 @@ def test_live_unknown_enriched_segment_stops_before_retrieval(tmp_path, classifi
     assert not state.cache_hit and not state.retrieved_chunks
 
 
-def test_faq_and_clarification_preserved_in_one_ticket(tmp_path, classifier):
+@pytest.mark.parametrize("reverse", [False, True])
+def test_faq_and_clarification_preserved_in_one_ticket(tmp_path, classifier, reverse):
     path = tmp_path / "mixed.db"
-    question = "Как заказать выписку по счёту? Какой лимит по карте?"
+    questions = ["Как заказать выписку по счёту?", "Какой лимит по карте?"]
+    question = " ".join(reversed(questions) if reverse else questions)
     state = evaluate(path, classifier, question)
-    assert [i.decision for i in state.intents] == ["auto", "clarify"]
+    assert sorted(i.decision for i in state.intents) == ["auto", "clarify"]
     assert state.decision == "l2" and not state.reply_sent
     ticket = TicketRepository(path).get(UUID(state.request_id))
+    assert ticket.queue == "payments"
     assert "выписку" in ticket.summary and "лимит" in ticket.summary
+
+
+def test_welcome_screen_is_not_a_complaint(tmp_path, classifier):
+    from pipeline.orchestrator.policy import LEGAL_PATTERN
+
+    state = evaluate(
+        tmp_path / "welcome.db",
+        classifier,
+        "Приложение не запускается. Висит на экране «Добро пожаловать»",
+    )
+    assert "complaint_or_legal" not in state.reasons
+    assert not LEGAL_PATTERN.search("Добро пожаловать")
+    for verb in ("пожаловаться", "пожаловалась", "пожаловался", "пожалуемся", "пожалуюсь"):
+        assert LEGAL_PATTERN.search(verb)

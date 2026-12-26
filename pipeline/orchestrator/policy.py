@@ -18,7 +18,7 @@ from pipeline.DataModels import (
 from pipeline.orchestrator.entities import has_large_amount
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 from pipeline.orchestrator.splitting import RuleSplitter, Splitter
-from pipeline.retrieval.verified_faq import live_candidate, match_card
+from pipeline.retrieval.verified_faq import live_candidate, match_card, question_core
 
 HUMAN_SEGMENTS = frozenset({ClientSegment.PREMIUM, ClientSegment.PRIVATE})
 CATEGORY_REASONS = {
@@ -30,7 +30,9 @@ CATEGORY_REASONS = {
     "payments_transfers": EscalationReason.FINANCIAL_ACTION,
 }
 LEGAL_PATTERN = re.compile(
-    r"\b(?:жалоб\w*|пожалова\w*|претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
+    r"\b(?:жалоб\w*|пожалова(?:ться|лся|лась|лось|лись|вшись)|"
+    r"пожалу(?:юсь|ешься|ется|емся|етесь|ются|йся|йтесь)|"
+    r"претензи\w*|суд(?:а|у|ом|е|ы|ов|ам|ами|ах)?|"
     r"иск(?:а|у|ом|е|и|ов|ам|ами|ах)?|юрист\w*|угроз\w*|угрож\w*|"
     r"роспотреб\w*|прокуратур\w*|законодательств\w*)\b|по закону",
     re.IGNORECASE,
@@ -336,6 +338,32 @@ def escalation_rule(state: AgentState) -> str | None:
     return decision.rule if decision is not None else None
 
 
+def faq_context_block(state: AgentState) -> str | None:
+    """Apply the same scope veto before a cache hit, direct answer or live job."""
+    label = state.classification
+    if label is None:
+        return None
+    crm = state.crm_context
+    if (
+        crm
+        and label.category in {"cards", "payments_transfers"}
+        and (
+            crm.client_segment is ClientSegment.SME
+            or any(p.casefold().strip().startswith("business_") for p in crm.active_products)
+        )
+    ):
+        return "retail_product_mismatch"
+    # Escalated and pending messages are deliberately absent from model history.
+    # Absence of a visible conflict cannot prove safe access or retail SBP terms.
+    if state.is_followup or state.history:
+        card = match_card(question_core(state.text_raw), label)
+        if label.subcategory in {"card_blocked", "sbp_limit"} or (
+            card and card.faq_id == "login_sms"
+        ):
+            return "ambiguous_followup"
+    return None
+
+
 def classifier_allows_auto(state: AgentState) -> bool:
     classification = state.classification
     return (
@@ -345,11 +373,7 @@ def classifier_allows_auto(state: AgentState) -> bool:
         and classification.confidence >= CONFIDENCE_THRESHOLD
         and not state.attachments_meta
         and not state.has_sensitive_data
-        # The thread may concern theft or a bank-imposed block. We cannot
-        # establish that a follow-up refers to an independent temporary block.
-        and not (
-            (state.is_followup or state.history) and classification.subcategory == "card_blocked"
-        )
+        and faq_context_block(state) is None
     )
 
 
