@@ -187,14 +187,15 @@
       "category_macro_f1": 0.970814,
       "unique_category_macro_f1": 0.968889,
       "gold_auto_funnel": {
-        "no_verified_faq": 349,
+        "no_verified_faq": 298,
         "vip_segment": 478,
         "personal_review": 19,
         "financial_action": 39,
         "low_confidence": 62,
-        "requires_l2": 71,
+        "requires_l2": 62,
         "sent": 74,
         "large_amount": 30,
+        "retail_product_mismatch": 60,
         "intent_0_l2": 30,
         "quantitative_constraints": 24
       },
@@ -202,19 +203,19 @@
         "none": 1918,
         "exact": 81
       },
-      "max_auto_node_sum_ms": 45.415,
-      "median_routed_node_sum_ms": 19.621,
+      "max_auto_node_sum_ms": 51.57,
+      "median_routed_node_sum_ms": 20.317500000000003,
       "load_rows": 2000,
       "external_calls": 0,
       "batch_seconds": [
-        34.358,
-        19.45,
-        20.654,
-        20.306
+        37.052,
+        21.231,
+        21.182,
+        21.361
       ],
-      "wall_seconds": 95.012,
-      "peak_wset_bytes": 261619712,
-      "rss_bytes": 259485696
+      "wall_seconds": 101.051,
+      "peak_wset_bytes": 261087232,
+      "rss_bytes": 259006464
     },
     "warm": {
       "rows": 1999,
@@ -254,14 +255,15 @@
       "category_macro_f1": 0.970814,
       "unique_category_macro_f1": 0.968889,
       "gold_auto_funnel": {
-        "no_verified_faq": 349,
+        "no_verified_faq": 298,
         "vip_segment": 478,
         "personal_review": 19,
         "financial_action": 39,
         "low_confidence": 62,
-        "requires_l2": 71,
+        "requires_l2": 62,
         "sent": 74,
         "large_amount": 30,
+        "retail_product_mismatch": 60,
         "intent_0_l2": 30,
         "quantitative_constraints": 24
       },
@@ -269,19 +271,19 @@
         "none": 1916,
         "exact": 83
       },
-      "max_auto_node_sum_ms": 30.968,
-      "median_routed_node_sum_ms": 19.07,
+      "max_auto_node_sum_ms": 35.729,
+      "median_routed_node_sum_ms": 18.1295,
       "load_rows": 2000,
       "external_calls": 0,
       "batch_seconds": [
-        34.464,
-        19.198,
-        19.815,
-        20.469
+        36.871,
+        20.065,
+        19.288,
+        20.132
       ],
-      "wall_seconds": 94.171,
-      "peak_wset_bytes": 262725632,
-      "rss_bytes": 259792896
+      "wall_seconds": 96.594,
+      "peak_wset_bytes": 262975488,
+      "rss_bytes": 259731456
     },
     "route_changes_on_warm": 0,
     "auto_source_ids": {
@@ -312,6 +314,7 @@
   ],
   "retained_auto": 0,
   "blocked_former_auto": {
-    "no_verified_faq": 143
+    "no_verified_faq": 129,
+    "retail_product_mismatch": 14
   }
 }
