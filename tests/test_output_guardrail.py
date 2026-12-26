@@ -128,7 +128,6 @@ def test_context(source, context, toxicity, changes, reason):
         {"category": "complaint"},
         {"category": "fraud_security"},
         {"category": "unknown"},
-        {"confidence": 0.0},
         {"taxonomy_valid": False},
         {"complexity": Complexity.ESCALATION},
         {"complexity": Complexity.COMPLEX},
@@ -145,6 +144,17 @@ def test_classification(source, context, toxicity, changes):
         "Лимит 67 тыс. ₽.", source, bad, ReplyCitation.from_chunk(source), toxicity=toxicity
     )
     assert result.reason == GuardrailReason.CLASS_NOT_ALLOWED
+
+
+def test_valid_low_confidence_classification_is_allowed(source, context, toxicity):
+    classification = context.classification
+    assert classification is not None
+    low = replace(context, classification=classification.model_copy(update={"confidence": 0.2}))
+    result = check_reply(
+        "Лимит 67 тыс. ₽.", source, low, ReplyCitation.from_chunk(source), toxicity=toxicity
+    )
+    assert result.allowed is True
+    assert result.reason is None
 
 
 @pytest.mark.parametrize(

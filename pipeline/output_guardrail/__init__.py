@@ -19,7 +19,6 @@ from pipeline.agent_intake.safety import (
     ROUTING_OVERRIDE_PATTERN,
     TOXICITY_PATTERN,
 )
-from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.taxonomy import CATEGORY_SUBCATEGORIES
 from pipeline.DataModels import Classification, Complexity, EscalationReason, Priority
 from pipeline.retrieval.chunks import Chunk
@@ -124,7 +123,6 @@ def _class_allowed(context: ReplyContext) -> bool:
         and classification.complexity is Complexity.SIMPLE
         and isinstance(classification.priority, Priority)
         and classification.priority is not Priority.CRITICAL
-        and CONFIDENCE_THRESHOLD <= classification.confidence <= 1
     )
 
 
