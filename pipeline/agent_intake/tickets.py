@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
+from sqlite3 import Connection
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -203,9 +204,25 @@ class TicketRepository:
                 raise RequestConflict
             return existing, False
 
+    @staticmethod
+    def _cancel_pending_answer(connection: Connection, request_id: UUID) -> None:
+        # Only JobStore can claim a ticket as queued. Serialize revocation with
+        # finish() so a worker cannot commit between a handoff and cancellation.
+        key = (str(request_id),)
+        if connection.execute(
+            "UPDATE tickets SET status = 'open' WHERE request_id = ? AND status = 'queued'",
+            key,
+        ).rowcount:
+            connection.execute(
+                "UPDATE llm_jobs SET status = 'rejected', payload = '', source = '' "
+                "WHERE request_id = ? AND status = 'queued'",
+                key,
+            )
+
     def route(self, request_id: UUID, product: str) -> TicketRecord:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._cancel_pending_answer(connection, request_id)
             cursor = connection.execute(
                 """
                 UPDATE tickets
@@ -236,11 +253,12 @@ class TicketRepository:
                 # ownership under the write lock, not on the create() snapshot.
                 row = connection.execute(
                     "SELECT * FROM tickets WHERE request_id = ? AND "
-                    "(status != 'open' OR escalation_reason IS NOT NULL)",
+                    "(status NOT IN ('open', 'queued') OR escalation_reason IS NOT NULL)",
                     (str(request_id),),
                 ).fetchone()
                 if row is not None:
                     return self._to_record(row)
+            self._cancel_pending_answer(connection, request_id)
             cursor = connection.execute(
                 """
                 UPDATE tickets SET queue = 'human_review', escalation_reason = ?, priority = ?,

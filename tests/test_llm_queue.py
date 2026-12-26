@@ -140,13 +140,14 @@ class Bench:
             source="sklearn",
         )
         self.inline_drafts: list[object] = []
+        self.reranker = Mock(score=Mock(return_value=[1.0]))
         graph = build_graph(
             history=history,
             crm=MockCRM(),
             tickets=self.tickets,
             classifier=classifier,
             retrieval=search,
-            reranker=Mock(score=Mock(return_value=[1.0])),
+            reranker=self.reranker,
             answerability=admission,
             l2_draft_generator=self._inline_draft,
             llm_jobs=self.jobs,
@@ -349,6 +350,7 @@ def test_operator_wins_before_delivery_or_enqueue(bench: Bench, monkeypatch, ope
         assert ticket.status == "closed" and bench.ticket(state).reply == "Ручной ответ"
     else:
         assert outcome["decision"] == "escalated"
+        assert outcome["first_blocking_gate"] == "manual_escalation"
         assert (ticket.queue, ticket.status, ticket.summary) == (
             "human_review",
             "open",
@@ -461,6 +463,46 @@ def test_replay_after_commit_before_checkpoint(bench: Bench, monkeypatch, comple
     assert outcome["job_status"] == (completion if queued else None)
     with closing(sqlite3.connect(bench.path)) as db:
         assert db.execute("SELECT count(*) FROM sent_replies").fetchone() == (int(delivered),)
+
+
+def test_failed_replay_revokes_queued_answer_before_late_result(bench: Bench, monkeypatch):
+    key = uuid4()
+    message = IncomingMessage(
+        text=QUESTION,
+        channel=Channel.WEB_CHAT,
+        client_id="demo-standard",
+        attachments_meta=[],
+        timestamp=datetime.now(UTC),
+        request_id=key,
+    )
+    sessions = bench.service.sessions
+    assert sessions
+    save = sessions.save
+
+    def crash(state, next_stage):
+        if state.ticket_status == "queued":
+            raise SystemExit
+        save(state, next_stage)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sessions, "save", crash)
+        with pytest.raises(SystemExit):
+            bench.service.accept(message)
+    assert bench.jobs.status(key) == "queued"
+    bench.reranker.score.side_effect = RuntimeError("reranker unavailable")
+    state = bench.service.accept(message)
+    assert state.decision == "escalated" and "system_fallback" in state.reasons
+    assert not bench.jobs.unpublished() and bench.jobs.status(key) == "rejected"
+    answer = build_faq_answer(faq_chunk())
+    assert answer
+    result = JobResult(request_id=key, outcome="ready", verified=True, text=answer.body)
+    assert not bench.jobs.finish(result)
+    assert not bench.service.accept(message).reply_sent
+    ticket = bench.tickets.get(key)
+    assert (ticket.status, ticket.queue) == ("open", "human_review")
+    outcome = bench.traces.outcome(key)
+    assert outcome and outcome["decision"] == "escalated" and not outcome["delivery_status"]
+    assert outcome["first_blocking_gate"] == "node_failure"
 
 
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:

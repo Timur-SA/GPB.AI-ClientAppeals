@@ -62,7 +62,7 @@ class TraceRepository:
         with closing(connect_database(self.path)) as connection:
             row = connection.execute(
                 """
-                SELECT r.decision, t.status, s.status, j.status, t.queue, o.request_id,
+                SELECT r.decision, t.status, s.status, j.status, t.queue, o.request_id, t.escalation_reason,
                        json_extract(r.trace_json, '$[#-1].details.faq_diagnostic.faq_id'),
                        json_extract(r.trace_json, '$[#-1].details.faq_diagnostic.first_blocking_gate')
                 FROM request_traces r
@@ -76,9 +76,9 @@ class TraceRepository:
             ).fetchone()
         if row is None:
             return None
-        decision, ticket, delivery, job, queue, operator, faq_id, gate = row
+        decision, ticket, delivery, job, queue, operator, reason, faq_id, gate = row
         if queue == "human_review":
-            if decision != "escalated":
+            if decision != "escalated" or reason == "operator_request":
                 gate = "manual_escalation"
             decision = "escalated"
         elif decision == "auto" and job in {"failed", "rejected"}:
