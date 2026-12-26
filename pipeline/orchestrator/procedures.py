@@ -4,7 +4,8 @@ from math import isfinite
 from typing import cast
 
 from pipeline.answers import build_faq_answer, check_verified_answer
-from pipeline.DataModels import AgentState, IntentResult
+from pipeline.DataModels import AgentState, IntentResult, Stage
+from pipeline.l2.entities import redact_residual_numbers
 from pipeline.orchestrator.tasks import ASPECT, Task, applicable_task
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
 from pipeline.retrieval.answerability import Answerability
@@ -24,6 +25,9 @@ def checked_parts(state: AgentState, task: Task, hits: list[SearchResult]) -> li
             source != hit.chunk
             or not hit.constraints_satisfied
             or hit.answerability_score is None
+            or not 0 < hit.answerability_score <= 1
+            or hit.reranker_score is None
+            or not isfinite(hit.reranker_score)
             or not covers_quantitative_constraints(state.text_raw, source)
         ):
             return []
@@ -55,6 +59,24 @@ def checked_parts(state: AgentState, task: Task, hits: list[SearchResult]) -> li
 
 def complete(state: AgentState) -> bool:
     task = applicable_task(state)
+    if state.stage is Stage.AUTO:
+        threshold = next(
+            (
+                e.details.get("answerability_threshold")
+                for e in state.trace
+                if e.node is Stage.RETRIEVAL
+            ),
+            None,
+        )
+        if (
+            not isinstance(threshold, float)
+            or not 0 < threshold < 1
+            or any(
+                h.answerability_score is None or h.answerability_score < threshold
+                for h in state.retrieved_chunks
+            )
+        ):
+            return False
     return bool(
         task
         and state.intents
@@ -76,8 +98,17 @@ def prove(
     catalog = units()
     ids = frozenset(c.chunk_id for c in catalog.values())
     hits: list[SearchResult] = []
-    for need in task.needs:
-        query = ASPECT[need]
+    # A semantic challenger sees only the masked original and all units. It
+    # must independently agree on the primary problem. A single requirement
+    # is admitted directly on that input. A compound has no single sufficient
+    # passage, so every required fact is retrieved and admitted separately.
+    original = redact_residual_numbers(state.text_model)
+    questions = (
+        [(None, original), *((n, ASPECT[n]) for n in task.needs)]
+        if len(task.needs) > 1
+        else [(task.needs[0], original)]
+    )
+    for need, query in questions:
         result = cast(
             SearchResponse,
             tools.invoke(
@@ -97,8 +128,10 @@ def prove(
             raise ValueError("Invalid evidence ranking")
         best = max(range(len(scores)), key=scores.__getitem__)
         hit = result.hits[best]
-        if scores.count(scores[best]) != 1 or hit.chunk != catalog[need]:
+        if scores.count(scores[best]) != 1 or hit.chunk != catalog[need or task.needs[0]]:
             break
+        if need is None:
+            continue
         score = head.score(query, scores[best], result.query_vector, result.encoder_identity)
         if not 0 <= score <= 1 or not 0 < head.threshold < 1:
             raise ValueError("Invalid admission score")
