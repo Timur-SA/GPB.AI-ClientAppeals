@@ -361,3 +361,23 @@ def test_regulation_scope_must_match_and_qualifications_stay_with_the_draft(
     else:
         assert "уточнить детали" in result.draft
         assert partial not in result.draft
+
+
+def test_qualified_section_stays_in_the_insertable_draft_body() -> None:
+    regulation = Chunk(
+        section="Возврат комиссии только для внутренних переводов",
+        text="Возврат комиссии занимает три рабочих дня.",
+    )
+    question = "Какой срок возврата комиссии за внутренний перевод?"
+    expected = f"{regulation.section}. {regulation.text}"
+    provider = Mock(return_value=regulation.text)
+    result = build_l2_briefing(
+        question, {}, [regulation], product="payments_transfers", draft_generator=provider
+    )
+    provider.assert_called_once()
+    assert result.draft.split("\n\nСправка для сотрудника.")[0] == expected
+    provider.return_value = f"Спасибо за обращение. {expected}"
+    generated = build_l2_briefing(
+        question, {}, [regulation], product="payments_transfers", draft_generator=provider
+    )
+    assert generated.draft.split("\n\nСправка для сотрудника.")[0] == provider.return_value

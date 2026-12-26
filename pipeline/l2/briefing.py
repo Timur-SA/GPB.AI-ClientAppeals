@@ -199,6 +199,7 @@ _GEOGRAPHY = (
         r"пределы (?:страны|россии|рф))|из-за (?:рубежа|границы))\b"
     ),
 )
+_QUALIFIED_SECTION = re.compile(r"\b(?:только|исключительно|кроме)\b", re.IGNORECASE)
 
 
 def _terms(text: str) -> set[str]:
@@ -238,7 +239,7 @@ def _pick_reference(
             continue
         if not candidate.version.strip() or not draft_text_is_safe(candidate.section):
             continue
-        excerpt = _source_draft(candidate.chunk_id, text)
+        excerpt = _source_draft(candidate.chunk_id, text, candidate.section)
         if excerpt is None or not draft_text_is_safe(excerpt):
             continue
         if not any(
@@ -263,12 +264,22 @@ def _pick_reference(
     return None, None
 
 
-def _source_draft(chunk_id: str, text: str, limit: int = 1200) -> str | None:
+def _source_draft(chunk_id: str, text: str, section: str, limit: int = 1200) -> str | None:
     if chunk_id.startswith("faq-"):
         parts = text.split("\n\n", 2)
         if len(parts) == 3 and parts[2].strip():
             text = parts[2].strip()
     compact = " ".join(text.split())
+    heading = " ".join(section.split()).rstrip(".!?")
+    if (
+        heading
+        and heading not in compact
+        and (
+            _QUALIFIED_SECTION.search(heading)
+            or any(pattern.search(heading.casefold()) for pattern in _GEOGRAPHY)
+        )
+    ):
+        compact = f"{heading}. {compact}"
     return compact if len(compact) <= limit else None
 
 
