@@ -37,14 +37,14 @@
 
 ## Повторение
 
-В Python 3.14 с локальными зависимостями установите HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1 и один поток для OMP, MKL, OPENBLAS. В кэше должны находиться закреплённые ревизии USER2 и MiniLM из config/release_manifest.json. Из корня новой копии выполните команды в отдельном окружении с локальными весами.
+Нужны Python 3.14 с локальными зависимостями проекта, включая dev и зависимости pytest, и активированное окружение. Установите HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1 и один поток для OMP, MKL, OPENBLAS. В кэше должны находиться закреплённые ревизии USER2 и MiniLM из config/release_manifest.json. В HF_HUB_CACHE укажите локальный каталог hub. Файл ../input.csv должен содержать байты git show указанной выше версии PR 61 без изменения переносов строк. Каталог ../run-v2 должен отсутствовать. Из корня новой копии выполните следующие команды.
 
 ~~~powershell
 python -B -m scripts.train_classifier
-python -B -c "from pipeline.retrieval.index import build_index,DEFAULT_SOURCE; from pipeline.retrieval.config import INDEX_PATHS,User2Encoder; print(build_index(DEFAULT_SOURCE,INDEX_PATHS['user2'],User2Encoder()))"
+python -B -c "from pipeline.retrieval.index import build_index; from pipeline.retrieval.chunks import DEFAULT_SOURCE; from pipeline.retrieval.config import INDEX_PATHS,User2Encoder; print(build_index(DEFAULT_SOURCE,INDEX_PATHS['user2'],User2Encoder()))"
 python -B -m scripts.run_faq_ab --dataset ../input.csv --output ../run-v2 --classifier artifacts/classifier.pkl
 python -B -m scripts.evaluate_faq_public
 python -B -m pytest -o addopts= -q
 ~~~
 
-При сравнении с отдельным запуском ранней версии укажите её артефакт через --before-classifier в scripts.analyze_faq_run. Проверить целостность текущей поставки можно функциями verify_release_manifest и verify_runtime_artifacts. Офлайн-прогон измеряет техническую доставку заглушке. Реальная очередь, ответ сотрудника и банковское согласование источников остаются за пределами эксперимента.
+При корректной сборке обучение сообщает о 408 шаблонах, а индекс содержит 96 строк. Сериализация frozenset в pickle может менять хеш файла при одинаковой таксономии и параметрах. При сравнении с отдельным запуском ранней версии укажите её артефакт через --before-classifier в scripts.analyze_faq_run. Проверить целостность текущей поставки можно функциями verify_release_manifest и verify_runtime_artifacts. Офлайн-прогон измеряет техническую доставку заглушке. Реальная очередь, ответ сотрудника и банковское согласование источников остаются за пределами эксперимента.
