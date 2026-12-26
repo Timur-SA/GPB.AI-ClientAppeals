@@ -10,7 +10,7 @@ S4-05 (итоговый отчёт) и сценарии живого демо.
 | --- | --- | --- |
 | Код всех компонентов | `pipeline/`, `frontend/`, `scripts/`, Dockerfile/Compose | Реализацию MVP, историю изменений смотреть в Git |
 | Конфигурация и зависимости | `.env.example`, `env.gpb95.example`, `pyproject.toml`, `uv.lock`, `requirements-*.txt` | Сборку и настройки без действующих секретов |
-| Текущий batch | `results/submission/predictions.csv` | Реальный `POST /v1/batch` для 1999 поставляемых ID, профиль development |
+| Текущий batch | `results/submission/predictions.csv` | Реальный `POST /v1/batch` для всех 2 000 ID организаторов, профиль development |
 | Поклассовый отчёт текущего batch | `results/submission/per-class.csv`, `summary.json` | Четыре классификационные метки, срезы и маршрутные метрики |
 | Итоговый ML-отчёт S4-05 | `docs/sprint4-report.md`, `docs/sprint4-metrics.json` | Исторический замер ревизии `9cce174`, BGE и ML-safety на полном внешнем CSV |
 | Протокол проверки поставки | `docs/submission-verification.md` | Проверенные команды, окружение и ограничения |
@@ -22,11 +22,8 @@ S4-05 (итоговый отчёт) и сценарии живого демо.
 Эти результаты проверяют поставку кода и экспорт, но не заменяют production-замер.
 Отчёт S4-05 сохранён без пересчёта и не приписывается текущей ревизии.
 
-В `data/Bank_support_dataset.csv` 1999 уникальных ID; отсутствует `REQ-100885`.
-Скрипт сдачи по умолчанию требует 2000 официальных ID. Разрешение неполного
-локального прогона задаётся явно и записывается как `complete=false` в summary.
-Достающую строку нужно получить из исходной выгрузки организаторов; выдумывать
-текст и метки или дублировать другую строку нельзя.
+В `data/Bank_support_dataset.csv` все 2 000 официальных ID. Строка `REQ-100885`
+восстановлена из коммита `d4405d8`. По умолчанию скрипт проверяет весь набор ID.
 
 ## Воспроизведение локального комплекта
 
@@ -35,7 +32,7 @@ S4-05 (итоговый отчёт) и сценарии живого демо.
 Далее в активированном окружении из корня проекта:
 
 ```sh
-python -m scripts.build_submission --allow-incomplete --output-dir results/submission-recheck
+python -m scripts.build_submission --output-dir results/submission-recheck
 ```
 
 Скрипт обучает классификатор на фиксированных train-файлах, готовит доверенные
@@ -50,10 +47,8 @@ python -m scripts.build_submission --allow-incomplete --output-dir results/submi
 - `per-class.csv`: `slice,target,class,precision,recall,f1,support`.
 - `summary.json`: ревизия кода, настройки, версии, SHA-256, комплект ID и метрики.
 
-У сохранённого проверочного запуска исходники сборщика и train-файлы имели
-Windows CRLF. Их фактические хеши остаются в summary; соответствующие LF-хеши
-после фиксации `.gitattributes` приведены в `results/submission/source-checksums.json`.
-Содержимое файлов совпадает с указанной Git-ревизией после нормализации окончаний строк.
+Хеши файлов текущего прогона указаны в `summary.json`. Для исторической проверки
+из чистого клона сохранены CRLF- и LF-хеши в `results/submission/source-checksums.json`.
 
 Оценка сопоставляет predictions строго один к одному по ID. Берутся только строки
 `label_source=human` с четырьмя эталонными метками. Срезы: все размеченные строки,
@@ -68,15 +63,8 @@ Windows CRLF. Их фактические хеши остаются в summary; 
 Скорость сети, расходы на хост и ручную обработку этим скриптом не измеряются.
 Стоимость и задержки исторического ML-прогона описаны в отчёте S4-05.
 
-После получения полного файла:
-
-```sh
-python -m scripts.build_submission --dataset artifacts/organizer-data/Bank_support_dataset.csv --output-dir results/submission-complete
-```
-
-У полного набора должны быть `complete=true`, 2000 строк и пустой `missing_ids`.
-Это по-прежнему проверка development-профиля. Для финальной production-проверки
-нужно подготовить ML-артефакты и выполнить процедуру ниже.
+При полном прогоне в `summary.json` должны быть `complete=true`, 2 000 строк
+и пустой `missing_ids`. Для production-проверки нужны ML-артефакты и процедура ниже.
 
 ## Пакетный прогон
 
@@ -87,7 +75,7 @@ active_products,tenure_months`. Эталонные метки не отправ�
 Перед запуском полного API подготовьте доверенные профили:
 
 ```sh
-python -m scripts.run_dataset_batch artifacts/organizer-data/Bank_support_dataset.csv --profiles-out artifacts/batch-profiles.csv
+python -m scripts.run_dataset_batch data/Bank_support_dataset.csv --profiles-out artifacts/batch-profiles.csv
 ```
 
 В `.env` полного Compose-профиля установите
@@ -96,12 +84,8 @@ python -m scripts.run_dataset_batch artifacts/organizer-data/Bank_support_datase
 Затем:
 
 ```sh
-python -m scripts.run_dataset_batch artifacts/organizer-data/Bank_support_dataset.csv --api-url http://127.0.0.1:8000 --output results/production_predictions.csv
+python -m scripts.run_dataset_batch data/Bank_support_dataset.csv --api-url http://127.0.0.1:8000 --output results/production_predictions.csv
 ```
-
-Для текущего неполного CSV обеим командам можно явно передать
-`--expected-count 1999` только для локальной проверки. Не используйте этот
-параметр как подтверждение полноты сдаваемого набора.
 
 Клиент делит пакеты по лимитам 500 записей / 1 000 000 символов, сверяет ID,
 отказы и запрет auto для VIP, сохраняет predictions после успешного прогона.
@@ -122,8 +106,8 @@ decision,escalation_reason,operator_reply`. При `clarify` экспортны�
   `requirements-submission.txt` и примеры конфигурации без секретов.
 - Приложить протокол проверки чистой копии; указать профиль и ограничения
   каждого замера. После замены данных или кода пересобрать результаты.
-- Перед окончательной сдачей устранить отсутствие `REQ-100885`, повторить полный
-  production-прогон с доверенными артефактами и обновить отчёт/проверки.
+- Перед окончательной сдачей выполнить полный production-прогон с доверенными
+  артефактами и обновить отчёт и проверки.
 - Публичный стенд не заявлен. Приложение запускается локально; роли и вход
   не реализованы, поэтому тестовые учётные записи не требуются. Если появится
   развёрнутый стенд с ролями, отдельно передать URL и тестовые учётные записи.
