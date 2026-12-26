@@ -57,7 +57,7 @@ class ReplySender:
             payload = (arguments.client_id, arguments.chunk_id, arguments.text)
             ticket = connection.execute(
                 "SELECT status FROM tickets WHERE request_id = ? AND client_id = ? "
-                "AND queue != 'human_review' AND escalation_reason IS NULL",
+                "AND queue != 'human_review' AND escalation_reason IS NULL AND handoff_source IS NULL",
                 (key, arguments.client_id),
             ).fetchone()
             if ticket == ("auto-resolved",):

@@ -133,7 +133,8 @@ class TicketRepository:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(connect_database(self.path)) as connection:
+        with closing(connect_database(self.path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tickets (
@@ -147,7 +148,8 @@ class TicketRepository:
                     summary TEXT NOT NULL,
                     draft TEXT NOT NULL,
                     escalation_reason TEXT,
-                    status TEXT NOT NULL DEFAULT 'open'
+                    status TEXT NOT NULL DEFAULT 'open',
+                    handoff_source TEXT
                 )
                 """
             )
@@ -158,6 +160,8 @@ class TicketRepository:
                 connection.execute(
                     "ALTER TABLE tickets ADD COLUMN status TEXT NOT NULL DEFAULT 'open'"
                 )
+            if "handoff_source" not in columns:
+                connection.execute("ALTER TABLE tickets ADD COLUMN handoff_source TEXT")
 
     def create(self, arguments: TicketCreate) -> tuple[TicketRecord, bool]:
         with closing(connect_database(self.path)) as connection, connection:
@@ -214,19 +218,32 @@ class TicketRepository:
             key,
         ).rowcount:
             connection.execute(
-                "UPDATE llm_jobs SET status = 'rejected', payload = '', source = '' "
+                "UPDATE llm_jobs SET status = 'cancelled', payload = '', source = '' "
                 "WHERE request_id = ? AND status = 'queued'",
                 key,
             )
 
-    def route(self, request_id: UUID, product: str) -> TicketRecord:
+    def route(self, request_id: UUID, product: str, *, automatic: bool = False) -> TicketRecord:
         with closing(connect_database(self.path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            if automatic:
+                owned = connection.execute(
+                    "SELECT * FROM tickets WHERE request_id = ? AND handoff_source IN "
+                    "('manual_route', 'manual_escalation')",
+                    (str(request_id),),
+                ).fetchone()
+                if owned is not None:
+                    return self._to_record(owned)
             self._cancel_pending_answer(connection, request_id)
             cursor = connection.execute(
                 """
                 UPDATE tickets
                 SET product = ?,
+                    handoff_source = CASE
+                        WHEN queue = 'human_review' OR escalation_reason IS NOT NULL OR status != 'open'
+                        THEN handoff_source
+                        ELSE ?
+                    END,
                     queue = CASE
                         WHEN queue = 'human_review' OR escalation_reason IS NOT NULL
                         THEN 'human_review'
@@ -234,7 +251,12 @@ class TicketRepository:
                     END
                 WHERE request_id = ?
                 """,
-                (product, product_queue(product), str(request_id)),
+                (
+                    product,
+                    "automatic_route" if automatic else "manual_route",
+                    product_queue(product),
+                    str(request_id),
+                ),
             )
             if cursor.rowcount == 0:
                 raise TicketNotFound
@@ -253,7 +275,8 @@ class TicketRepository:
                 # ownership under the write lock, not on the create() snapshot.
                 row = connection.execute(
                     "SELECT * FROM tickets WHERE request_id = ? AND "
-                    "(status NOT IN ('open', 'queued') OR escalation_reason IS NOT NULL)",
+                    "(status NOT IN ('open', 'queued') OR escalation_reason IS NOT NULL "
+                    "OR handoff_source = 'manual_route')",
                     (str(request_id),),
                 ).fetchone()
                 if row is not None:
@@ -262,7 +285,7 @@ class TicketRepository:
             cursor = connection.execute(
                 """
                 UPDATE tickets SET queue = 'human_review', escalation_reason = ?, priority = ?,
-                    entities_json = ?, summary = ?, draft = ?,
+                    entities_json = ?, summary = ?, draft = ?, handoff_source = ?,
                     status = CASE WHEN status IN ('auto-resolved', 'queued') THEN 'open' ELSE status END
                 WHERE request_id = ?
                 """,
@@ -272,6 +295,7 @@ class TicketRepository:
                     json.dumps(request.entities, ensure_ascii=False, sort_keys=True),
                     request.summary,
                     request.draft,
+                    "automatic_escalation" if automatic else "manual_escalation",
                     str(request_id),
                 ),
             )
@@ -365,7 +389,9 @@ class TicketTools:
         return {**record.model_dump(mode="python"), "created": created}
 
     def _route(self, arguments: RouteTicketArguments) -> Mapping[str, object]:
-        record = self.repository.route(arguments.request_id, arguments.product)
+        record = self.repository.route(
+            arguments.request_id, arguments.product, automatic=self.automatic
+        )
         return record.model_dump(mode="python")
 
     def _escalate(self, arguments: EscalateTicketArguments) -> Mapping[str, object]:

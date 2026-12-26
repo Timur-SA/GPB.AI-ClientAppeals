@@ -113,8 +113,15 @@ def test_failed_faq_jobs_count_once_and_l2_draft_failures_do_not():
             "first_blocking_gate": "verification_rejected",
         },
         {"decision": "l2", "job_status": "failed", "first_blocking_gate": "complex"},
+        {
+            "decision": "l2",
+            "initial_decision": "auto",
+            "job_status": "cancelled",
+            "first_blocking_gate": "manual_route",
+        },
         {"decision": "l2"},
     ]
     rows = pd.DataFrame([{"resolution_type": "l2", "priority": "normal"}] * len(results))
     metrics = routing_metrics(rows, results)
     assert metrics["unconfirmed_or_failed"] == 2 and metrics["containment"]["rate"] == 0
+    assert metrics["cancelled_before_delivery"] == 1

@@ -272,7 +272,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Thread not found") from error
 
         assert state.thread_id is not None  # IntakeService validates this invariant.
-        job_status = jobs.status(UUID(state.request_id))
+        job_status = jobs.receipt_status(UUID(state.request_id))
         return AcceptedMessage(
             request_id=UUID(state.request_id),
             thread_id=state.thread_id,
@@ -320,7 +320,7 @@ def create_app(
             sources=reply_sources(state),
             ticket_id=state.ticket_id,
             ticket_queue=state.ticket_queue,
-            status=jobs.status(UUID(state.request_id)),
+            status=jobs.receipt_status(UUID(state.request_id)),
         )
 
     @app.put("/v1/requests/{request_id}/feedback", response_model=FeedbackResponse)

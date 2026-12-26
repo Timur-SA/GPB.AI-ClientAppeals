@@ -93,7 +93,7 @@ def _contained(result: dict) -> bool:
         result.get("decision") == "auto"
         and result.get("delivery_status") == "sent"
         and result.get("ticket_status") == "auto-resolved"
-        and result.get("job_status") not in {"failed", "rejected", "queued"}
+        and result.get("job_status") not in {"failed", "rejected", "queued", "cancelled"}
     )
 
 
@@ -315,13 +315,18 @@ def routing_metrics(frame: pd.DataFrame, results: list[dict[str, object]]) -> di
         "population": "all human-labeled raw rows; repeats preserved",
         "unconfirmed_or_failed": sum(
             r.get("decision") in {"pending", "timeout", "error"}
-            or (r.get("initial_decision", r.get("decision")) == "auto" and not _contained(r))
+            or (r.get("decision") == "auto" and not _contained(r))
+            or (
+                r.get("initial_decision") == "auto"
+                and r.get("first_blocking_gate") == "delivery_incomplete"
+            )
             or (
                 r.get("job_status") in {"failed", "rejected"}
                 and r.get("first_blocking_gate") in {"verification_failed", "verification_rejected"}
             )
             for r in results
         ),
+        "cancelled_before_delivery": sum(r.get("job_status") == "cancelled" for r in results),
         "containment": {
             "numerator_auto_decisions": len(auto_results),
             "denominator_labeled_flow_requests": total,

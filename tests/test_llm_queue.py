@@ -307,7 +307,17 @@ def test_rules_have_the_last_word_over_llm(bench: Bench) -> None:
     assert ticket.reply is None
 
 
-@pytest.mark.parametrize("operator", ["reply", "escalate"])
+@pytest.mark.parametrize(
+    "operator",
+    [
+        "reply",
+        "route",
+        "operator_request",
+        "fraud_or_security",
+        "operator_assessment",
+        "system_fallback",
+    ],
+)
 @pytest.mark.parametrize(
     "question",
     [
@@ -324,11 +334,13 @@ def test_operator_wins_before_delivery_or_enqueue(bench: Bench, monkeypatch, ope
         if created:
             if operator == "reply":
                 bench.desk.reply(ticket.request_id, "Ручной ответ")
+            elif operator == "route":
+                bench.tickets.route(ticket.request_id, "cards")
             else:
                 bench.tickets.escalate(
                     ticket.request_id,
                     EscalateTicketRequest(
-                        reason="operator_request",
+                        reason=operator,
                         priority=Priority.HIGH,
                         summary="Ручная проверка",
                         draft="",
@@ -348,6 +360,9 @@ def test_operator_wins_before_delivery_or_enqueue(bench: Bench, monkeypatch, ope
     if operator == "reply":
         assert (outcome["decision"], outcome["first_blocking_gate"]) == ("l2", "operator_reply")
         assert ticket.status == "closed" and bench.ticket(state).reply == "Ручной ответ"
+    elif operator == "route":
+        assert (outcome["decision"], outcome["first_blocking_gate"]) == ("l2", "manual_route")
+        assert ticket.status == "open" and ticket.queue == "cards"
     else:
         assert outcome["decision"] == "escalated"
         assert outcome["first_blocking_gate"] == "manual_escalation"
@@ -492,7 +507,7 @@ def test_failed_replay_revokes_queued_answer_before_late_result(bench: Bench, mo
     bench.reranker.score.side_effect = RuntimeError("reranker unavailable")
     state = bench.service.accept(message)
     assert state.decision == "escalated" and "system_fallback" in state.reasons
-    assert not bench.jobs.unpublished() and bench.jobs.status(key) == "rejected"
+    assert not bench.jobs.unpublished() and bench.jobs.status(key) == "cancelled"
     answer = build_faq_answer(faq_chunk())
     assert answer
     result = JobResult(request_id=key, outcome="ready", verified=True, text=answer.body)
@@ -503,6 +518,29 @@ def test_failed_replay_revokes_queued_answer_before_late_result(bench: Bench, mo
     outcome = bench.traces.outcome(key)
     assert outcome and outcome["decision"] == "escalated" and not outcome["delivery_status"]
     assert outcome["first_blocking_gate"] == "node_failure"
+
+
+def test_manual_reroute_is_a_cancellation_not_a_verification_failure(bench: Bench):
+    key = UUID(bench.send().request_id)
+    assert bench.tickets.route(key, "cards").status == "open"
+    assert not bench.jobs.unpublished() and bench.jobs.status(key) == "cancelled"
+    assert bench.jobs.receipt_status(key) == "rejected"
+    assert not bench.jobs.finish(JobResult(request_id=key, outcome="failed"))
+    result = bench.traces.outcome(key)
+    assert result and result["decision"] == "l2" and result["job_status"] == "cancelled"
+    assert result["first_blocking_gate"] == "manual_route" and not result["delivery_status"]
+
+
+def test_previous_ticket_schema_migrates_without_losing_an_answer(bench: Bench):
+    key = UUID(bench.send("Какой лимит на переводы по СБП?").request_id)
+    before = bench.tickets.get(key)
+    with closing(sqlite3.connect(bench.path)) as db, db:
+        db.execute("ALTER TABLE tickets DROP COLUMN handoff_source")
+    bench.tickets.initialize()
+    bench.tickets.initialize()
+    assert bench.tickets.get(key) == before
+    outcome = bench.traces.outcome(key)
+    assert outcome and outcome["decision"] == "auto" and outcome["delivery_status"] == "sent"
 
 
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:

@@ -102,7 +102,7 @@ class JobStore:
             if self._add(connection, FAQ_GENERATE, job, source.model_dump_json()):
                 claimed = connection.execute(
                     "UPDATE tickets SET status = 'queued' WHERE request_id = ? AND status = 'open' "
-                    "AND queue != 'human_review' AND escalation_reason IS NULL",
+                    "AND queue != 'human_review' AND escalation_reason IS NULL AND handoff_source IS NULL",
                     (key,),
                 )
                 if not claimed.rowcount:
@@ -113,7 +113,7 @@ class JobStore:
                 # crash reproduces the original POST receipt. The worker may
                 # already have finished. Never reopen, resend or republish.
                 "SELECT 1 FROM llm_jobs WHERE request_id = ? AND stream = ? "
-                "AND status IN ('queued', 'ready', 'rejected', 'failed')",
+                "AND status IN ('queued', 'ready', 'rejected', 'failed', 'cancelled')",
                 (key, FAQ_GENERATE),
             ).fetchone():
                 raise RuntimeError("conflicting outbox job")
@@ -157,6 +157,12 @@ class JobStore:
                 "SELECT status FROM llm_jobs WHERE request_id = ?", (str(request_id),)
             ).fetchone()
         return row[0] if row else None
+
+    def receipt_status(self, request_id: UUID) -> str | None:
+        # Preserve the existing POST vocabulary used by clients to hide
+        # undelivered drafts. /outcome exposes the precise cancellation state.
+        status = self.status(request_id)
+        return "rejected" if status == "cancelled" else status
 
     def unpublished(self) -> list[tuple[str, str, str]]:
         with closing(connect_database(self.path)) as connection:
