@@ -104,6 +104,48 @@ def test_reinstalled_application_draft_requires_operator_token(client: TestClien
     assert ticket["answered_at"] is None and ticket["reply"] is None
 
 
+def test_l2_private_context_is_visible_only_to_the_authenticated_cabinet(
+    client: TestClient,
+) -> None:
+    tickets = {
+        send(client, f"Приложение не открывается. Имя-{number}.", f"client-{number}"): number
+        for number in ("alpha", "beta")
+    }
+    for headers in ({}, {"Authorization": "Bearer wrong-token"}):
+        anonymous_queue = client.get("/v1/operator/tickets", headers=headers)
+        assert anonymous_queue.status_code == 200
+        assert not tickets.keys() & {
+            ticket["request_id"] for ticket in anonymous_queue.json()["tickets"]
+        }
+        scoped = client.get(
+            "/v1/operator/tickets", params={"client_id": "client-alpha"}, headers=headers
+        )
+        assert scoped.status_code == 403
+        for request_id in tickets:
+            public = client.get(f"/v1/tickets/{request_id}", headers=headers).json()
+            assert public["status"] == "open"
+            assert public["queue"] == "dbo_tech"
+            assert (
+                public["client_id"],
+                public["entities"],
+                public["summary"],
+                public["draft"],
+            ) == ("", {}, "", "")
+    authorized = queue(client)
+    for request_id, number in tickets.items():
+        assert authorized[request_id]["client_id"] == f"client-{number}"
+        assert f"Имя-{number}" in authorized[request_id]["summary"]
+        assert authorized[request_id]["draft"]
+    scoped = client.get(
+        "/v1/operator/tickets",
+        params={"client_id": "client-alpha"},
+        headers={"Authorization": "Bearer operator-fixture"},
+    ).json()
+    [ticket] = scoped["tickets"]
+    assert ticket["client_id"] == "client-alpha"
+    assert not ticket["draft"] and not ticket["summary"]
+
+
 def test_reply_closes_ticket_once(client: TestClient) -> None:
     request_id = send(client, "Перевод по СБП не приходит.")
     url = f"/v1/tickets/{request_id}/reply"
@@ -122,7 +164,9 @@ def test_large_queue_does_not_push_out_archive(client: TestClient) -> None:
         client.post(f"/v1/tickets/{request_id}/reply", json={"text": "Готово"})
 
     assert list(queue(client)) == [newest, waiting, first, second]
-    page = client.get("/v1/operator/tickets?limit=1").json()
+    page = client.get(
+        "/v1/operator/tickets?limit=1", headers={"Authorization": "Bearer operator-fixture"}
+    ).json()
     assert [ticket["request_id"] for ticket in page["tickets"]] == [newest, first]
     assert (page["open_total"], page["archive_total"]) == (2, 2)
     assert page["tickets"][0]["answered_at"] is None

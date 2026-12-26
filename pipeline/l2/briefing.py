@@ -26,6 +26,8 @@ from pipeline.output_guardrail.rules import (
     has_pii,
     normalized_reply,
 )
+from pipeline.retrieval.chunks import Chunk
+from pipeline.retrieval.constraints import covers_quantitative_constraints
 from pydantic import BaseModel, HttpUrl
 
 from .entities import L2Entities, extract_prepared_entities, restore_card_masks
@@ -34,6 +36,7 @@ logger = logging.getLogger(__name__)
 MAX_DRAFT_CHARS = 4000
 STAFF_NOTE = "\n\nСправка для сотрудника."
 _CLARIFICATION = "Спасибо за обращение. Для ответа необходимо уточнить детали."
+_DRAFT_GREETING = "Спасибо за обращение."
 _APP_CLARIFICATION = (
     "Спасибо, что уже переустановили приложение. Пожалуйста, уточните модель устройства, "
     "версию операционной системы и приложения, а также на каком шаге возникает ошибка."
@@ -42,7 +45,12 @@ _APP_REINSTALLED = re.compile(
     r"\b(?:переустановил[аи]?|после переустановки|удалил[аи]? и установил[аи]? заново)\b",
     re.IGNORECASE,
 )
-_APP_PROBLEM = re.compile(r"\b(?:не (?:открыва|откры|запуска|запус|работа)\w*|вылета\w*)\b", re.I)
+_APP_PROBLEM = re.compile(
+    r"\b(?:не (?:открыва|откры|запуска|запус|работа)\w*|вылета\w*|завис\w*|белый экран)\b",
+    re.I,
+)
+_APP_TOPIC = re.compile(r"\b(?:приложени\w*|мобильн\w+ банк\w*)\b", re.I)
+_FINANCIAL_TOPIC = re.compile(r"\b(?:комисси|к[еэ]шб[еэ]к|перевод|списани|возврат)\w*\b", re.I)
 _L2_WORDS = frozenset(
     [
         "возвратил",
@@ -78,6 +86,9 @@ _L2_WORDS = frozenset(
         "по-прежнему",
         "запустилось",
         "вылетает",
+        "зависает",
+        "белый",
+        "экран",
         "работает",
         "помогло",
         "устройство",
@@ -94,6 +105,11 @@ _L2_WORDS = frozenset(
         "система",
         "системы",
         "приложение",
+        "внутренний",
+        "внутреннего",
+        "международный",
+        "международного",
+        "сбп",
     ]
 )
 
@@ -173,6 +189,16 @@ _GENERIC_WORDS = frozenset(
     ]
 )
 _WORDS = re.compile(r"[а-яё]{4,}", re.IGNORECASE)
+_GEOGRAPHY = (
+    re.compile(
+        r"\b(?:внутренн\w*\s+перевод\w*|(?:внутри|в пределах) (?:страны|россии|рф)|"
+        r"по (?:россии|рф))\b"
+    ),
+    re.compile(
+        r"\b(?:международн\w*|трансграничн\w*|за (?:границ\w*|рубеж\w*|"
+        r"пределы (?:страны|россии|рф))|из-за (?:рубежа|границы))\b"
+    ),
+)
 
 
 def _terms(text: str) -> set[str]:
@@ -192,6 +218,12 @@ def _relevant(text: str, product: str, query: str, category: str | None) -> bool
     return product_matches and len(_terms(query) & _terms(text)) >= 2
 
 
+def _same_geography(query: str, evidence: str) -> bool:
+    request_scope = tuple(bool(pattern.search(query.casefold())) for pattern in _GEOGRAPHY)
+    evidence_scope = tuple(bool(pattern.search(evidence.casefold())) for pattern in _GEOGRAPHY)
+    return request_scope == evidence_scope
+
+
 def _pick_reference(
     candidates: Iterable[RegulationCandidate],
     queries: tuple[tuple[str, str | None], ...],
@@ -206,8 +238,17 @@ def _pick_reference(
             continue
         if not candidate.version.strip() or not draft_text_is_safe(candidate.section):
             continue
+        excerpt = _source_draft(candidate.chunk_id, text)
+        if excerpt is None or not draft_text_is_safe(excerpt):
+            continue
         if not any(
-            _relevant(text, candidate.product, query, category) for query, category in queries
+            _relevant(text, candidate.product, query, category)
+            and _same_geography(query, f"{candidate.section}\n{excerpt}")
+            and (
+                not isinstance(candidate, Chunk)
+                or covers_quantitative_constraints(query, candidate)
+            )
+            for query, category in queries
         ):
             continue
         reference = RegulationReference(
@@ -218,19 +259,17 @@ def _pick_reference(
             source_url=candidate.source_url,
             effective_date=getattr(candidate, "date", None),
         )
-        return reference, text
+        return reference, excerpt
     return None, None
 
 
-def _source_draft(chunk_id: str, text: str, limit: int = 1200) -> str:
+def _source_draft(chunk_id: str, text: str, limit: int = 1200) -> str | None:
     if chunk_id.startswith("faq-"):
         parts = text.split("\n\n", 2)
         if len(parts) == 3 and parts[2].strip():
             text = parts[2].strip()
     compact = " ".join(text.split())
-    if len(compact) <= limit:
-        return compact
-    return compact[: limit - 1].rstrip() + "…"
+    return compact if len(compact) <= limit else None
 
 
 def _amount_text(amount: Decimal) -> str:
@@ -326,17 +365,18 @@ def draft_text_is_safe(text: str) -> bool:
 
 
 def check_generated_draft(text: str, context: DraftContext) -> bool:
-    """Admit only a complete trusted sentence or the local clarification."""
+    """Keep the complete evidence, including conditions that qualify later sentences."""
     if not context.reference or not context.regulation_excerpt or not draft_text_is_safe(text):
         return False
-    if text in {_CLARIFICATION, _APP_CLARIFICATION}:
-        return text == draft_fallback(context)
+    if text == _APP_CLARIFICATION:
+        return draft_fallback(context) == _APP_CLARIFICATION
+    if text == _CLARIFICATION:
+        return True
     evidence = " ".join(context.regulation_excerpt.split())
     if context.questions or draft_fallback(context) == _APP_CLARIFICATION:
         return False
     selected = " ".join(text.split())
-    sentences = re.split(r"(?<=[.!?])\s+", evidence)
-    return selected in sentences and selected.endswith((".", "!", "?"))
+    return selected in {evidence, f"{_DRAFT_GREETING} {evidence}"}
 
 
 def _excerpt(text: str, limit: int = 720) -> str:
@@ -357,8 +397,13 @@ def _excerpt(text: str, limit: int = 720) -> str:
 
 
 def draft_fallback(context: DraftContext) -> str:
-    if _APP_REINSTALLED.search(" ".join((*context.history, context.client_text))) and (
-        _APP_PROBLEM.search(context.client_text) or "по-прежнему" in context.client_text
+    if (
+        _APP_REINSTALLED.search(" ".join((*context.history, context.client_text)))
+        and _APP_PROBLEM.search(context.client_text)
+        and (
+            _APP_TOPIC.search(context.client_text)
+            or not _FINANCIAL_TOPIC.search(context.client_text)
+        )
     ):
         return _APP_CLARIFICATION
     if (
@@ -394,12 +439,7 @@ def build_l2_briefing(
     """
     safe = text_l2 if text_l2 is not None else PREPARE_TEXT.invoke({"text": text_raw}).text_l2
     entities = extract_prepared_entities(safe, mask_map)
-    reference, source_text = _pick_reference(candidates, questions or ((safe, product),))
-    source_excerpt = (
-        _source_draft(reference.chunk_id, source_text)
-        if reference is not None and source_text
-        else None
-    )
+    reference, source_excerpt = _pick_reference(candidates, questions or ((safe, product),))
 
     excerpt = _excerpt(restore_card_masks(safe, mask_map))
     client_text = _MARKUP.sub(r"\\\1", excerpt)
@@ -433,9 +473,7 @@ def build_l2_briefing(
             )
         ),
         reference=reference,
-        regulation_excerpt=source_excerpt
-        if source_excerpt and draft_text_is_safe(source_excerpt)
-        else None,
+        regulation_excerpt=source_excerpt,
         history=history,
         questions=tuple(_draft_input(question) for question, _ in questions),
     )

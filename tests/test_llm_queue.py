@@ -46,7 +46,6 @@ np: Any = pytest.importorskip("numpy")
 
 QUESTION = "Подскажите, сколько стоит перевод по СБП?"
 L2_QUESTION = "Какой лимит на переводы по СБП?"
-SUPPORTED_DRAFT = "Суточный лимит настраивается клиентом в разделе «Лимиты»."
 OK = json.dumps({"ok": True, "remark": ""})
 
 
@@ -56,6 +55,9 @@ def bad(remark: str) -> str:
 
 def faq_chunk() -> Chunk:
     return next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "faq-v1.0-2-1")
+
+
+SUPPORTED_DRAFT = "Спасибо за обращение. " + " ".join(faq_chunk().text.split("\n\n", 2)[2].split())
 
 
 class FakeLLM:

@@ -91,11 +91,28 @@ class OperatorDesk:
                 """
             )
 
-    def tickets(self, limit: int) -> OperatorTickets:
+    def tickets(
+        self, limit: int, *, include_l2: bool = True, client_id: str | None = None
+    ) -> OperatorTickets:
         """Очередь и архив: не больше limit записей в каждой части, новые выше."""
+        scope = """
+            (? IS NULL OR t.client_id = ?)
+            AND (? OR (
+                COALESCE(r.decision, '') != 'l2'
+                AND (t.status IN ('auto-resolved', 'queued') OR t.queue = 'human_review'
+                     OR r.decision = 'auto')
+            ))
+        """
+        filters = (client_id, client_id, include_l2)
         with closing(connect_database(self.path)) as connection:
             total, open_total = connection.execute(
-                f"SELECT COUNT(*), COUNT(CASE WHEN status IN {ACTIVE} THEN 1 END) FROM tickets"
+                f"""
+                SELECT COUNT(*), COUNT(CASE WHEN t.status IN {ACTIVE} THEN 1 END)
+                FROM tickets AS t
+                LEFT JOIN request_traces AS r ON r.request_id = t.request_id
+                WHERE {scope}
+                """,
+                filters,
             ).fetchone()
             rows = [
                 row
@@ -112,11 +129,11 @@ class OperatorDesk:
                 LEFT JOIN operator_replies AS o ON o.request_id = t.request_id
                 LEFT JOIN sent_replies AS s ON s.request_id = t.request_id
                 LEFT JOIN llm_jobs AS j ON j.request_id = t.request_id
-                WHERE t.status {state} {ACTIVE}
+                WHERE t.status {state} {ACTIVE} AND {scope}
                 ORDER BY julianday(COALESCE(o.sent_at, m.timestamp)) DESC, t.rowid DESC
                 LIMIT ?
                 """,
-                    (limit,),
+                    (*filters, limit),
                 )
             ]
         return OperatorTickets(

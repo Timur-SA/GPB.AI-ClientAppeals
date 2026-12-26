@@ -115,7 +115,7 @@ def test_build_l2_briefing_reuses_entities_and_reference_for_generated_draft() -
 
     def generate(context: DraftContext) -> str:
         received.append(context)
-        return "Если перевод не дошёл, специалист проверяет статус операции."
+        return "Спасибо за обращение. " + " ".join(Chunk().text.split())
 
     result = build_l2_briefing(
         "Перевод не дошёл. 12 декабря списали 3 500 ₽ с карты **** 1234.",
@@ -128,7 +128,7 @@ def test_build_l2_briefing_reuses_entities_and_reference_for_generated_draft() -
     assert result.reference.chunk_id == "transfers-v1.0-4"
     assert result.entities.amounts[0].amount == Decimal("3500")
     assert "Перевод не дошёл" in result.summary
-    assert result.draft.startswith("Если перевод не дошёл")
+    assert result.draft.startswith("Спасибо за обращение. 4. Возврат")
     assert "Справка для сотрудника." in result.draft
     assert "https://example.test/guide" in result.draft
     (context,) = received
@@ -324,3 +324,40 @@ def test_provider_receives_only_anonymized_parts_and_prior_attempts() -> None:
         for secret in ("иван", "123456789", "example.test")
     )
     assert "Предыдущие сообщения" in result.summary
+
+
+@pytest.mark.parametrize(
+    ("question", "provider_allowed"),
+    [
+        ("Сколько ждать возврат комиссии за международный перевод?", False),
+        ("Какой срок возврата комиссии за перевод?", False),
+        ("Какой срок возврата комиссии за внутренний перевод?", True),
+    ],
+)
+def test_regulation_scope_must_match_and_qualifications_stay_with_the_draft(
+    question: str, provider_allowed: bool
+) -> None:
+    regulation = Chunk(
+        section="Возврат комиссии за перевод",
+        text=(
+            "Правило возврата комиссии действует только для внутренних переводов. "
+            "Возврат комиссии занимает три рабочих дня."
+        ),
+    )
+    partial = "Возврат комиссии занимает три рабочих дня."
+    generator = Mock(return_value=partial)
+    result = build_l2_briefing(
+        question, {}, [regulation], product="payments_transfers", draft_generator=generator
+    )
+    assert bool(result.reference) is provider_allowed
+    assert generator.called is provider_allowed
+    if provider_allowed:
+        assert result.draft.startswith(regulation.text)
+        generator.return_value = f"Спасибо за обращение. {regulation.text}"
+        verified = build_l2_briefing(
+            question, {}, [regulation], product="payments_transfers", draft_generator=generator
+        )
+        assert verified.draft.startswith(generator.return_value)
+    else:
+        assert "уточнить детали" in result.draft
+        assert partial not in result.draft
