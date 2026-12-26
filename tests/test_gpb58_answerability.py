@@ -144,3 +144,21 @@ def test_quantitative_constraints_cannot_be_disabled(
     assert quantitative_constraints_enabled() is True
     monkeypatch.setenv("AGENT_QUANTITATIVE_CONSTRAINTS", "1")
     assert quantitative_constraints_enabled() is True
+
+
+@pytest.mark.parametrize("chunk_id", ["transfers-v1.0-2-3", "transfers-v1.0-2-1", "faq-v1.0-2-1"])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Какой суммарный лимит по СБП?",
+        "Какой бесплатный лимит СБП в месяц и какой суммарный лимит СБП в месяц?",
+    ],
+)
+def test_aggregate_limit_needs_its_own_evidence(question, chunk_id):
+    source = next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == chunk_id)
+    assert not covers_quantitative_constraints(question, source)
+
+
+def test_aggregate_transfer_table_coverage():
+    source = next(c for c in load_chunks(DEFAULT_SOURCE) if c.chunk_id == "transfers-v1.0-2-3")
+    assert covers_quantitative_constraints("Какой суммарный лимит переводов в сутки?", source)

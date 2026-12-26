@@ -96,7 +96,7 @@ _MIXED_SCRIPT = re.compile(r"[a-z][а-яё]|[а-яё][a-z]")
 _SBP = re.compile(r"\b(?:сбп|систем\w* быстрых платежей)\b")
 _FREE = re.compile(r"\b(?:бесплатн\w*|без комисси\w*)\b")
 _TOTAL = re.compile(r"\b(?:суммарн\w*|общ\w*|всего|совокупн\w*)\b")
-_SINGLE = re.compile(r"\b(?:за|на) (?:1|один) перевод\b|\bразов\w*\b")
+_SINGLE = re.compile(r"\b(?:1|один) перевод\b|\bразов\w*\b")
 
 
 def _covers_limit(question: str, evidence: str, asks_count: bool, *, sbp_section: bool) -> bool:
@@ -129,11 +129,22 @@ def _covers_limit(question: str, evidence: str, asks_count: bool, *, sbp_section
         rows = [row for row in rows if _SBP.search(row)]
     if _SBP.search(question) and not rows:
         return False
-    if _FREE.search(question):
+    if _TOTAL.search(question):
+        # A combined request needs separate proofs. Until it can be split,
+        # do not let either the free quota or one transfer stand for both.
+        if _FREE.search(question) or _SINGLE.search(question):
+            return False
+        rows = [
+            row
+            for row in rows
+            if _TOTAL.search(row)
+            and not _FREE.search(row)
+            and not _SINGLE.search(row)
+            and not re.search(r"\bкомисси\w*\b", row)
+        ]
+    elif _FREE.search(question):
         rows = [row for row in rows if _FREE.search(row)]
-    elif _TOTAL.search(question) or (
-        _SBP.search(question) and any(period.search(question) for period in _PERIODS)
-    ):
+    elif _SBP.search(question) and any(period.search(question) for period in _PERIODS):
         rows = [row for row in rows if not _FREE.search(row) and not _SINGLE.search(row)]
     if _SINGLE.search(question):
         rows = [row for row in rows if _SINGLE.search(row)]
