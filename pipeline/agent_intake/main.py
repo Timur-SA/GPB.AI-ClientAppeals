@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request, Response, stat
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.models import Example
 from fastapi.responses import FileResponse, JSONResponse
-from pipeline.DataModels import Channel
+from pipeline.DataModels import Channel, ResolutionType
 from pipeline.knowledge_documents import DOCUMENT_TITLES
 from pipeline.l2.openrouter import draft_generator_from_env
 from pipeline.orchestrator.build import build_graph
@@ -190,7 +190,17 @@ def create_app(
         )
 
     def ticket_response(ticket: TicketRecord, request: Request) -> TicketRecord:
-        return ticket if can_read_draft(request) else ticket.model_copy(update={"draft": ""})
+        if can_read_draft(request):
+            return ticket
+        update: dict[str, object] = {"draft": ""}
+        trace = traces.get(ticket.request_id)
+        if (trace and trace.decision == ResolutionType.L2) or (
+            trace is None
+            and ticket.queue != "human_review"
+            and ticket.status not in {"auto-resolved", "queued"}
+        ):
+            update.update(client_id="", summary="", entities={})
+        return ticket.model_copy(update=update)
 
     @app.get("/healthz", include_in_schema=False)
     def healthcheck() -> dict[str, str | bool | None]:
@@ -427,10 +437,20 @@ def create_app(
         summary="Очередь обращений для кабинета оператора",
     )
     def operator_tickets(
-        request: Request, limit: Annotated[int, Query(ge=1, le=1000)] = 300
+        request: Request,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 300,
+        client_id: Annotated[str | None, Query(min_length=1)] = None,
     ) -> OperatorTickets:
-        result = desk.tickets(limit)
-        if not can_read_draft(request):
+        authorized = can_read_draft(request)
+        if client_id is not None and not authorized:
+            raise HTTPException(status_code=403, detail="Cabinet credentials required")
+        result = desk.tickets(limit, include_l2=authorized, client_id=client_id)
+        if client_id is not None:
+            for ticket in result.tickets:
+                ticket.summary = ""
+                ticket.draft = ""
+                ticket.segment = None
+        elif not authorized:
             for ticket in result.tickets:
                 ticket.draft = ""
         return result

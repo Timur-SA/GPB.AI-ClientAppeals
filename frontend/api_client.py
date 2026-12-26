@@ -176,10 +176,17 @@ def _operator_headers():
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def operator_data(endpoint, *, include_draft=False):
-    headers = _operator_headers() if include_draft else {}
-    return {**_call("GET", endpoint, "/v1/operator/tickets", headers=headers),
+def operator_data(endpoint):
+    return {**_call("GET", endpoint, "/v1/operator/tickets", headers=_operator_headers()),
             "stats": _call("GET", endpoint, "/v1/operator/stats")}
+
+
+def client_tickets(endpoint, client_id):
+    headers = _operator_headers()
+    if headers:
+        return _call("GET", endpoint, "/v1/operator/tickets", params={"client_id": client_id},
+                     headers=headers)
+    return _call("GET", endpoint, "/v1/operator/tickets")
 
 
 def client_context(endpoint, client_id):

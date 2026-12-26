@@ -115,6 +115,24 @@ def test_without_retrieved_regulation_draft_is_neutral() -> None:
     assert "Для ответа необходимо уточнить детали" in result.draft
 
 
+@pytest.mark.parametrize(
+    ("current", "app_draft"),
+    [
+        ("После переустановки приложение не открывается.", True),
+        ("По-прежнему не открывается.", True),
+        ("Комиссия за перевод по-прежнему не вернулась.", False),
+        ("Перевод по-прежнему не работает.", False),
+    ],
+)
+def test_previous_reinstall_does_not_override_the_current_topic(
+    current: str, app_draft: bool
+) -> None:
+    result = build_l2_briefing(
+        current, {}, previous_attempts=("Переустановил приложение, работает.",)
+    )
+    assert ("модель устройства" in result.draft) is app_draft
+
+
 def test_retrieval_order_selects_the_cited_regulation() -> None:
     first = Chunk(
         chunk_id="faq-v1.0-2-2",
