@@ -291,3 +291,28 @@ def test_retrieval_telemetry_separates_eligibility_search_and_delivery(tmp_path,
     assert searched["search_count"] == 1 and not searched["direct_card"]
     assert searched["search_admitted"] and searched["delivery_status"] != "sent"
     assert "incomplete_coverage" in searched["all_blocking_flags"]
+
+
+@pytest.mark.parametrize("context", ["demo-private", "demo-premium", "demo-sme"])
+def test_limit_card_remains_retail_only(tmp_path, classifier, context):
+    state = evaluate(
+        tmp_path / "scope.db", classifier, "Как повысить лимит на переводы?", segment=context
+    )
+    assert not state.reply_sent and state.decision in {"escalated", "l2"}
+
+
+def test_limit_card_is_not_a_personal_incident_response(tmp_path, classifier):
+    service = service_for(tmp_path / "limit.db", classifier)
+    question = "Как повысить лимит на переводы?"
+    sent = ask(service, question)
+    assert sent.reply_sent and sent.answer.chunk_id == "transfers-v1.0-2-3"
+    assert "Платежи" in sent.answer.body and "₽" not in sent.answer.body
+    assert ask(service, question).cache_hit
+    for q in (
+        "Перевод отклонен. " + question,
+        question + " Сделайте это за меня.",
+        question + " Без подтверждения?",
+        "Как повысить лимит на переводы по СБП?",
+    ):
+        assert not ask(service, q).reply_sent
+    assert not ask(service, question, thread_id=sent.thread_id).reply_sent

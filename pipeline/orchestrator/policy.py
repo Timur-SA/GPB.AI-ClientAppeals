@@ -352,7 +352,9 @@ def faq_context_block(state: AgentState) -> str | None:
         and label.category in {"cards", "payments_transfers"}
         and (
             crm.client_segment is ClientSegment.SME
-            or any(p.casefold().strip().startswith("business_") for p in crm.active_products)
+            or any(
+                p.casefold().strip().startswith(("business_", "sme_")) for p in crm.active_products
+            )
         )
     ):
         return "retail_product_mismatch"

@@ -92,7 +92,14 @@ _RATE_VALUE = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?\s*%")
 _RATE_BOUND = re.compile(r"\b(?:до|от|максимум|минимум)\s*\d+(?:[.,]\d+)?\s*%")
 
 
-def _covers_limit(question: str, evidence: str, asks_count: bool) -> bool:
+_MIXED_SCRIPT = re.compile(r"[a-z][а-яё]|[а-яё][a-z]")
+_SBP = re.compile(r"\b(?:сбп|систем\w* быстрых платежей)\b")
+_FREE = re.compile(r"\b(?:бесплатн\w*|без комисси\w*)\b")
+_TOTAL = re.compile(r"\b(?:суммарн\w*|общ\w*|всего|совокупн\w*)\b")
+_SINGLE = re.compile(r"\b(?:за|на) (?:1|один) перевод\b|\bразов\w*\b")
+
+
+def _covers_limit(question: str, evidence: str, asks_count: bool, *, sbp_section: bool) -> bool:
     # A public retail tariff cannot establish a customer's balance, another
     # bank's policy or a business limit. A transfer *to* another bank is fine.
     if _NON_PUBLIC_LIMIT.search(question) or _FOREIGN_CURRENCY.search(question):
@@ -103,6 +110,7 @@ def _covers_limit(question: str, evidence: str, asks_count: bool) -> bool:
     # A daily setting mentioned alongside a monthly allowance does not give
     # a daily amount. Match the period and value in the same sentence/table row.
     rows = re.split(r"[;\n]|[.!?](?:\s|$)", evidence)
+    rows = [part for row in rows for part in re.split(r",\s+|\s+(?:а|но)\s+", row)]
     requested = {operation for operation in _OPERATIONS if operation.search(question)}
     documented = {operation for operation in _OPERATIONS if operation.search(evidence)}
     if requested and documented:
@@ -115,6 +123,24 @@ def _covers_limit(question: str, evidence: str, asks_count: bool) -> bool:
             rows = [row for row in rows if all(operation.search(row) for operation in requested)]
             if not any(value.search(row) for row in rows):
                 return False
+    # Do not borrow values across clauses, even inside one table cell.
+    # Only a dedicated SBP section may scope an otherwise generic row.
+    if _SBP.search(question) and not sbp_section:
+        rows = [row for row in rows if _SBP.search(row)]
+    if _SBP.search(question) and not rows:
+        return False
+    if _FREE.search(question):
+        rows = [row for row in rows if _FREE.search(row)]
+    elif _TOTAL.search(question) or (
+        _SBP.search(question) and any(period.search(question) for period in _PERIODS)
+    ):
+        rows = [row for row in rows if not _FREE.search(row) and not _SINGLE.search(row)]
+    if _SINGLE.search(question):
+        rows = [row for row in rows if _SINGLE.search(row)]
+    if (_SINGLE.search(question) or _TOTAL.search(question) or _FREE.search(question)) and not any(
+        value.search(row) for row in rows
+    ):
+        return False
     for interval in _MULTI_PERIOD.finditer(question):
         phrase = interval.group()
         if phrase.split()[0] != "1" and not any(
@@ -132,6 +158,8 @@ def _covers_limit(question: str, evidence: str, asks_count: bool) -> bool:
 def covers_quantitative_constraints(question: str, chunk: Chunk) -> bool:
     """Reject missing count, duration or explicit period; never establish support alone."""
     question = " ".join(question.casefold().replace("ё", "е").split())
+    if _MIXED_SCRIPT.search(question):
+        return False
     evidence = chunk.text.casefold().replace("ё", "е")
     # A repeated FAQ question is not evidence that the bank publishes the value.
     if chunk.chunk_id.startswith("faq-"):
@@ -162,5 +190,16 @@ def covers_quantitative_constraints(question: str, chunk: Chunk) -> bool:
         r"\b(?:лимит\w*|максимальн\w+ сумм\w*|сколько можно переводить|сколько можно перевести)\b",
         question,
     ):
-        return _covers_limit(question, evidence, asks_count)
+        return _covers_limit(
+            question,
+            evidence,
+            asks_count,
+            sbp_section=bool(
+                _SBP.search(chunk.section.casefold())
+                or (
+                    chunk.chunk_id.startswith("faq-")
+                    and _SBP.search(chunk.text.casefold().partition("\n\n")[2].partition("\n\n")[0])
+                )
+            ),
+        )
     return True
