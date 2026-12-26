@@ -164,6 +164,9 @@ class Worker:
 
 
 async def main(role: str) -> None:
+    provider = os.environ.get("L2_DRAFT_PROVIDER", "").strip().casefold()
+    if provider != "openrouter":
+        raise ValueError("Воркерам очереди нужен L2_DRAFT_PROVIDER=openrouter")
     llm = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
     slots = int(os.environ.get("LLM_WORKER_SLOTS", "4"))
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True, protocol=2)

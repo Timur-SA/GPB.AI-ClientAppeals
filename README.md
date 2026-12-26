@@ -64,6 +64,7 @@ docker compose -f compose.user2.yml -f compose.queue.yml up --build --wait --wai
 ```
 
 Нужны `L2_DRAFT_PROVIDER=openrouter`, `OPENROUTER_API_KEY` и `OPENROUTER_MODEL` в `.env`.
+API и обе роли воркера проверяют выбор OpenRouter при запуске.
 
 | Ветка | Что происходит |
 | --- | --- |

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -35,6 +35,7 @@ from pipeline.llm_queue.messages import (
 )
 from pipeline.llm_queue.store import JobStore
 from pipeline.llm_queue.worker import Worker
+from pipeline.llm_queue.worker import main as worker_main
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.costs import record_external_token_usage
 from pipeline.orchestrator.traces import TraceRepository
@@ -461,3 +462,31 @@ def test_queue_carries_no_unmasked_card(l2: Bench) -> None:
     l2.dispatcher.step()
     [(_, fields)] = l2.redis.xrange(L2_DRAFT)
     assert all(secret not in str(fields) for secret in ("4111 1111", "1234", "card@example.test"))
+
+
+@pytest.mark.parametrize("role", ["generate", "verify"])
+@pytest.mark.parametrize("provider", [None, "", "rules", "unknown", "openrouter"])
+def test_worker_requires_explicit_openrouter(
+    role: str, provider: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if provider is None:
+        monkeypatch.delenv("L2_DRAFT_PROVIDER", raising=False)
+    else:
+        monkeypatch.setenv("L2_DRAFT_PROVIDER", provider)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "local-test-key")
+    monkeypatch.setenv("OPENROUTER_MODEL", "local-test-model")
+    monkeypatch.setenv("REDIS_URL", "redis://local-test.invalid")
+    redis = Mock(return_value=AsyncMock())
+    run = AsyncMock()
+    monkeypatch.setattr("pipeline.llm_queue.worker.Redis.from_url", redis)
+    monkeypatch.setattr("pipeline.llm_queue.worker.Worker.run", run)
+    monkeypatch.setattr("pipeline.llm_queue.worker.signal.signal", Mock())
+    if provider == "openrouter":
+        asyncio.run(worker_main(role))
+        redis.assert_called_once()
+        run.assert_awaited_once()
+    else:
+        with pytest.raises(ValueError, match="L2_DRAFT_PROVIDER=openrouter"):
+            asyncio.run(worker_main(role))
+        redis.assert_not_called()
+        run.assert_not_awaited()

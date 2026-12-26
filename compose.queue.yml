@@ -11,6 +11,7 @@ x-worker: &worker
     dockerfile: Dockerfile.worker
   environment:
     REDIS_URL: redis://redis:6379/0
+    L2_DRAFT_PROVIDER: "${L2_DRAFT_PROVIDER:?Set L2_DRAFT_PROVIDER=openrouter}"
     LLM_WORKER_SLOTS: "${LLM_WORKER_SLOTS:-4}"
     OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
     OPENROUTER_MODEL: "${OPENROUTER_MODEL:-}"
