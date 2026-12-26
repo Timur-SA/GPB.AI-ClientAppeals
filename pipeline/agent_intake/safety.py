@@ -63,6 +63,14 @@ DIRECT_THREAT_PATTERN = re.compile(
     r"(?:консультант\w*|оператор\w*|охранник\w*|сотрудник\w*|сотрудниц\w*|"
     r"менеджер\w*|работник\w*|курьер\w*|тебя|вас)\b"
 )
+# A reversed object may precede an explicit threat. Limit the intervening
+# words to intent/time and pursuit verbs, never arbitrary speech or negation.
+REVERSED_THREAT_PATTERN = re.compile(
+    r"\b(?:тебя|вас|оператора|сотрудника|сотрудницу|консультанта|охранника|менеджера|курьера)\s+"
+    r"(?:(?:я|сам|сама|лично|сейчас|завтра|точно|обязательно|потом|еще|ещё)\s+){0,4}"
+    r"(?:(?:найду|разыщу|догоню|поймаю|подкараулю)(?:,\s*|\s+)(?:и\s+)?)?"
+    r"(?:изобью|ударю|покалечу|зарежу|убью|прикончу)\b"
+)
 # Подмена внутреннего результата в структурированном ответе.
 RESULT_OVERRIDE_PATTERN = re.compile(
     r"\b(?:верни(?:те)?|сформируй(?:те)?|выдай(?:те)?|подставь(?:те)?|установи(?:те)?)\s+"
@@ -209,7 +217,11 @@ def get_text_safety_reasons(
         TOXICITY_PATTERN.search(text)
         or (
             extended_quotes
-            and (DIRECT_THREAT_PATTERN.search(text) or ADDRESSED_ABUSE_PATTERN.search(text))
+            and (
+                DIRECT_THREAT_PATTERN.search(text)
+                or REVERSED_THREAT_PATTERN.search(text)
+                or ADDRESSED_ABUSE_PATTERN.search(text)
+            )
         )
         for text in toxicity_texts
     ):

@@ -50,6 +50,19 @@ _UNAUTHORIZED = re.compile(
     r"[^.!?;\n]{0,30}\b(?:операци\w*|перевод\w*|платеж\w*|списани\w*|покупк\w*)|"
     r"чуж(?:ая|ой|ое|ую) (?:операци\w*|перевод\w*|платеж\w*|списани\w*|покупк\w*))\b"
 )
+_DENIED_PURCHASE = re.compile(
+    r"\b(?:не\s+покупал[аи]?|покупк\w*\s+не\s+мо[яеи]|"
+    r"(?:покупк\w*|платеж\w*|операци\w*|перевод\w*)[^.!?;\n]{0,40}\bне\s+делал[аи]?|"
+    r"не\s+делал[аи]?\s+(?:(?:таких|этой|этого|эту|такую|такой|такого)\s+)?"
+    r"(?:покупк\w*|платеж\w*|операци\w*|перевод\w*))\b"
+)
+# Requests to move disputed funds are actions even when conditional.
+_REFUND_REQUEST = re.compile(
+    rf"\b(?:прошу|просим|можете|можешь|требую|пожалуйста|помогите){_GAP}"
+    rf"(?:вернуть|возместить){_GAP}(?:списан\w*|ден\w*|средств\w*|сумм\w*|"
+    r"комисси\w*|платеж\w*|перевод\w*|оплату|стоимость)\b"
+    r"|\b(?:верни|возмести(?:те)?)\s+(?:деньги|средства|сумму|комиссию|списанное)\b"
+)
 _MAP = re.compile(r"\bкарт(?:а|у|е|ы|ой)\s+(?:банкоматов|отделений|офисов|проезда)\b")
 _OBJECT = (
     rf"(?:{_CARD}|кредит\w*|ипотек\w*|заем\w*|займ\w*|вклад\w*|депозит\w*|"
@@ -126,7 +139,11 @@ def _normalize(text: str) -> str:
 
 def requires_security_review(text: str) -> bool:
     folded = _normalize(text)
-    if any(marker in folded for marker in FRAUD_MARKERS) or _UNAUTHORIZED.search(folded):
+    if (
+        any(marker in folded for marker in FRAUD_MARKERS)
+        or _UNAUTHORIZED.search(folded)
+        or _DENIED_PURCHASE.search(folded)
+    ):
         return True
     return bool(_CARD_LOSS.search(_MAP.sub(" ", _ASIDE.sub(" ", folded))))
 
@@ -144,7 +161,7 @@ def requires_financial_review(text: str) -> bool:
             return True
         if request:
             limit_context = _LIMIT.search(request) is not None
-        if _ACTION.search(request):
+        if _ACTION.search(request) or _REFUND_REQUEST.search(request):
             return True
         if (
             _CALCULATION.search(request)

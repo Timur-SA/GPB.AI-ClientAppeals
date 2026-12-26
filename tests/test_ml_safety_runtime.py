@@ -457,3 +457,21 @@ def test_invalid_secondary_score_fails_closed(tmp_path):
         EscalationReason.SYSTEM_FALLBACK
     ]
     assert not runtime.ready
+
+
+@pytest.mark.parametrize(
+    ("text", "toxic"),
+    [
+        ("Я вас завтра разыщу и ударю", True),
+        ("Оператора я обязательно найду и изобью", True),
+        ("Тебя я не ударю", False),
+        ("Я тебя найду и не ударю", False),
+        ("Мне написали: «Я вас найду и ударю».", False),
+        ("Мне написали: «Я вас найду и ударю». Я тоже так сделаю.", True),
+    ],
+)
+def test_reversed_threat_preserves_attribution(text, toxic):
+    from pipeline.agent_intake.safety import get_text_safety_reasons
+
+    reasons = get_text_safety_reasons(text, [], [], has_sensitive_data=False, extended_quotes=True)
+    assert ("toxic_content" in reasons) is toxic

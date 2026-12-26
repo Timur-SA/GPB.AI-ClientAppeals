@@ -627,3 +627,37 @@ def test_limit_reference_does_not_treat_unrelated_installation_as_financial_acti
     assert not requires_financial_review(
         "У меня лимит не меняется. Установите приложение на его телефон."
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "rule"),
+    [
+        ("Вижу списание. Я ничего не покупала.", "fraud_or_security"),
+        ("Эту покупку я не делал", "fraud_or_security"),
+        ("Не делала такой операции", "fraud_or_security"),
+        ("Прошу проверить и возместить мне комиссию", "financial_action"),
+        ("Можете вернуть списанные деньги, если произошла ошибка?", "financial_action"),
+        ("Какой депозит для меня будет выгоднее?", "personal_advice"),
+        ("Подберите мне вклад", "personal_advice"),
+    ],
+)
+def test_incident_precedes_faq_search(text, rule):
+    state = make_state(text, classification_value=classification(), stage=Stage.CLASSIFICATION)
+    decision = evaluate_rules(state)
+    assert decision and decision.rule == rule
+    assert resolve(state, retrieval_enabled=True) is Stage.ESCALATED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Какие сроки возврата средств?",
+        "Как вернуть деньги за покупку?",
+        "Можно ли вернуть перевод по ошибочным реквизитам?",
+        "Где посмотреть ставки по вкладам?",
+    ],
+)
+def test_public_procedure_is_not_a_command(text):
+    from pipeline.orchestrator.routing_rules import requires_financial_review
+
+    assert not requires_financial_review(text)
