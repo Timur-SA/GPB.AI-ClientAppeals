@@ -6,7 +6,6 @@ from pipeline.orchestrator.clarification import resolved_card_limit_question
 from pipeline.orchestrator.tools import ClassifyResult, ToolBox
 from pydantic import JsonValue
 
-
 # Associate replacement with its object, not merely a mention of a card
 # somewhere in the message. In the reverse order require a subject or
 # direct object, excluding attributes such as a certificate about a card.
