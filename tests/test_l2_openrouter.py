@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,9 +16,11 @@ from pipeline.DataModels import PENDING_DECISION, AgentState, Channel
 from pipeline.l2.briefing import DraftContext, build_l2_briefing
 from pipeline.l2.openrouter import (
     OpenRouterConfig,
+    OpenRouterDecisionsGenerator,
     OpenRouterDraftGenerator,
     draft_generator_from_env,
 )
+from pipeline.llm_queue.models import ModelSettings
 from pipeline.orchestrator.build import build_graph
 from pipeline.orchestrator.costs import capture_external_costs, external_cost_details
 from pydantic import HttpUrl
@@ -390,3 +393,161 @@ def test_qualified_section_stays_in_the_insertable_draft_body(section: str, ques
         question, {}, [regulation], product="payments_transfers", draft_generator=provider
     )
     assert generated.draft.split("\n\nСправка для сотрудника.")[0] == provider.return_value
+
+
+def test_openrouter_decisions_posts_state_and_questions(monkeypatch: pytest.MonkeyPatch) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_MODEL", "openai/gpt-6-luna-decisions")
+    client = OpenRouterDecisionsGenerator(OpenRouterConfig.from_env())
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(
+        json.dumps(
+            {
+                "answers": {
+                    "is_bug": {"type": "noul", "noul": 0.96},
+                    "team": {
+                        "type": "choice",
+                        "choice": "payments",
+                        "probabilities": {"payments": 0.9, "frontend": 0.1},
+                        "confidence": 0.9,
+                    },
+                }
+            }
+        ).encode("utf-8")
+    )
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+
+    state = {"ticket": "Не приходит перевод"}
+    questions = {
+        "is_bug": {
+            "type": "noul",
+            "instructions": "Это дефект?",
+            "criteria": {"true": "Да", "false": "Нет"},
+        },
+        "team": {"type": "choice", "instructions": "Команда", "criteria": {"payments": "Платежи"}},
+    }
+    answers = client.decide(state, questions)
+
+    assert answers["is_bug"]["noul"] == 0.96
+    args, kwargs = opener.open.call_args
+    request = args[0]
+    assert request.full_url == "https://openrouter.example.test/api/v1/decisions"
+    assert request.get_method() == "POST"
+    assert request.get_header("Authorization") == "Bearer sk-or-test-secret"
+    assert kwargs["timeout"] == 7
+    payload = json.loads(request.data)
+    assert payload == {
+        "model": "openai/gpt-6-luna-decisions",
+        "state": state,
+        "questions": questions,
+    }
+
+
+def test_openrouter_decisions_rejects_chat_completion_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openrouter_env(monkeypatch)
+    client = OpenRouterDecisionsGenerator(OpenRouterConfig.from_env())
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(
+        json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode("utf-8")
+    )
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+
+    with pytest.raises(RuntimeError, match="malformed response"):
+        client.decide("state", {"q": {"type": "noul", "instructions": "?"}})
+
+
+def test_openrouter_http_error_reports_status_and_redacts_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openrouter_env(monkeypatch)
+    generator = OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    error = HTTPError(
+        "https://openrouter.example.test/api/v1/chat/completions",
+        401,
+        "Unauthorized",
+        {},
+        io.BytesIO(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "invalid_api_key",
+                        "message": "No auth credentials found for sk-or-test-secret",
+                    }
+                }
+            ).encode("utf-8")
+        ),
+    )
+    opener = Mock()
+    opener.open.side_effect = error
+    monkeypatch.setattr("pipeline.l2.openrouter.build_opener", lambda *_: opener)
+    context = DraftContext(
+        client_text="Перевод не дошёл.",
+        facts="",
+        reference=None,
+        regulation_excerpt=None,
+    )
+
+    with pytest.raises(RuntimeError, match=r"HTTP 401: invalid_api_key: No auth") as raised:
+        generator(context)
+
+    assert "sk-or-test-secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("summary", "generation"),
+    [
+        ("openai/gpt-6-luna-decisions", "openai/gpt-6-luna"),
+        ("openai/gpt-6-luna", "openai/gpt-6-luna-decisions"),
+    ],
+)
+def test_model_settings_rejects_decisions_model_for_text_roles(
+    monkeypatch: pytest.MonkeyPatch, summary: str, generation: str
+) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("SUMMARY_MODEL", summary)
+    monkeypatch.setenv("GENERATION_MODELS", generation)
+    monkeypatch.setenv("DECISION_MODEL", "openai/gpt-6-luna-decisions")
+
+    with pytest.raises(ValueError, match="Decisions-модель"):
+        ModelSettings.from_env()
+
+
+def test_draft_generator_rejects_decisions_model_from_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_MODEL", "openai/gpt-6-luna-decisions")
+    monkeypatch.delenv("SUMMARY_MODEL", raising=False)
+
+    with pytest.raises(ValueError, match="OPENROUTER_MODEL=.*Decisions-модель"):
+        draft_generator_from_env()
+
+
+def test_model_settings_auto_selects_decisions_api(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    openrouter_env(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_MODEL", "openai/base-model")
+    monkeypatch.setenv("SUMMARY_MODEL", "openai/summary-model")
+    monkeypatch.setenv("GENERATION_MODELS", "openai/large-model")
+    monkeypatch.setenv("DECISION_MODEL", "openai/gpt-6-luna-decisions")
+    monkeypatch.delenv("DECISION_MODEL_API", raising=False)
+
+    settings = ModelSettings.from_env()
+
+    assert settings.uses_decisions_api is True
+    assert isinstance(settings.decision, OpenRouterDecisionsGenerator)
+    assert settings.decision.config.model == "openai/gpt-6-luna-decisions"
+
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(
+        json.dumps({"data": [{"id": "openai/gpt-6-luna-decisions"}]}).encode("utf-8")
+    )
+    monkeypatch.setattr("pipeline.llm_queue.models.build_opener", lambda *_: opener)
+    with caplog.at_level("WARNING"):
+        settings.warn_if_decision_is_unusual()
+    request = opener.open.call_args.args[0]
+    assert request.full_url.endswith("/models?output_modalities=decisions")
+    assert "не найден в каталоге" not in caplog.text

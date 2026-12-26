@@ -3,7 +3,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from pipeline.agent_intake.safety import attachment_texts_for
-from pipeline.classification.config import CONFIDENCE_THRESHOLD
 from pipeline.classification.taxonomy import CATEGORIES
 from pipeline.DataModels import (
     AgentState,
@@ -35,9 +34,9 @@ LEGAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 ADVICE_PATTERN = re.compile(
-    r"\b(?:посоветуйте|стоит ли|что выгоднее|какой вклад выгодн\w*|"
+    r"\b(?:посоветуйте|стоит ли|что выгоднее|"
     r"налогов\w* консультац\w*|юридическ\w* консультац\w*|"
-    r"финансов\w* консультац\w*)",
+    r"финансов\w* консультац\w*)\b",
     re.IGNORECASE,
 )
 INTENT_GROUPS: dict[str, tuple[str, ...]] = {
@@ -45,14 +44,19 @@ INTENT_GROUPS: dict[str, tuple[str, ...]] = {
     "payments": ("сбп", "перевод", "платеж", "платёж"),
     "credits": ("кредит", "ипотек", "погаш", "займ"),
     "deposits": ("вклад", "накопительн", "процент", "ставк"),
-    "dbo": ("приложен", "вход", "пароль", "смс", "sms", "push"),
     "account": ("выписк", "баланс", "остаток", "счет", "счёт"),
     "tariffs": ("тариф", "комисси", "обслуживан"),
     "fraud": ("мошен", "украл", "взлом"),
     "complaint": ("жалоб", "претензи", "суд", "иск"),
 }
 
-PERSONAL_REVIEW_PATTERN = re.compile(r"\b(?:хочу|планирую|прошу|у меня|в мо[её]м)\b", re.IGNORECASE)
+# Узкий паттерн для персональных сценариев, где нужен ручной разбор L2.
+# Общие формулировки вроде «хочу открыть вклад» больше не блокируют Auto.
+PERSONAL_REVIEW_PATTERN = re.compile(
+    r"\b(?:хочу\s+(?:снять|закрыть|расторгнуть)|планирую\s+(?:снять|закрыть)|"
+    r"досрочн\w*\s+(?:погас\w*|закрыт\w*|снят\w*)|в мо[её]м\s+(?:случае|договоре))\b",
+    re.IGNORECASE,
+)
 INDIVIDUAL_CALCULATION_PATTERN = re.compile(
     r"\b(?:рассчит\w*|посчит\w*|подсчит\w*|вычисл\w*|начисл\w*)\b"
     r"|\bсколько\s+(?:я\s+|мне\s+)?(?:получу|получится|начислят|начислено|положено|"
@@ -104,21 +108,27 @@ class RoutingRule:
 
 
 def _intent_groups(text: str) -> frozenset[str]:
+    folded = text.casefold().replace("ё", "е")
     return frozenset(
-        name for name, markers in INTENT_GROUPS.items() if any(marker in text for marker in markers)
+        name
+        for name, markers in INTENT_GROUPS.items()
+        if any(re.search(rf"\b{re.escape(marker.replace('ё', 'е'))}", folded) for marker in markers)
     )
 
 
 def has_multiple_intents(text: str) -> bool:
-    folded = text.casefold()
+    folded = text.casefold().replace("ё", "е")
     # A single retrieved passage may answer only the first of two requests,
     # even when both belong to the same product.
     parts = [_QUESTION_INTRO.sub("", part) for part in re.split(r"[?;\n.!]+", folded)]
     questions = [
         clause for part in parts for clause in _INDEPENDENT_QUESTION.sub(",", part).split(",")
     ]
-    if sum(bool(QUESTION_START.search(part)) for part in questions) >= 2:
-        return True
+    question_clauses = [part for part in questions if QUESTION_START.search(part)]
+    if len(question_clauses) >= 2:
+        groups = set().union(*(_intent_groups(part) for part in question_clauses))
+        if len(groups) >= 2:
+            return True
     if sum(bool(re.search(r"\w", part)) for part in folded.split("?")[:-1]) >= 2:
         return True
     if len(_intent_groups(folded)) < 2:
@@ -241,15 +251,6 @@ def _large_amount(state: AgentState) -> EscalationReason | None:
     return None
 
 
-def _low_confidence(state: AgentState) -> EscalationReason | None:
-    classification = state.classification
-    if classification is None or classification.confidence >= CONFIDENCE_THRESHOLD:
-        return None
-    if classification.taxonomy_valid and classification.subcategory == "multi_intent":
-        return None
-    return EscalationReason.LOW_CONFIDENCE
-
-
 def _out_of_domain(state: AgentState) -> EscalationReason | None:
     classification = state.classification
     if classification is not None and (
@@ -285,7 +286,6 @@ RULES: tuple[RoutingRule, ...] = (
     RoutingRule("complexity_escalation", _complexity_escalation),
     RoutingRule("vip_segment", _vip_segment),
     RoutingRule("large_amount", _large_amount),
-    RoutingRule("low_confidence", _low_confidence),
     RoutingRule("out_of_domain", _out_of_domain),
     RoutingRule("critical_priority", _critical_priority),
     RoutingRule("insufficient_evidence", _insufficient_evidence),
@@ -365,6 +365,7 @@ def resolve(
     auto_enabled: bool = True,
     clarify_enabled: bool = False,
     splitter: Splitter | None = None,
+    generation_enabled: bool = False,
 ) -> Stage:
     if state.stage is Stage.INTAKE:
         return Stage.CRM
@@ -417,6 +418,15 @@ def resolve(
     if state.stage is Stage.RETRIEVAL and state.grounding == "clarify":
         return Stage.CLARIFY
 
-    if auto_enabled and classification.complexity is Complexity.SIMPLE and auto_answer_ready(state):
-        return Stage.AUTO
+    if auto_enabled and classification.complexity is Complexity.SIMPLE:
+        if auto_answer_ready(state):
+            return Stage.AUTO
+        if (
+            generation_enabled
+            and not state.inline
+            and state.grounding == "supported"
+            and state.retrieved_chunks
+            and classification.taxonomy_valid
+        ):
+            return Stage.AUTO
     return Stage.L2

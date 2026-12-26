@@ -15,18 +15,29 @@ RESULTS = "q:results"
 type Outcome = Literal["ready", "rejected", "failed"]
 
 
+class SourceChunk(BaseModel):
+    """Фрагмент источника, нужный генератору и верификатору."""
+
+    chunk_id: str
+    section: str
+    text: str = Field(repr=False)
+
+
 class FaqJob(BaseModel):
-    """Вопрос клиента и найденный фрагмент FAQ. Проходит генерацию и проверку."""
+    """Вопрос клиента и источники. Проходит генерацию и проверку."""
 
     request_id: UUID
     question: str = Field(repr=False)
-    faq_question: str
-    faq_answer: str = Field(repr=False)
-    # Клиент задал вопрос из FAQ дословно, первый раз отвечаем готовым текстом.
+    sources: list[SourceChunk] = Field(default_factory=list, repr=False)
+    faq_question: str = ""
+    faq_answer: str = Field(default="", repr=False)
+    # Клиент задал вопрос из FAQ дословно, это влияет только на стартовый черновик.
     typical: bool = False
-    attempt: int = 1
-    answer: str = Field(default="", repr=False)
+    # faq — предложить готовый FAQ-ответ, llm — сгенерировать ответ большой моделью.
+    mode: Literal["faq", "llm"] = "faq"
+    draft: str = Field(default="", repr=False)
     remark: str = Field(default="", repr=False)
+    faq_tried: bool = False
 
 
 class DraftJob(BaseModel):

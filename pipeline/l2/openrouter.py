@@ -8,6 +8,7 @@ import os
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from math import isfinite
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -19,10 +20,57 @@ logger = logging.getLogger(__name__)
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_APP_TITLE = "GPB AI Client Appeals"
 MAX_RESPONSE_BYTES = 1_000_000
+MAX_ERROR_DETAIL = 300
 DEFAULT_MAX_TOKENS = 1024
 MAX_MAX_TOKENS = 8192
 DEFAULT_REASONING = "off"
 REASONING_MODES = frozenset({"default", "off", "exclude", "low", "medium", "high"})
+
+
+def is_decisions_model(model: str) -> bool:
+    return model.casefold().endswith("-decisions")
+
+
+def ensure_chat_model(role: str, model: str) -> None:
+    """Decisions-модель умеет только /decisions и не подходит для генерации текста."""
+    if is_decisions_model(model):
+        raise ValueError(
+            f"{role}={model} — Decisions-модель и не генерирует текст через /chat/completions; "
+            "укажите обычную chat-модель OpenRouter (например, openai/gpt-6-luna)"
+        )
+
+
+def _redacted(text: str, api_key: str) -> str:
+    if api_key:
+        text = text.replace(api_key, "[redacted]")
+    return " ".join(text.split())[:MAX_ERROR_DETAIL]
+
+
+def _api_error_message(value: object, api_key: str) -> str | None:
+    if isinstance(value, dict):
+        message = value.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return None
+        code = value.get("code")
+        text = f"{code}: {message}" if code not in (None, "") else message
+        return _redacted(text, api_key)
+    if isinstance(value, str) and value.strip():
+        return _redacted(value, api_key)
+    return None
+
+
+def _http_error_detail(error: HTTPError, api_key: str) -> str:
+    detail = ""
+    try:
+        data = json.loads(error.read(50_000))
+        if isinstance(data, dict):
+            detail = _api_error_message(data.get("error") or data, api_key) or ""
+    except Exception:
+        detail = ""
+    if not detail:
+        detail = _redacted(str(getattr(error, "reason", "") or ""), api_key)
+    return f"HTTP {error.code}: {detail}" if detail else f"HTTP {error.code}"
+
 
 SYSTEM_PROMPT = """Ты — помощник специалиста второй линии поддержки банка (L2).
 Подготовь черновик для проверки специалистом. Клиент его не получит автоматически.
@@ -76,10 +124,12 @@ class OpenRouterConfig:
     output_rub_per_million: Decimal | None = None
 
     @classmethod
-    def from_env(cls) -> OpenRouterConfig:
+    def from_env(cls, *, model_var: str = "OPENROUTER_MODEL") -> OpenRouterConfig:
         base_url = os.environ.get("OPENROUTER_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/")
         api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        model = os.environ.get("OPENROUTER_MODEL", "").strip()
+        model = os.environ.get(model_var, "").strip()
+        if not model and model_var == "SUMMARY_MODEL":
+            model = os.environ.get("OPENROUTER_MODEL", "").strip()
         app_title = os.environ.get("OPENROUTER_APP_TITLE", "").strip() or DEFAULT_APP_TITLE
         http_referer = os.environ.get("OPENROUTER_HTTP_REFERER", "").strip() or None
         reasoning = (
@@ -107,8 +157,8 @@ class OpenRouterConfig:
             or reasoning not in REASONING_MODES
         ):
             raise ValueError(
-                "Для L2_DRAFT_PROVIDER=openrouter нужны OPENROUTER_API_KEY, "
-                "OPENROUTER_MODEL и HTTPS OPENROUTER_BASE_URL"
+                "Для OpenRouter нужны OPENROUTER_API_KEY, "
+                f"{model_var} (или OPENROUTER_MODEL) и HTTPS OPENROUTER_BASE_URL"
             )
         return cls(
             api_key=api_key,
@@ -180,6 +230,8 @@ def _prompt(context: DraftContext) -> str:
 
 @dataclass(frozen=True)
 class OpenRouterDraftGenerator:
+    uses_decisions_api = False
+
     config: OpenRouterConfig
 
     def __call__(self, context: DraftContext) -> str:
@@ -188,7 +240,9 @@ class OpenRouterDraftGenerator:
     def generate(self, context: DraftContext) -> str:
         return self.complete(SYSTEM_PROMPT, _prompt(context), l2=True)
 
-    def complete(self, system: str, user: str, *, l2: bool = False) -> str:
+    def complete(
+        self, system: str, user: str, *, l2: bool = False, strict_json: bool = False
+    ) -> str:
         payload: dict[str, object] = {
             "model": self.config.model,
             "messages": [
@@ -198,6 +252,8 @@ class OpenRouterDraftGenerator:
             "temperature": 0.2,
             "max_tokens": self.config.max_tokens,
         }
+        if strict_json:
+            payload["response_format"] = {"type": "json_object"}
         if (reasoning := _reasoning_payload(self.config.reasoning)) is not None:
             payload["reasoning"] = reasoning
         headers = {
@@ -226,14 +282,36 @@ class OpenRouterDraftGenerator:
                 raise RuntimeError("OpenRouter response too large")
             try:
                 data = json.loads(body)
+            except ValueError as error:
+                raise RuntimeError(
+                    f"OpenRouter returned malformed response: {type(error).__name__}"
+                ) from None
+            if isinstance(data, dict) and data.get("error") is not None:
+                detail = _api_error_message(data.get("error"), self.config.api_key)
+                raise RuntimeError(f"OpenRouter returned error: {detail or 'unknown error'}")
+            try:
                 usage = data.get("usage") if isinstance(data, dict) else None
                 message = data["choices"][0]["message"]
                 if not isinstance(message, dict):
                     raise TypeError("message is not an object")
             except KeyError, IndexError, TypeError, ValueError:
                 raise RuntimeError("OpenRouter returned malformed response") from None
-        except OSError, ValueError:
-            raise RuntimeError("OpenRouter request failed") from None
+        except HTTPError as error:
+            raise RuntimeError(
+                f"OpenRouter request failed: {_http_error_detail(error, self.config.api_key)}"
+            ) from None
+        except RuntimeError:
+            raise
+        except URLError as error:
+            reason = _redacted(str(error.reason), self.config.api_key)
+            raise RuntimeError(
+                f"OpenRouter request failed: {type(error).__name__}: {reason}"
+            ) from None
+        except (OSError, ValueError) as error:
+            detail = _redacted(str(error), self.config.api_key)
+            raise RuntimeError(
+                f"OpenRouter request failed: {type(error).__name__}: {detail}"
+            ) from None
         finally:
             if l2:
                 record_external_token_usage(
@@ -253,6 +331,107 @@ class OpenRouterDraftGenerator:
             text = text[: MAX_DRAFT_CHARS - 1].rstrip() + "…"
         return text
 
+    def complete_json(self, system: str, user: str) -> dict[str, object]:
+        """Запрашивает строгий JSON; невалидный ответ — ошибка, а не согласие."""
+        text = self.complete(system, user, strict_json=True)
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("OpenRouter returned non-JSON answer")
+        value = json.loads(text[start : end + 1])
+        if not isinstance(value, dict):
+            raise ValueError("OpenRouter returned JSON that is not an object")
+        return value
+
+
+@dataclass(frozen=True)
+class OpenRouterDecisionsGenerator:
+    """Клиент OpenRouter Decisions API: типизированные вопросы вместо генерации текста."""
+
+    uses_decisions_api = True
+    config: OpenRouterConfig
+
+    def decide(
+        self,
+        state: object,
+        questions: dict[str, object],
+    ) -> dict[str, object]:
+        payload = {
+            "model": self.config.model,
+            "state": state,
+            "questions": questions,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.config.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self.config.http_referer:
+            headers["HTTP-Referer"] = self.config.http_referer
+        if self.config.app_title:
+            headers["X-Title"] = self.config.app_title
+        request = Request(
+            f"{self.config.base_url}/decisions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with build_opener(_NoRedirect()).open(
+                request, timeout=self.config.timeout_seconds
+            ) as response:
+                body = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise RuntimeError("OpenRouter Decisions response too large")
+        except HTTPError as error:
+            raise RuntimeError(
+                "OpenRouter Decisions request failed: "
+                f"{_http_error_detail(error, self.config.api_key)}"
+            ) from None
+        except RuntimeError:
+            raise
+        except URLError as error:
+            reason = _redacted(str(error.reason), self.config.api_key)
+            raise RuntimeError(
+                f"OpenRouter Decisions request failed: {type(error).__name__}: {reason}"
+            ) from None
+        except (OSError, ValueError) as error:
+            detail = _redacted(str(error), self.config.api_key)
+            raise RuntimeError(
+                f"OpenRouter Decisions request failed: {type(error).__name__}: {detail}"
+            ) from None
+        try:
+            data = json.loads(body)
+        except ValueError as error:
+            raise RuntimeError(
+                f"OpenRouter Decisions returned malformed response: {type(error).__name__}"
+            ) from None
+        if isinstance(data, dict) and data.get("error") is not None:
+            detail = _api_error_message(data.get("error"), self.config.api_key)
+            raise RuntimeError(f"OpenRouter Decisions returned error: {detail or 'unknown error'}")
+        try:
+            answers = data["answers"]
+        except KeyError, TypeError:
+            raise RuntimeError("OpenRouter Decisions returned malformed response") from None
+        if not isinstance(answers, dict):
+            raise RuntimeError("OpenRouter Decisions returned malformed response")
+        return answers
+
+
+def config_with_model(config: OpenRouterConfig, model: str) -> OpenRouterConfig:
+    model = model.strip()
+    if not model:
+        raise ValueError("Не задано имя модели OpenRouter")
+    return OpenRouterConfig(
+        api_key=config.api_key,
+        model=model,
+        base_url=config.base_url,
+        timeout_seconds=config.timeout_seconds,
+        app_title=config.app_title,
+        http_referer=config.http_referer,
+        max_tokens=config.max_tokens,
+        reasoning=config.reasoning,
+    )
+
 
 def draft_generator_from_env() -> DraftGenerator | None:
     provider = os.environ.get("L2_DRAFT_PROVIDER", "rules").strip().casefold() or "rules"
@@ -260,4 +439,7 @@ def draft_generator_from_env() -> DraftGenerator | None:
         return None
     if provider != "openrouter":
         raise ValueError("L2_DRAFT_PROVIDER должен быть rules или openrouter")
-    return OpenRouterDraftGenerator(OpenRouterConfig.from_env())
+    config = OpenRouterConfig.from_env(model_var="SUMMARY_MODEL")
+    role = "SUMMARY_MODEL" if os.environ.get("SUMMARY_MODEL", "").strip() else "OPENROUTER_MODEL"
+    ensure_chat_model(role, config.model)
+    return OpenRouterDraftGenerator(config)

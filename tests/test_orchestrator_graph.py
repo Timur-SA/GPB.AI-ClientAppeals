@@ -112,14 +112,14 @@ def test_safety_block_short_circuits_to_escalation(tmp_path: Path) -> None:
     assert safety_event.details["detector_reasons"] == ["prompt_injection"]
 
 
-def test_low_confidence_goes_to_escalation(tmp_path: Path) -> None:
+def test_out_of_domain_goes_to_escalation(tmp_path: Path) -> None:
     graph, _, _ = make_graph(tmp_path)
 
     final = graph.run(make_state("Расскажи анекдот"))
 
     assert final.decision == "escalated"
     assert final.trace[-2].node is Stage.CLASSIFICATION
-    assert final.reasons == ["low_confidence"]
+    assert final.reasons == ["out_of_domain"]
 
 
 def test_premium_client_is_transferred_to_human(tmp_path: Path) -> None:

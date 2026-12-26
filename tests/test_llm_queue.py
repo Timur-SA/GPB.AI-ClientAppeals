@@ -27,12 +27,15 @@ from pipeline.agent_intake.tools import PREPARE_TEXT
 from pipeline.answers import build_faq_answer
 from pipeline.DataModels import AgentState, Channel, Classification, Complexity, Priority
 from pipeline.llm_queue.dispatcher import Dispatcher
+from pipeline.llm_queue.faq import check_answer_decisions, decision_questions, decision_state
 from pipeline.llm_queue.messages import (
     FAQ_GENERATE,
     FAQ_VERIFY,
     L2_DRAFT,
     RESULTS,
+    FaqJob,
     JobResult,
+    SourceChunk,
 )
 from pipeline.llm_queue.store import JobStore
 from pipeline.llm_queue.worker import Worker
@@ -48,11 +51,34 @@ np: Any = pytest.importorskip("numpy")
 
 QUESTION = "Подскажите, сколько стоит перевод по СБП?"
 L2_QUESTION = "Какой лимит на переводы по СБП?"
-OK = json.dumps({"ok": True, "remark": ""})
+OK = json.dumps(
+    {
+        "verdict": "valid",
+        "draft_index": 0,
+        "remark": "",
+        "criteria": {
+            "answers_question": True,
+            "factually_supported": True,
+            "entities_preserved": True,
+        },
+    }
+)
 
 
 def bad(remark: str) -> str:
-    return json.dumps({"ok": False, "remark": remark}, ensure_ascii=False)
+    return json.dumps(
+        {
+            "verdict": "no_answer",
+            "draft_index": 0,
+            "remark": remark,
+            "criteria": {
+                "answers_question": False,
+                "factually_supported": False,
+                "entities_preserved": False,
+            },
+        },
+        ensure_ascii=False,
+    )
 
 
 def faq_chunk() -> Chunk:
@@ -96,6 +122,19 @@ class FakeLLM:
             output_rub_per_million=Decimal(1000),
         )
         return text
+
+
+class FakeModels:
+    """Один FakeLLM на все роли для простых тестовых сценариев."""
+
+    def __init__(self, llm: FakeLLM, decision: Any | None = None) -> None:
+        self.generation = (llm,)
+        self.decision = decision or llm
+        self.summary = llm
+
+    @property
+    def primary_generation(self) -> FakeLLM:
+        return self.generation[0]
 
 
 class Bench:
@@ -165,12 +204,12 @@ class Bench:
             inline=inline,
         )
 
-    def work(self, role: str, llm: FakeLLM) -> None:
+    def work(self, role: str, llm: FakeLLM, *, decision: Any | None = None) -> None:
         """Разбирает всё, что сейчас лежит в очередях роли."""
 
         async def drain() -> None:
             redis = fakeredis.FakeAsyncRedis(server=self.server, decode_responses=True, protocol=2)
-            worker: Any = Worker(redis, role, llm, pause=0)  # ty: ignore[invalid-argument-type]
+            worker: Any = Worker(redis, role, FakeModels(llm, decision), pause=0)  # ty: ignore[invalid-argument-type]
             await worker._create_groups()
             while any([await redis.xlen(stream) for stream in worker.streams]):
                 for item in await worker._take("test"):
@@ -210,15 +249,14 @@ def test_faq_is_queued_generated_verified_and_sent(bench: Bench) -> None:
     bench.dispatcher.step()
     assert bench.redis.xlen(FAQ_GENERATE) == 1
     body = faq_chunk().text.split("\n\n", 2)[2].strip()
-    generated = "Здравствуйте! " + body
-    bench.work("generate", FakeLLM(generated))
+    bench.work("generate", FakeLLM())  # FAQ-черновик берётся из статьи без вызова модели
     assert (bench.redis.xlen(FAQ_GENERATE), bench.redis.xlen(FAQ_VERIFY)) == (0, 1)
     bench.work("verify", FakeLLM(OK))
     bench.dispatcher.step()
 
     done = bench.ticket(state)
     assert (done.route, done.status, done.llm_status) == ("auto", "auto-resolved", "ready")
-    assert done.reply.startswith(generated)
+    assert done.reply.startswith(body)
     assert "Источник:" in done.reply
     assert bench.redis.xlen(RESULTS) == 0
 
@@ -226,24 +264,25 @@ def test_faq_is_queued_generated_verified_and_sent(bench: Bench) -> None:
 def test_rejected_answer_returns_to_generation_with_remark(bench: Bench) -> None:
     state = bench.send()
     bench.dispatcher.step()
-    bench.work("generate", FakeLLM("Переводы бесплатны всегда."))
+    bench.work("generate", FakeLLM())  # FAQ-черновик
     bench.work("verify", FakeLLM(bad("Потеряно условие про лимит.")))
 
     second = FakeLLM(faq_chunk().text.split("\n\n", 2)[2].strip())
     bench.work("generate", second)
     assert "Потеряно условие про лимит." in second.prompts[0]
-    assert "Переводы бесплатны всегда." in second.prompts[0]
+    assert faq_chunk().text.split("\n\n", 2)[2].strip() in second.prompts[0]
     bench.work("verify", FakeLLM(OK))
     bench.dispatcher.step()
     assert bench.ticket(state).status == "auto-resolved"
 
 
-def test_answer_rejected_three_times_goes_to_operator(bench: Bench) -> None:
+def test_answer_rejected_twice_goes_to_operator(bench: Bench) -> None:
     state = bench.send()
     bench.dispatcher.step()
-    for _ in range(3):
-        bench.work("generate", FakeLLM("Неверный ответ."))
-        bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
+    bench.work("generate", FakeLLM())  # FAQ-черновик
+    bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
+    bench.work("generate", FakeLLM("Неверный ответ."))
+    bench.work("verify", FakeLLM(bad("Ответ не из статьи.")))
     bench.dispatcher.step()
 
     ticket = bench.ticket(state)
@@ -265,21 +304,27 @@ def test_exact_faq_question_uses_typical_answer_without_generation(bench: Bench)
 
 
 @pytest.mark.parametrize("failure", ["generate", "verify", "nonsense", "expired"])
-def test_llm_failure_sends_prepared_answer(bench: Bench, failure: str) -> None:
+def test_llm_failure_is_fail_closed_to_l2(bench: Bench, failure: str) -> None:
     state = bench.send()
     down = [RuntimeError("down")] * 3
     if failure == "expired":
         bench.age(100)
     else:
         bench.dispatcher.step()
-        bench.work("generate", FakeLLM(*(down if failure == "generate" else ["Ответ."])))
-        if failure != "generate":
-            bench.work("verify", FakeLLM(*(down if failure == "verify" else ["Отлично!"] * 3)))
+        if failure == "verify":
+            bench.work("generate", FakeLLM())
+            bench.work("verify", FakeLLM(*down))
+        elif failure == "nonsense":
+            bench.work("generate", FakeLLM())
+            bench.work("verify", FakeLLM("Отлично!", "Отлично!", "Отлично!"))
+        else:
+            bench.work("generate", FakeLLM())
+            bench.work("verify", FakeLLM(bad("Нужна большая модель.")))
+            bench.work("generate", FakeLLM(*down))
     bench.dispatcher.step()
-    expected = build_faq_answer(faq_chunk())
-    assert expected is not None
     ticket = bench.ticket(state)
-    assert (ticket.status, ticket.reply) == ("auto-resolved", expected.text)
+    assert (ticket.route, ticket.status) == ("l2", "open")
+    assert ticket.reply is None
 
 
 def test_rules_have_the_last_word_over_llm(bench: Bench) -> None:
@@ -289,9 +334,9 @@ def test_rules_have_the_last_word_over_llm(bench: Bench) -> None:
             request_id=UUID(state.request_id), outcome="ready", text="Комиссия составит 999 рублей."
         )
     )
-    reply = bench.ticket(state).reply
-    assert "999" not in reply
-    assert "Источник:" in reply
+    ticket = bench.ticket(state)
+    assert (ticket.route, ticket.status) == ("l2", "open")
+    assert ticket.reply is None
 
 
 def test_operator_can_take_queued_answer_over(bench: Bench) -> None:
@@ -392,6 +437,15 @@ def test_queue_write_failure_keeps_l2_ticket(
     assert "hidden database context" not in caplog.text
 
 
+def test_worker_logs_llm_failure_detail(l2: Bench, caplog: pytest.LogCaptureFixture) -> None:
+    l2.send(L2_QUESTION)
+    l2.dispatcher.step()
+    with caplog.at_level("WARNING"):
+        l2.work("generate", FakeLLM(*[RuntimeError("HTTP 401: invalid_api_key")] * 3))
+
+    assert "LLM call failed (3/3): RuntimeError: HTTP 401: invalid_api_key" in caplog.text
+
+
 @pytest.mark.parametrize("provider_fails", [True, False])
 def test_l2_preserves_local_draft_during_redis_outage_and_worker_failure(
     l2: Bench, provider_fails: bool
@@ -454,6 +508,61 @@ def test_job_of_crashed_worker_is_taken_by_another(
     monkeypatch.setattr("pipeline.llm_queue.worker.ABANDONED_MS", 0)
     bench.work("generate", FakeLLM("Ответ."))
     assert bench.redis.xlen(FAQ_VERIFY) == 1
+
+
+def test_verify_uses_decisions_api_answers(bench: Bench) -> None:
+    state = bench.send()
+    bench.dispatcher.step()
+    bench.work("generate", FakeLLM())
+
+    class DecisionClient:
+        uses_decisions_api = True
+
+        def __init__(self) -> None:
+            self.request: tuple[object, dict[str, object]] | None = None
+
+        def decide(self, state: object, questions: dict[str, object]) -> dict[str, object]:
+            self.request = (state, questions)
+            return {
+                "verdict": {"type": "choice", "choice": "valid", "confidence": 0.9},
+                "answers_question": {"type": "noul", "noul": 0.95},
+                "factually_supported": {"type": "noul", "noul": 0.9},
+                "entities_preserved": {"type": "noul", "noul": 0.8},
+            }
+
+    decision = DecisionClient()
+    bench.work("verify", FakeLLM(), decision=decision)
+    bench.dispatcher.step()
+
+    assert bench.ticket(state).status == "auto-resolved"
+    assert decision.request is not None
+    _, questions = decision.request
+    assert questions["verdict"]["type"] == "choice"
+    assert questions["answers_question"]["type"] == "noul"
+
+
+def test_answer_decision_parser_rejects_non_binary_noul(bench: Bench) -> None:
+    job = FaqJob(
+        request_id=uuid4(),
+        question="Какой лимит?",
+        sources=[SourceChunk(chunk_id="faq-1", section="Раздел", text="Лимит 1 млн.")],
+        faq_question="Какой лимит?",
+        faq_answer="Лимит 1 млн.",
+        draft="Лимит 1 млн.",
+    )
+    assert decision_state(job)["вопрос_клиента"] == "Какой лимит?"
+    assert decision_questions()["verdict"]["type"] == "choice"
+
+    def decide(_: object, __: dict[str, object]) -> dict[str, object]:
+        return {
+            "verdict": {"type": "choice", "choice": "valid"},
+            "answers_question": {"type": "noul", "noul": "yes"},
+            "factually_supported": {"type": "noul", "noul": 0.9},
+            "entities_preserved": {"type": "noul", "noul": 0.9},
+        }
+
+    with pytest.raises(ValueError, match="вероятностью"):
+        check_answer_decisions(job, decide)
 
 
 def test_queue_carries_no_unmasked_card(l2: Bench) -> None:

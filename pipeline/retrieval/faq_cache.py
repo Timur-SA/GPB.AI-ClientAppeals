@@ -10,7 +10,10 @@ from threading import Lock
 from pipeline.answers import VerifiedAnswer, check_verified_answer
 from pipeline.DataModels import Classification
 from pipeline.retrieval.chunks import Chunk
-from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.constraints import (
+    covers_quantitative_constraints,
+    quantitative_constraints_enabled,
+)
 
 DEFAULT_SIMILARITY_THRESHOLD = float(os.environ.get("AGENT_FAQ_CACHE_THRESHOLD", "0.95"))
 DEFAULT_MAX_ENTRIES = 1024
@@ -85,7 +88,7 @@ class FAQCache:
             return False
         if chunk_ids is not None and chunk.chunk_id not in chunk_ids:
             return False
-        if not covers_quantitative_constraints(query, chunk):
+        if quantitative_constraints_enabled() and not covers_quantitative_constraints(query, chunk):
             return False
         return check_verified_answer(entry.answer, chunk, entry.classification).allowed
 

@@ -11,7 +11,10 @@ from pipeline.orchestrator.policy import requires_l2
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
 from pipeline.retrieval.answerability import Answerability
 from pipeline.retrieval.chunks import SearchResult
-from pipeline.retrieval.constraints import covers_quantitative_constraints
+from pipeline.retrieval.constraints import (
+    covers_quantitative_constraints,
+    quantitative_constraints_enabled,
+)
 from pipeline.retrieval.faq_cache import FAQCache
 from pipeline.retrieval.reranker import Reranker
 from pydantic import JsonValue
@@ -89,11 +92,14 @@ class RetrievalNode:
         reranker: Reranker | None = None,
         answerability: Answerability | None = None,
         faq_cache: FAQCache | None = None,
+        *,
+        multi_source: bool = False,
     ) -> None:
         self.tools = tools
         self.reranker = reranker
         self.answerability = answerability
         self.faq_cache = faq_cache or FAQCache()
+        self.multi_source = multi_source
         self.version = version.strip()
         if not self.version:
             raise ValueError("Укажите версию документов для поиска")
@@ -235,7 +241,11 @@ class RetrievalNode:
             )
             if not isfinite(score) or not 0 <= score <= 1:
                 raise ValueError("Некорректная вероятность опоры")
-            constraints_satisfied = covers_quantitative_constraints(query, candidate.chunk)
+            constraints_satisfied = (
+                covers_quantitative_constraints(query, candidate.chunk)
+                if quantitative_constraints_enabled()
+                else True
+            )
             candidate = candidate.model_copy(
                 update={
                     "answerability_score": score,
@@ -282,7 +292,8 @@ class RetrievalNode:
                 return state.model_copy(
                     update={
                         "grounding": "supported",
-                        "retrieved_chunks": [candidate],
+                        # Генератору можно передать несколько лучших источников.
+                        "retrieved_chunks": hits[:3] if self.multi_source else [candidate],
                         "evidence_excerpt": candidate.chunk.text,
                         "answer": None,
                         "reply_verified": False,
