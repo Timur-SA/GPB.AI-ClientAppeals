@@ -7,7 +7,9 @@ from pipeline.answers import build_faq_answer, check_verified_answer
 from pipeline.DataModels import AgentState, Complexity
 from pipeline.l2.entities import redact_residual_numbers
 from pipeline.orchestrator.clarification import is_card_limit_question
-from pipeline.orchestrator.policy import classifier_allows_auto, requires_l2
+from pipeline.orchestrator.policy import classifier_allows_auto, evaluate_rules, requires_l2
+from pipeline.orchestrator.procedures import prove
+from pipeline.orchestrator.tasks import applicable_task
 from pipeline.orchestrator.tools import SearchResponse, ToolBox
 from pipeline.retrieval.answerability import Answerability
 from pipeline.retrieval.chunks import Chunk, SearchResult
@@ -71,6 +73,7 @@ class RetrievalNode:
     writes = frozenset(
         {
             "retrieved_chunks",
+            "intents",
             "grounding",
             "clarification",
             "evidence_excerpt",
@@ -140,6 +143,24 @@ class RetrievalNode:
             )
             else None
         )
+        if (
+            not card
+            and check_grounding
+            and self.answerability
+            and self.reranker
+            and classifier_allows_auto(state)
+            and evaluate_rules(state) is None
+            and (task := applicable_task(state))
+        ):
+            return prove(
+                state,
+                task,
+                self.tools,
+                self.version,
+                self.corpus,
+                self.reranker,
+                self.answerability,
+            )
         # Equivalent wording must pass fresh ranking and the head, even on a warm cache.
         if check_grounding and classifier_allows_auto(state):
             assert products is not None
@@ -349,7 +370,14 @@ class RetrievalNode:
         products, chunks = _filters(
             state, self.version, explicit_products=self.answerability is not None
         )
+        task = applicable_task(state)
+        if task and not match_card(state.text_raw, state.classification):
+            products = None
+            chunks = None
         return {
+            "procedure": task.topic
+            if task and not match_card(state.text_raw, state.classification)
+            else None,
             "products": cast(
                 JsonValue,
                 (

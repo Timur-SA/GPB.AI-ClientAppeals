@@ -16,6 +16,7 @@ from pipeline.DataModels import (
     TraceStatus,
 )
 from pipeline.orchestrator.entities import has_large_amount
+from pipeline.orchestrator.procedures import complete
 from pipeline.orchestrator.routing_rules import requires_financial_review, requires_security_review
 from pipeline.orchestrator.splitting import RuleSplitter, Splitter
 from pipeline.retrieval.verified_faq import (
@@ -396,7 +397,7 @@ def classifier_allows_auto(state: AgentState) -> bool:
 
 
 def auto_answer_ready(state: AgentState) -> bool:
-    """AUTO requires an admitted source, a verified FAQ answer and one source."""
+    """Each answer component requires an admitted and independently verified source."""
     if (
         not classifier_allows_auto(state)
         or state.grounding != "supported"
@@ -404,6 +405,8 @@ def auto_answer_ready(state: AgentState) -> bool:
         or state.answer is None
     ):
         return False
+    if state.intents:
+        return evaluate_rules(state) is None and complete(state)
     if len(state.retrieved_chunks) != 1:
         return False
     chunk = state.retrieved_chunks[0].chunk

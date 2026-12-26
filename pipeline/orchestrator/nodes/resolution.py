@@ -330,6 +330,10 @@ class AutoNode(_TicketNode):
 
     def __call__(self, state: AgentState) -> AgentState:
         if state.intents:
+            if any(
+                "~" in hit.chunk.chunk_id for hit in state.retrieved_chunks
+            ) and not auto_answer_ready(state):
+                raise RuntimeError("Procedure no longer matches request and evidence")
             return self._send_multi_intent_auto(state)
         if (
             self.jobs is not None

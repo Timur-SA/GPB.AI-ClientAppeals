@@ -133,6 +133,13 @@ def faq_diagnostic(state: AgentState, *, auto_enabled: bool) -> JsonValue:
         JsonValue,
         {
             "request_id": state.request_id,
+            "procedure": retrieval.get("procedure"),
+            "evidence_ids": [h.chunk.chunk_id for h in state.retrieved_chunks]
+            if state.reply_sent
+            else [],
+            "part_scores": [h.answerability_score for h in state.retrieved_chunks]
+            if state.reply_sent
+            else [],
             "faq_scenario": next(
                 (
                     e.details.get("faq_scenario")
