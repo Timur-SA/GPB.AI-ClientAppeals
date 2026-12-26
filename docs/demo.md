@@ -41,7 +41,14 @@
 
 **Терминал 1 — API с отдельной базой**
 
+При локальном старте без Compose экспортируйте бюджет в том же терминале. Каталог моделей запрашивается уже при запуске production. По умолчанию лимиты нулевые, поэтому без разрешённого резерва запуск остановится с `NoBudget`. В этом случае используйте автономное демо USER2.
+
+Задайте `OPENROUTER_BUDGET_DB` как постоянный абсолютный путь к общей SQLite-базе API и всех worker-процессов. Каталог должен существовать и быть доступен для записи. Не размещайте базу бюджета в одноразовом `DEMO_DIR`. Лимиты задаются целыми миллионными доллара. `OPENROUTER_BUDGET_MICROUSD` ограничивает весь разрешённый бюджет с учётом тестов и предыдущих резервов, максимум 8 000 000. `OPENROUTER_MAX_CALL_MICROUSD` покрывает самый дорогой допустимый вызов с учётом токенов и комиссий. Для старта нужен остаток хотя бы на один такой вызов. Используйте только заранее согласованные значения для всех процессов.
+
 ```sh
+export OPENROUTER_BUDGET_DB="${OPENROUTER_BUDGET_DB:?Укажите постоянную общую базу бюджета}"
+export OPENROUTER_BUDGET_MICROUSD="${OPENROUTER_BUDGET_MICROUSD:-0}"
+export OPENROUTER_MAX_CALL_MICROUSD="${OPENROUTER_MAX_CALL_MICROUSD:-0}"
 DEMO_DIR="$(mktemp -d)" || exit 1
 export AGENT_DB_PATH="$DEMO_DIR/demo.sqlite3"
 export CLASSIFIER_ARTIFACT=artifacts/classifier.pkl
